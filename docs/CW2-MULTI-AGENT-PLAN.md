@@ -26,3 +26,5 @@
 3. 验证上传到识别结果的真实流程、模型配置权限及密钥遮蔽。
 4. 追加归属候选、CW 附件绑定、凭证草稿和过账守卫。
 5. 完成迁移、恢复演练、Docker 与原生包验证，再分阶段启用。
+
+Invoice Sorting 原仓库的受版本控制内容已在 `upstream/Invoice-sorting/` 留存版本化快照，与 `invoice-upstream/main` 的提交 `3c9cf89` 对应。CW 原仓库代码位于 CW2.0 根目录，保留原 Git 历史。
