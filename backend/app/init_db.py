@@ -3,6 +3,7 @@ from sqlalchemy import inspect, text, select
 
 from .database import Base, engine, SessionLocal
 from . import models
+from . import intake_models, llm_settings  # Register CW2.0 tables before create_all.
 from .seed_accounts import ACCOUNTS
 from .seed_subaccounts import SUB_ACCOUNTS
 from . import subaccounts_svc

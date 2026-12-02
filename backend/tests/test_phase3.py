@@ -94,7 +94,7 @@ def run():
     set_current_tenant(None); src.close()
 
     payload = _read_payload(zip_bytes)
-    check("导出版本23", payload["version"] == 23)
+    check("导出版本25", payload["version"] == 25)
     check("导出含租户1", [t["ref"] for t in payload["tenants"]] == [1])
     check("导出含成员2", len(payload["tenant_memberships"]) == 2)
 

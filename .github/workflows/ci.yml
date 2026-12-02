@@ -42,7 +42,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: 安装依赖
-        run: python -m pip install -r backend/requirements.txt httpx==0.28.1
+        run: python -m pip install -r backend/requirements.txt httpx==0.28.1 pytest
 
       - name: 运行 tests/test_*.py
         working-directory: backend
@@ -61,6 +61,14 @@ jobs:
             echo "::error::失败的测试模块:$failed"
             exit 1
           fi
+
+      - name: 运行 CW2.0 专项测试
+        working-directory: backend
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          UPLOAD_DIR: ${{ runner.temp }}/uploads
+          AUTH_SECRET: ci-cw2-test-secret
+        run: python -m pytest -q tests/test_intake_first_phase.py tests/test_intake_backup.py tests/test_llm_settings.py
 
   api-smoke:
     name: API 冒烟(PostgreSQL)

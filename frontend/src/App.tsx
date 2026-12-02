@@ -5,7 +5,7 @@ import {
   SettingOutlined, BookOutlined, HistoryOutlined, TeamOutlined, IdcardOutlined,
   PartitionOutlined, SolutionOutlined, SafetyCertificateOutlined, UserOutlined,
   LogoutOutlined, KeyOutlined, FileDoneOutlined, AuditOutlined, InfoCircleOutlined,
-  FileProtectOutlined, CalculatorOutlined, ClusterOutlined, BugOutlined,
+  FileProtectOutlined, CalculatorOutlined, ClusterOutlined, BugOutlined, InboxOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom'
 import Dashboard from './pages/Dashboard'
@@ -23,6 +23,8 @@ import Ledgers from './pages/Ledgers'
 import Logs from './pages/Logs'
 import UsersAdmin from './pages/Users'
 import Settings from './pages/Settings'
+import AISettings from './pages/AISettings'
+import Intake from './pages/Intake'
 import PlatformAdmin from './pages/PlatformAdmin'
 import Diagnostics from './pages/Diagnostics'
 import Contracts from './pages/Contracts'
@@ -43,11 +45,13 @@ interface MenuItemDef {
   label: string
   module: string
   superOnly?: boolean
+  adminOnly?: boolean
   saasOnly?: boolean
 }
 
 const MENU: MenuItemDef[] = [
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', module: '' },
+  { key: '/intake', icon: <InboxOutlined />, label: '智能收集', module: 'voucher' },
   { key: '/vouchers', icon: <FileTextOutlined />, label: '记账凭证', module: 'voucher' },
   { key: '/customers', icon: <TeamOutlined />, label: '往来单位', module: 'customer' },
   { key: '/personnel', icon: <IdcardOutlined />, label: '人员管理', module: 'personnel' },
@@ -62,6 +66,7 @@ const MENU: MenuItemDef[] = [
   { key: '/tax', icon: <CalculatorOutlined />, label: '税务管理', module: 'tax' },
   { key: '/logs', icon: <HistoryOutlined />, label: '操作日志', module: 'logs' },
   { key: '/users', icon: <SafetyCertificateOutlined />, label: '用户与权限', module: 'user' },
+  { key: '/ai-settings', icon: <RobotOutlined />, label: 'AI 模型配置', module: '', adminOnly: true },
   { key: '/settings', icon: <SettingOutlined />, label: '企业信息', module: 'company' },
   { key: '/platform', icon: <ClusterOutlined />, label: '平台管理', module: '', superOnly: true, saasOnly: true },
   { key: '/diagnostics', icon: <BugOutlined />, label: '运行诊断', module: '', superOnly: true },
@@ -117,6 +122,7 @@ export default function App() {
     if (m.saasOnly && !user.is_saas) return false
     // 仅超管项:非超管隐藏(如平台管理、运行诊断)
     if (m.superOnly) return user.is_super_admin
+    if (m.adminOnly) return user.is_super_admin || user.is_tenant_admin
     // 普通项:无模块要求或具备 <module>:view 权限
     return !m.module || hasPerm(user, m.module, 'view')
   })
@@ -161,6 +167,8 @@ export default function App() {
         <Content style={{ margin: 24 }}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/intake" element={<Intake />} />
+            <Route path="/ai-settings" element={user.is_super_admin || user.is_tenant_admin ? <AISettings /> : <Navigate to="/" replace />} />
             <Route path="/vouchers" element={<VoucherList />} />
             <Route path="/vouchers/new" element={<VoucherEdit />} />
             <Route path="/vouchers/:id" element={<VoucherEdit />} />

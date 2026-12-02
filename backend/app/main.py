@@ -16,6 +16,7 @@ from .routers import (
     about, contracts, tax, platform, diag,
 )
 from . import diag as diag_svc
+from . import intake_router, llm_settings
 from .version import APP_NAME, APP_VERSION
 
 
@@ -82,3 +83,5 @@ app.include_router(contracts.router)
 app.include_router(tax.router)
 app.include_router(platform.router)
 app.include_router(diag.router)
+app.include_router(intake_router.router)
+app.include_router(llm_settings.router)

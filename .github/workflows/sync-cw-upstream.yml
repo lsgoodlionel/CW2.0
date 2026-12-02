@@ -1,0 +1,51 @@
+name: 检查 CW 上游更新
+
+on:
+  schedule:
+    - cron: '19 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-cw-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 创建上游更新 PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add cw-upstream https://github.com/lsgoodlionel/CW.git
+          git fetch cw-upstream main
+          base=$(git rev-parse HEAD)
+          source=$(git rev-parse cw-upstream/main)
+          if git merge-base --is-ancestor "$source" "$base"; then
+            echo "CW 上游提交 $source 已包含在 CW2.0。"
+            exit 0
+          fi
+          branch="sync/cw-${source:0:12}"
+          git switch -c "$branch"
+          if ! git merge --no-edit cw-upstream/main; then
+            git merge --abort
+            echo "::error::CW 上游更新存在冲突，需在独立开发任务中处理。"
+            exit 1
+          fi
+          git push origin "$branch"
+          if gh pr list --head "$branch" --json number --jq '.[0].number' | grep -q '[0-9]'; then
+            exit 0
+          fi
+          gh pr create --base main --head "$branch" \
+            --title "同步 CW 上游 ${source:0:12}" \
+            --body "自动检测到 CW main 新提交。请核对 CW2.0 的收集、凭证和管理员配置流程及 CI 后合入。CW 上游提交：$source。CW2.0 检查基线：$base。"

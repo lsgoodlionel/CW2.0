@@ -20,16 +20,18 @@ from sqlalchemy.orm import Session, selectinload
 from ..database import get_db
 from ..config import settings
 from .. import models
+from .. import llm_settings
+from ..intake_models import IntakeDocument
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 23
+EXPORT_VERSION = 25
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25}
 
 
 def _json_safe(v):
@@ -107,6 +109,12 @@ def build_backup_zip(db: Session) -> bytes:
         "tenant_id": scope_tid,
         "tenant_name": scope_tenant_name,
         "company": _company_dict(company),
+        "llm_settings": [
+            {"tenant_ref": row.tenant_id, "base_url": row.base_url,
+             "model": row.model, "enabled": row.enabled,
+             "encrypted_api_key": row.encrypted_api_key}
+            for row in db.scalars(select(llm_settings.LlmSettings)).all()
+        ],
         "accounts": [
             {"code": a.code, "name": a.name, "category": a.category,
              "direction": a.direction, "is_active": a.is_active}
@@ -353,6 +361,22 @@ def build_backup_zip(db: Session) -> bytes:
         if src.exists():
             file_map.append((arc_name, src))
 
+    payload["intake_documents"] = []
+    for document in db.scalars(select(IntakeDocument).order_by(IntakeDocument.id)).all():
+        src = Path(document.stored_path)
+        if not src.is_file():
+            raise FileNotFoundError(f"收集原件缺失：{document.id}")
+        arc_name = f"intake/{document.id}_{src.name}"
+        payload["intake_documents"].append({
+            "tenant_ref": document.tenant_id, "sha256": document.sha256,
+            "original_name": document.original_name, "archive_name": arc_name,
+            "mime_type": document.mime_type, "size_bytes": document.size_bytes,
+            "status": document.status, "document_type": document.document_type,
+            "extracted_fields": document.extracted_fields, "warnings": document.warnings,
+            "voucher_ref": document.voucher_id, "created_at": _json_safe(document.created_at),
+        })
+        file_map.append((arc_name, src))
+
     payload["archive_exports"] = []
     for record in db.scalars(select(models.ArchiveExportRecord).order_by(models.ArchiveExportRecord.id)).all():
         src = Path(record.stored_path)
@@ -454,6 +478,16 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     新账号一律非超管,成员关系只增不删,其他租户与平台账号不受影响。
     """
     scope_tid = _restore_scope(payload)
+    import hashlib
+    intake_files: list[tuple[dict, bytes]] = []
+    for entry in payload.get("intake_documents", []):
+        member = _find_member(zf, entry.get("archive_name", ""))
+        if member is None:
+            raise ValueError("收集原件备份缺失")
+        content = zf.read(member)
+        if hashlib.sha256(content).hexdigest() != entry.get("sha256"):
+            raise ValueError("收集原件备份校验失败")
+        intake_files.append((entry, content))
     # 租户级恢复:记下本租户员工 id,恢复后据此重新绑定已有账号的关联员工
     tenant_emp_ids: set[int] = set()
     if scope_tid is not None:
@@ -464,6 +498,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.VoucherLink))
     db.execute(delete(models.VoucherEntry))
     db.execute(delete(models.Attachment))
+    db.execute(delete(IntakeDocument))
     db.execute(delete(models.ContractVoucherLink))
     db.execute(delete(models.ExpenseItem))
     db.execute(delete(models.ExpenseApplicationItem))
@@ -493,6 +528,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.OrgUnit))
     db.execute(delete(models.OperationLog))
     db.execute(delete(models.AuthPreset))
+    db.execute(delete(llm_settings.LlmSettings))
     db.execute(delete(models.UserRole))
     db.execute(delete(models.RolePermission))
     if scope_tid is None:
@@ -538,6 +574,24 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         db.add(models.Tenant(id=DEFAULT_TENANT_ID, name=name, code="default", is_active=True))
         ref_to_tenant_id[DEFAULT_TENANT_ID] = DEFAULT_TENANT_ID
     db.flush()
+
+    # Model credentials remain encrypted in the backup. A different AUTH_SECRET
+    # cannot decrypt them, so restore the non-secret settings with AI disabled.
+    from cryptography.fernet import InvalidToken
+    for entry in payload.get("llm_settings", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        if target_tid is None:
+            continue
+        encrypted_key = entry.get("encrypted_api_key", "")
+        if encrypted_key:
+            try:
+                llm_settings._fernet().decrypt(encrypted_key.encode())
+            except (InvalidToken, HTTPException, ValueError):
+                encrypted_key = ""
+        db.add(llm_settings.LlmSettings(
+            tenant_id=target_tid, base_url=entry.get("base_url") or llm_settings.DEFAULT_BASE_URL,
+            model=entry.get("model", ""), encrypted_api_key=encrypted_key,
+            enabled=bool(entry.get("enabled") and encrypted_key)))
 
     # 3. 科目
     code_to_account: dict[str, models.Account] = {}
@@ -1032,6 +1086,30 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             stored_path=str(stored), mime_type=att.get("mime_type", ""),
             size_bytes=att.get("size_bytes", 0)))
         attachment_count += 1
+
+    for entry, content in intake_files:
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        if target_tid is None:
+            raise ValueError("收集原件所属账套不存在")
+        voucher_ref = entry.get("voucher_ref")
+        voucher = ref_to_voucher.get(voucher_ref) if voucher_ref is not None else None
+        if voucher_ref is not None and voucher is None:
+            raise ValueError("收集原件关联凭证不存在")
+        target_dir = upload_root / "intake" / str(target_tid)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        suffix = Path(entry.get("original_name", "")).suffix
+        stored = target_dir / f"{uuid.uuid4().hex}{suffix}"
+        stored.write_bytes(content)
+        db.add(IntakeDocument(
+            tenant_id=target_tid, sha256=entry["sha256"],
+            original_name=entry["original_name"], stored_path=str(stored),
+            mime_type=entry["mime_type"], size_bytes=len(content),
+            status=entry.get("status", "needs_review"),
+            document_type=entry.get("document_type", "unknown"),
+            extracted_fields=entry.get("extracted_fields") or {},
+            warnings=entry.get("warnings") or [],
+            voucher_id=voucher.id if voucher else None,
+            created_at=_dt(entry.get("created_at"))))
 
     # 归档包与编号须一并恢复，确保档案编号可反查原始导出内容。
     import hashlib
