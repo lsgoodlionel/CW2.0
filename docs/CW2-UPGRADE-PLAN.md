@@ -1,6 +1,6 @@
 # CW 2.0 版本升级方案
 
-**智能收集、原始凭证归属与辅助制证**  
+**智能收集、原始凭证归属与辅助制证**
 评审稿 · 2026-12-02（北京时间）
 
 ## 1. 升级决策
@@ -24,7 +24,7 @@
 | Invoice Sorting | 本地和远端 `main`、标签 `v0.6.2` 均对应 `3c9cf89`。检出的是说明文档分支 `a3589aa`，相对主线仅改动 README 和说明，PR #17 仍开放。工作区有原有未跟踪文件。项目进度记录有 11 月 28 日生产升级成功记录 | Python ≥3.12、FastAPI、SQLAlchemy、SQLite 业务库及多账套独立目录。收集、补传和待归属已实现，网页人工确认，单账套收件箱可按规则自动建支出记录或补挂。接管 chat 记录收集相关 52 项集成测试通过 |
 | CW-WX | 独立仓库只读查看，共享类型文件存在本地改动 | 首发 Web 优先。新 API 做增量扩展并检查 OpenAPI，保持已有客户端契约，避免覆盖本地共享类型改动。小程序接入单独评估 |
 
-生产版本依据各自进度记录，本次未连生产重查。上述测试结论来自历史验证，本文阶段只做代码与发布基线核查。  
+生产版本依据各自进度记录，本次未连生产重查。上述测试结论来自历史验证，本文阶段只做代码与发布基线核查。
 [CW 接管 chat](codex://threads/01a0fcc6-b365-70f1-962c-81eff15cf59c) · [CW v1.0.18](https://github.com/lsgoodlionel/CW/releases/tag/v1.0.18) · [Invoice Sorting 接管 chat](codex://threads/01a0fcc6-c178-7750-8233-7506c10d536f) · [Invoice Sorting v0.6.2](https://github.com/lsgoodlionel/Invoice-sorting/releases/tag/v0.6.2) · [收集功能说明 PR #17](https://github.com/lsgoodlionel/Invoice-sorting/pull/17)
 
 | 领域 | CW 现有能力 | Invoice Sorting 现有能力及接法 |
@@ -178,4 +178,4 @@ flowchart LR
 3. **数据**。确认试点租户、样本来源和历史导入范围。默认先对比少量脱敏或受控样本，跨系统导入单独开关，外部模型默认关闭。
 4. **发行**。确认先 Docker/PostgreSQL 试点与恢复演练，再兼容验证三平台原生包。用户确认方案后才执行开发、迁移或部署。
 
-本轮已完成仓库与接管资料核对及 Markdown 方案，未修改应用代码、仓库文档、Git 分支、生产或 Obsidian。生产运行状态以现有运维记录为依据。
+2026-12-02 已建立 CW2.0 独立工作目录并完成第一阶段收集及管理员模型配置。生产运行状态以现有运维记录为依据。
