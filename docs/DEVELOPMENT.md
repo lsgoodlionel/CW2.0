@@ -165,6 +165,7 @@ packaging/                             原生安装包构建(PyInstaller cw.spec
 ### 4.11 部署与运维
 - 安装与升级同一条命令 `install.sh`:未部署则安装(Docker/git → 拉取 → `deploy.sh`),已部署则自动定位目录、保留 `.env`、升级前备份、拉取重建;`FORCE=1` 强制重建;`upgrade.sh` 兼容转调
 - `deploy.sh` 优先拉取 GHCR 预构建镜像,失败回退本地构建;数据库变更启动时自动迁移。验证健康、镜像 ID 和版本后，原子固定 `.env` 的前后端提交标签，单独执行 Compose 仍保持已验证版本；升级失败保留旧标签。
+- GHCR 工作流对每个 `main` 提交发布 `sha-<前 7 位>` 的前后端镜像（含纯文档提交），并把完整 Git SHA 写入 OCI revision 标签；这与 `deploy.sh` 的按当前提交选镜像契约一致。不得重新加入跳过 Markdown 的路径过滤，否则最新 `main` 会出现 CI 成功但缺少部署镜像。运维须等当前提交的双镜像发布成功再切换；下载超时只保留现场与旧服务，不回退使用可变 `latest`。
 - `uninstall.sh` 卸载前先备份到仓库外;本地客户端 `install-windows.bat` / `install-mac.command`;原生安装包见 `packaging/`
 
 ## 5. API 清单(前缀 `/api`)

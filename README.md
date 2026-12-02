@@ -478,6 +478,8 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh 
 
 `main` 的每次提交须先通过完整 CI；Release 工作流设计为在 CI 成功后发布不可变的 GitHub 预发布：当前 `VERSION` 首次出现时创建 `vX.Y.Z`，同版本的后续提交创建 `build-<提交 SHA>`。首次版本标签还会触发原生安装包和 GHCR 版本标签补齐；平时 GHCR 保留 `sha-xxxxxxx` 镜像标签。**截至 2026-12-02，GitHub 尚未观察到 `workflow_run` 自动触发此工作流**；当前须在 CI 成功后手动运行「发布 CW2.0 版本与提交快照」，它会再次核对当前 `main` 提交已有成功 CI。自动触发需另行排查，不能依赖它保证每次提交都发布。Release 只表示该提交完成自动检查，财务口径、迁移与生产试点须单独验收；部署脚本仍按实际 Git 提交固定镜像，发布 Release 不会自动改动运行中的服务器。版本号变更须同时更新 `VERSION`、后端、前端、Windows 打包版本及手册标注，CI 的 `scripts/check-version.sh` 会检查一致性。查看 [CW2.0 Releases](https://github.com/lsgoodlionel/CW2.0/releases)。
 
+**镜像与提交契约**：`deploy.sh` 按仓库当前提交寻找 `sha-<前 7 位>` 的前后端镜像，因此 GHCR 在每次 `main` 提交后都发布两镜像，纯文档提交也不跳过；镜像带完整提交号标签。部署前须核对该提交的 CI 和双镜像发布都成功。发布失败时保留旧容器与 `.env` 固定标签，不用其他提交的镜像冒充当前源码。
+
 升级时 `deploy.sh` 会先通过数据库网桥验证当前 `.env` 的账号密码,再按当前 Git 提交的 `sha-xxxxxxx` 标签或对应 Release 的 `vX.Y.Z` 标签拉取 GHCR 镜像。已有服务拉取失败时会停止并保留旧容器;需要服务器本地构建时显式使用 `FORCE_BUILD=1`。新装环境拉取失败可回退本地构建。服务健康、前后端镜像 ID 和版本全部核对通过后，脚本原子更新 `.env` 中的两个镜像标签并记录 `.deployed_sha`；因此后续单独执行 `docker compose` 不会回退 `latest`。升级失败时 `.env` 保留旧标签并尝试恢复旧容器；外部环境变量指定不匹配当前提交或 `.env` 使用非 CW2.0 镜像时，脚本会停止并提示人工核对。
 
 服务器上的 `HTTP_PORT=8080` 会让 Docker 前端监听所有网络接口；不能只凭 UFW 状态判断它不对外开放。当前 Ubuntu VM 延续了这一监听方式，反向代理及回环绑定调整由该 VM 的运维任务处理，改动前须核对现有访问路径。

@@ -6,10 +6,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore:            # 纯文档/许可证改动不触发镜像重建
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
+    # deploy.sh 对每个提交强制使用 sha-<HEAD>，包括纯文档提交。
+    # 因此所有 main 提交都必须发布双镜像，不能按路径跳过。
   workflow_dispatch:
     inputs:
       release_tag:
@@ -65,6 +63,8 @@ jobs:
           context: ${{ matrix.context }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
