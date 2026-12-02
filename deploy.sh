@@ -58,6 +58,10 @@ fi
 # 优先使用当前提交的不可混淆镜像标签。正式 Release 使用 vX.Y.Z，
 # 其他提交使用 CI 的 sha-XXXXXXX。已固定的旧镜像不得冒充本次源码部署。
 HEAD_SHA="$(git -c "safe.directory=$(pwd)" rev-parse HEAD 2>/dev/null || true)"
+if [ -z "$HEAD_SHA" ]; then
+  err "无法确定仓库提交，不能安全固定镜像；请在 CW2.0 Git 仓库中部署。"
+  exit 1
+fi
 if [ -n "$HEAD_SHA" ]; then
   IMAGE_TAG="sha-${HEAD_SHA:0:7}"
   if [ -f VERSION ]; then
@@ -65,26 +69,21 @@ if [ -n "$HEAD_SHA" ]; then
     TAG_SHA="$(git -c "safe.directory=$(pwd)" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
     [ "$TAG_SHA" != "$HEAD_SHA" ] || IMAGE_TAG="$RELEASE_TAG"
   fi
-  if [ "${FORCE_BUILD:-0}" != "1" ]; then
-    for service in BACKEND FRONTEND; do
-      variable="${service}_IMAGE"
-      configured="${!variable:-}"
-      if [ -z "$configured" ]; then
-        configured="$(grep -E "^${variable}=" .env | tail -1 | cut -d= -f2- || true)"
-      fi
-      expected="ghcr.io/lsgoodlionel/cw2-${service,,}:${IMAGE_TAG}"
-      if [ -n "$configured" ] && [ "$configured" != "$expected" ]; then
-        err "${variable} 固定为非当前提交镜像，请将 .env 改为 ${expected} 后再部署。"
-        exit 1
-      fi
-    done
-  fi
-  if [ -z "${BACKEND_IMAGE:-}" ] && ! grep -q '^BACKEND_IMAGE=' .env; then
-    export BACKEND_IMAGE="ghcr.io/lsgoodlionel/cw2-backend:${IMAGE_TAG}"
-  fi
-  if [ -z "${FRONTEND_IMAGE:-}" ] && ! grep -q '^FRONTEND_IMAGE=' .env; then
-    export FRONTEND_IMAGE="ghcr.io/lsgoodlionel/cw2-frontend:${IMAGE_TAG}"
-  fi
+  for service in BACKEND FRONTEND; do
+    variable="${service}_IMAGE"
+    expected="ghcr.io/lsgoodlionel/cw2-${service,,}:${IMAGE_TAG}"
+    explicit="${!variable:-}"
+    pinned="$(grep -E "^${variable}=" .env | tail -1 | cut -d= -f2- || true)"
+    if [ -n "$explicit" ] && [ "$explicit" != "$expected" ]; then
+      err "${variable} 环境变量与当前提交不符，请移除该覆盖后重试。"
+      exit 1
+    fi
+    if [ -n "$pinned" ] && [[ ! "$pinned" =~ ^ghcr\.io/lsgoodlionel/cw2-${service,,}:(sha-[0-9a-f]{7}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+      err "${variable} 为非本仓库管理的镜像，已停止自动升级。"
+      exit 1
+    fi
+    export "${variable}=${expected}"
+  done
 fi
 
 command -v python3 >/dev/null 2>&1 || { err "缺少 python3,无法验证数据库认证。"; exit 1; }
@@ -168,6 +167,12 @@ if [ "$(docker exec "$BACKEND_CID" python -c 'from app.version import APP_VERSIO
    ! docker exec "$FRONTEND_CID" grep -q "适用系统版本 v${EXPECTED_VERSION}" /usr/share/nginx/html/manual.html; then
   rollback
   err "容器版本与仓库 VERSION 不一致,部署记录未更新。"
+  exit 1
+fi
+# 仅在健康、镜像 ID 和版本均验证通过后写入固定标签。之后单独运行
+# docker compose 也会继续使用本次验证过的镜像，而非回退到 latest。
+if ! python3 scripts/pin-compose-images.py .env "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; then
+  err "服务已健康，但镜像固定配置写入失败；请先核对 .env 再执行 Compose。"
   exit 1
 fi
 if [ -n "$HEAD_SHA" ]; then

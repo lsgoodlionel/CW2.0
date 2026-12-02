@@ -68,7 +68,7 @@ jobs:
           DATABASE_URL: "sqlite:///:memory:"
           UPLOAD_DIR: ${{ runner.temp }}/uploads
           AUTH_SECRET: ci-cw2-test-secret
-        run: python -m pytest -q tests/test_intake_first_phase.py tests/test_intake_backup.py tests/test_intake_recognition.py tests/test_intake_grouping.py tests/test_intake_vouchers.py tests/test_intake_batch.py tests/test_intake_llm.py tests/test_intake_posting_guard.py tests/test_intake_api_workflow.py tests/test_llm_settings.py
+        run: python -m pytest -q tests/test_intake_first_phase.py tests/test_intake_backup.py tests/test_intake_recognition.py tests/test_intake_grouping.py tests/test_intake_vouchers.py tests/test_intake_batch.py tests/test_intake_llm.py tests/test_intake_posting_guard.py tests/test_intake_api_workflow.py tests/test_llm_settings.py tests/test_financial_rules.py tests/test_intake_evaluation.py tests/test_intake_claim_attachment.py tests/test_intake_expense_voucher_flow.py ../scripts/test_rehearse_migration.py ../scripts/test_pin_compose_images.py
 
   api-smoke:
     name: API 冒烟(PostgreSQL)

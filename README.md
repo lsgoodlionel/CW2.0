@@ -427,7 +427,7 @@ GET    /api/diag/status | /recent           POST /api/diag/report
 | `PAPER_REPO_TOKEN` | 空 | GitHub PAT(该仓库 contents 写权限);**空则不上传** |
 | `PAPER_REPO_BRANCH` / `LOG_APP_SLUG` | `main` / `CW` | 诊断上传分支 / 仓库内应用目录 |
 | `ERROR_REPORT_COOLDOWN` | `600` | 同类错误上传冷却秒数 |
-| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | 自动按当前提交或 Release 定版 | 部署使用的镜像;显式配置时优先采用管理员指定值 |
+| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | 验证部署后固定为当前提交或 Release 标签 | 单独执行 `docker compose` 也沿用已验证镜像；升级由 `deploy.sh` 切到新提交并在成功后更新 `.env` |
 | `FORCE_BUILD` | `0` | 设 `1` 强制本地构建(自定义代码/离线) |
 | `PIP_INDEX_URL` | 空 | 本地构建后端时的 PyPI 镜像源(慢速网络) |
 
@@ -475,7 +475,9 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh 
 
 #### 后端镜像走 GitHub Releases/GHCR(稳定升级,免服务器 pip 构建)
 
-升级时 `deploy.sh` 会先通过数据库网桥验证当前 `.env` 的账号密码,再按当前 Git 提交的 `sha-xxxxxxx` 标签或对应 Release 的 `vX.Y.Z` 标签拉取 GHCR 镜像。已有服务拉取失败时会停止并保留旧容器;需要服务器本地构建时显式使用 `FORCE_BUILD=1`。新装环境拉取失败可回退本地构建。服务健康、前后端镜像 ID 和版本全部核对通过后才更新 `.deployed_sha`;失败时自动尝试恢复升级前镜像。
+升级时 `deploy.sh` 会先通过数据库网桥验证当前 `.env` 的账号密码,再按当前 Git 提交的 `sha-xxxxxxx` 标签或对应 Release 的 `vX.Y.Z` 标签拉取 GHCR 镜像。已有服务拉取失败时会停止并保留旧容器;需要服务器本地构建时显式使用 `FORCE_BUILD=1`。新装环境拉取失败可回退本地构建。服务健康、前后端镜像 ID 和版本全部核对通过后，脚本原子更新 `.env` 中的两个镜像标签并记录 `.deployed_sha`；因此后续单独执行 `docker compose` 不会回退 `latest`。升级失败时 `.env` 保留旧标签并尝试恢复旧容器；外部环境变量指定不匹配当前提交或 `.env` 使用非 CW2.0 镜像时，脚本会停止并提示人工核对。
+
+服务器上的 `HTTP_PORT=8080` 会让 Docker 前端监听所有网络接口；不能只凭 UFW 状态判断它不对外开放。当前 Ubuntu VM 延续了这一监听方式，反向代理及回环绑定调整由该 VM 的运维任务处理，改动前须核对现有访问路径。
 
 若预检提示数据库密码认证失败,**不要删除数据库卷或反复重建容器**。PostgreSQL 数据卷中的账户密码不会因修改 `.env` 自动更新;先核对现有账户并安全统一凭据。运行中的数据库容器初始化环境与 `.env` 不一致时,预检以实际密码认证结果为准,不会显示密码值。
 
