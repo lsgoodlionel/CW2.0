@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Table, Button, Space, DatePicker, Input, Popconfirm, Tag, message, Select,
 } from 'antd'
@@ -15,6 +15,11 @@ export default function VoucherList() {
   const [items, setItems] = useState<VoucherListItem[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(() => {
+    const saved = Number(localStorage.getItem('cw_voucher_page_size'))
+    return [10, 20, 50, 100].includes(saved) ? saved : 20
+  })
+  const requestSequence = useRef(0)
   const [loading, setLoading] = useState(false)
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() => {
     const start = searchParams.get('start'), end = searchParams.get('end')
@@ -35,8 +40,9 @@ export default function VoucherList() {
   }, [])
 
   const load = useCallback(() => {
+    const sequence = ++requestSequence.current
     setLoading(true)
-    const params: Record<string, string | number> = { page, page_size: 20 }
+    const params: Record<string, string | number> = { page, page_size: pageSize }
     if (range) {
       params.start = range[0].format('YYYY-MM-DD')
       params.end = range[1].format('YYYY-MM-DD')
@@ -48,9 +54,15 @@ export default function VoucherList() {
     if (status) params.status = status
     if (missingOnly) params.missing_attachments = 'true'
     http.get('/vouchers', { params })
-      .then((r) => { setItems(r.data.items); setTotal(r.data.total) })
-      .finally(() => setLoading(false))
-  }, [page, range, keyword, customerId, accountId, flow, status, missingOnly])
+      .then((r) => {
+        if (sequence === requestSequence.current) {
+          setItems(r.data.items)
+          setTotal(r.data.total)
+        }
+      })
+      .catch(() => { if (sequence === requestSequence.current) message.error('凭证列表读取失败') })
+      .finally(() => { if (sequence === requestSequence.current) setLoading(false) })
+  }, [page, pageSize, range, keyword, customerId, accountId, flow, status, missingOnly])
 
   useEffect(() => {
     const start = searchParams.get('start'), end = searchParams.get('end')
@@ -183,8 +195,17 @@ export default function VoucherList() {
       <Table
         rowKey="id" loading={loading} columns={columns} dataSource={items}
         pagination={{
-          current: page, total, pageSize: 20, showTotal: (t) => `共 ${t} 张`,
-          onChange: setPage,
+          current: page, total, pageSize, showSizeChanger: true,
+          pageSizeOptions: ['10', '20', '50', '100'], showTotal: (t) => `共 ${t} 张`,
+          onChange: (nextPage, nextSize) => {
+            if (nextSize !== pageSize) {
+              localStorage.setItem('cw_voucher_page_size', String(nextSize))
+              setPageSize(nextSize)
+              setPage(1)
+            } else {
+              setPage(nextPage)
+            }
+          },
         }}
       />
     </div>

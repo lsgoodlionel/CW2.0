@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
   Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
-  Select, Switch, InputNumber,
+  Select, Switch, InputNumber, Tabs,
 } from 'antd'
 import { DownloadOutlined, UploadOutlined, ExclamationCircleFilled } from '@ant-design/icons'
 import axios from 'axios'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { http, Company, withToken, getToken, clearToken } from '../api'
 
 const { Text, Paragraph } = Typography
@@ -36,26 +37,54 @@ const STAFF: FieldDef[] = [
   { name: 'recorder', label: '录入' },
 ]
 
+type SettingsSection = 'registration' | 'finance' | 'personnel' | 'seals' | 'backup'
+const SECTION_TABS: { key: SettingsSection; label: string }[] = [
+  { key: 'registration', label: '工商登记' },
+  { key: 'finance', label: '财务与税务' },
+  { key: 'personnel', label: '人员与审批' },
+  { key: 'seals', label: '电子印章' },
+  { key: 'backup', label: '备份与恢复' },
+]
+const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Company)[]> = {
+  registration: WORKINDUSTRY.map((field) => field.name),
+  finance: [...FINANCE.map((field) => field.name), 'taxpayer_kind', 'is_small_micro',
+    'small_micro_auto', 'restricted_industry'],
+  personnel: [...STAFF.map((field) => field.name), 'large_voucher_threshold'],
+}
+
 export default function Settings() {
   const [form] = Form.useForm()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const pathSection = location.pathname.split('/')[2]
+  const section: SettingsSection = SECTION_TABS.some((tab) => tab.key === pathSection)
+    ? pathSection as SettingsSection : 'registration'
+  const [company, setCompany] = useState<Company | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     http.get<Company>('/company')
-      .then((r) => form.setFieldsValue({
-        ...r.data,
-        large_voucher_threshold: Number((r.data as { large_voucher_threshold?: number | string }).large_voucher_threshold || 0),
-      }))
+      .then((r) => {
+        setCompany(r.data)
+        form.setFieldsValue({
+          ...r.data,
+          large_voucher_threshold: Number((r.data as { large_voucher_threshold?: number | string }).large_voucher_threshold || 0),
+        })
+      })
       .finally(() => setLoading(false))
   }, [form])
 
   const save = async () => {
-    const v = await form.validateFields()
+    if (!company || section === 'seals' || section === 'backup') return
+    const v = await form.validateFields(SECTION_FIELDS[section])
     setSaving(true)
     try {
-      await http.put('/company', v)
-      message.success('企业信息已保存')
+      const r = await http.put<Company>('/company', { ...company, ...v })
+      setCompany(r.data)
+      message.success(`${SECTION_TABS.find((tab) => tab.key === section)?.label}已保存`)
+    } catch {
+      message.error('企业信息保存失败')
     } finally {
       setSaving(false)
     }
@@ -78,62 +107,66 @@ export default function Settings() {
 
   return (
     <>
-      <Card title="企业基本信息" style={{ maxWidth: 760 }}>
+      <Tabs activeKey={section} items={SECTION_TABS} onChange={(key) => navigate(`/settings/${key}`)}
+        style={{ maxWidth: 900 }} />
+      <Card title={SECTION_TABS.find((tab) => tab.key === section)?.label}
+        style={{ maxWidth: 760, display: section === 'seals' || section === 'backup' ? 'none' : undefined }}>
         <Form form={form} layout="vertical">
-          <Divider orientation="left" plain>工商登记</Divider>
-          {renderFields(WORKINDUSTRY)}
-          <Divider orientation="left" plain>财务设置</Divider>
-          {renderFields(FINANCE)}
-          <Divider orientation="left" plain>税务身份</Divider>
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item name="taxpayer_kind" label="增值税纳税人身份"
-                tooltip="影响增值税征收率与合同/发票默认税率:一般纳税人 13/9/6%,小规模纳税人 1/3%">
-                <Select options={[
-                  { value: 'general', label: '一般纳税人' },
-                  { value: 'small', label: '小规模纳税人' },
-                ]} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item name="is_small_micro" label="小型微利企业(手动值)" valuePropName="checked"
-                tooltip="自动判断关闭时以此手动值为准;开启自动判断时,报表按标准自动复核并可手动覆盖">
-                <Switch checkedChildren="是" unCheckedChildren="否" />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item name="small_micro_auto" label="小型微利自动判断" valuePropName="checked"
-                tooltip="开启后,报表生成时按标准(应纳税所得额≤300万、从业人数≤300、资产总额≤5000万、非限制行业)自动判断;关闭则用上方手动值">
-                <Switch checkedChildren="自动" unCheckedChildren="手动" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item name="restricted_industry" label="从事国家限制或禁止行业" valuePropName="checked"
-                tooltip="小型微利企业要求非国家限制或禁止行业;勾选则不符合小型微利条件">
-                <Switch checkedChildren="是" unCheckedChildren="否" />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Divider orientation="left" plain>审批设置</Divider>
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item name="large_voucher_threshold" label="大额凭证审批阈值(元)"
-                tooltip="0=不启用凭证审批;>0 时,金额≥该值的凭证在无「凭证直录」权限时须提交审批,通过后才过账入账。还需在「流程设计」新建并启用「记账凭证(大额)」流程">
-                <InputNumber min={0} precision={2} style={{ width: 200 }} placeholder="0 表示不启用" />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Divider orientation="left" plain>人员</Divider>
-          {renderFields(STAFF)}
-          <Button type="primary" loading={saving} onClick={save}>保存</Button>
+          {section === 'registration' && renderFields(WORKINDUSTRY)}
+          {section === 'finance' && <>
+            {renderFields(FINANCE)}
+            <Divider orientation="left" plain>税务身份</Divider>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item name="taxpayer_kind" label="增值税纳税人身份"
+                  tooltip="影响增值税征收率与合同/发票默认税率:一般纳税人 13/9/6%,小规模纳税人 1/3%">
+                  <Select options={[
+                    { value: 'general', label: '一般纳税人' },
+                    { value: 'small', label: '小规模纳税人' },
+                  ]} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item name="is_small_micro" label="小型微利企业(手动值)" valuePropName="checked"
+                  tooltip="自动判断关闭时以此手动值为准;开启自动判断时,报表按标准自动复核并可手动覆盖">
+                  <Switch checkedChildren="是" unCheckedChildren="否" />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item name="small_micro_auto" label="小型微利自动判断" valuePropName="checked"
+                  tooltip="开启后,报表生成时按标准(应纳税所得额≤300万、从业人数≤300、资产总额≤5000万、非限制行业)自动判断;关闭则用上方手动值">
+                  <Switch checkedChildren="自动" unCheckedChildren="手动" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item name="restricted_industry" label="从事国家限制或禁止行业" valuePropName="checked"
+                  tooltip="小型微利企业要求非国家限制或禁止行业;勾选则不符合小型微利条件">
+                  <Switch checkedChildren="是" unCheckedChildren="否" />
+                </Form.Item>
+              </Col>
+            </Row>
+          </>}
+          {section === 'personnel' && <>
+            {renderFields(STAFF)}
+            <Divider orientation="left" plain>审批设置</Divider>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item name="large_voucher_threshold" label="大额凭证审批阈值(元)"
+                  tooltip="0=不启用凭证审批;>0 时,金额≥该值的凭证在无「凭证直录」权限时须提交审批,通过后才过账入账。还需在「流程设计」新建并启用「记账凭证(大额)」流程">
+                  <InputNumber min={0} precision={2} style={{ width: 200 }} placeholder="0 表示不启用" />
+                </Form.Item>
+              </Col>
+            </Row>
+          </>}
+          <Button type="primary" loading={saving} onClick={save}>保存本页</Button>
         </Form>
       </Card>
 
-      <CompanySeals />
+      {section === 'seals' && <CompanySeals />}
 
-      <DataBackup />
+      {section === 'backup' && <DataBackup />}
     </>
   )
 }

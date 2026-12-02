@@ -17,7 +17,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 
-from . import models, ledger_excel, ledger_pdf
+from . import models, ledger_excel, ledger_pdf, seals
 from .attach_svc import upload_root
 KIND_LABELS = {"invoice": "发票", "receipt": "银行回单", "contract": "合同",
                "tax_payment": "完税证明", "approval": "审批记录", "other": "其他"}
@@ -210,7 +210,8 @@ def item_content(db, period, ledger_type, vouchers, items, item, account_code=No
         attachments = [i for i in items if i["type"] == "附件" and i["voucher_id"] in selected_ids]
         company = db.scalar(select(models.CompanyInfo))
         return build_cover_pdf(selected, attachments, company.name if company else "",
-                               item.get("group", "本次归档"), archive_meta)
+                               item.get("group", "本次归档"), archive_meta,
+                               finance_seal=seals.pdf_seal(db, "finance"))
     if kind == "凭证":
         voucher = next((voucher for voucher in vouchers if voucher.id == item["voucher_id"]), None)
         if voucher is None:
@@ -228,7 +229,8 @@ def _paragraph(text, style):
     return Paragraph(escape(str(text or "")), style)
 
 
-def build_cover_pdf(vouchers, attachments, company_name, label, archive_meta=None):
+def build_cover_pdf(vouchers, attachments, company_name, label, archive_meta=None,
+                    finance_seal=None):
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16*mm, rightMargin=16*mm,
                             topMargin=18*mm, bottomMargin=18*mm, title="会计凭证封面")
@@ -255,8 +257,12 @@ def build_cover_pdf(vouchers, attachments, company_name, label, archive_meta=Non
         ("签署", "会计：________　复核：________　装订人：________"),
         ("装订日期", "______年______月______日"),
     ]
-    table = Table([[_paragraph(k, normal), _paragraph(v, normal)] for k, v in rows],
-                  colWidths=[42*mm, 132*mm], rowHeights=15*mm)
+    table_rows = [[_paragraph(k, normal),
+                   seals.StampedCompanyName(company_name, normal, finance_seal, label="")
+                   if k == "单位名称" and finance_seal else _paragraph(v, normal)]
+                  for k, v in rows]
+    table = Table(table_rows, colWidths=[42*mm, 132*mm],
+                  rowHeights=[30*mm] + [15*mm] * (len(rows) - 1) if finance_seal else 15*mm)
     table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), .5, colors.HexColor("#7d8790")),
                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     doc.build([_paragraph("会计凭证封面", title), Spacer(1, 7*mm), table])
@@ -271,6 +277,7 @@ def build_vouchers_pdf(db, vouchers, company_name="", volume_no=1, volume_count=
     normal = ParagraphStyle("normal", fontName=FONT, fontSize=10, leading=16)
     title = ParagraphStyle("title", parent=normal, fontSize=20, leading=28, alignment=1)
     company = db.scalar(select(models.CompanyInfo)) if db is not None else None
+    finance_seal = seals.pdf_seal(db, "finance") if db is not None else None
     body = []
     if vouchers and include_cover:
         cover_rows = [
@@ -283,8 +290,11 @@ def build_vouchers_pdf(db, vouchers, company_name="", volume_no=1, volume_count=
             ("签署", "会计：________　复核：________　装订人：________"),
             ("装订日期", "______年______月______日"),
         ]
-        cover = Table([[_paragraph(label, normal), _paragraph(value, normal)]
-                       for label, value in cover_rows], colWidths=[53*mm, 121*mm], rowHeights=18*mm)
+        cover = Table([[_paragraph(label, normal),
+                        seals.StampedCompanyName(company_name, normal, finance_seal, label="")
+                        if label == "单位名称" and finance_seal else _paragraph(value, normal)]
+                       for label, value in cover_rows], colWidths=[53*mm, 121*mm],
+                      rowHeights=[30*mm] + [18*mm] * (len(cover_rows) - 1) if finance_seal else 18*mm)
         cover.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), .5, colors.HexColor("#7d8790")),
                                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                    ("LEFTPADDING", (0, 0), (-1, -1), 9)]))
@@ -292,9 +302,19 @@ def build_vouchers_pdf(db, vouchers, company_name="", volume_no=1, volume_count=
     for idx, v in enumerate(vouchers):
         if idx:
             body.append(PageBreak())
-        body += [_paragraph("记账凭证", title),
-                 _paragraph(f"单位：{company_name}　日期：{v.voucher_date}　凭证号：{v.voucher_no}", normal),
-                 Spacer(1, 5*mm)]
+        body.append(_paragraph("记账凭证", title))
+        if finance_seal:
+            header = Table([[seals.StampedCompanyName(company_name, normal, finance_seal,
+                                                       label="单位："),
+                             _paragraph(f"日期：{v.voucher_date}　凭证号：{v.voucher_no}", normal)]],
+                           colWidths=[95*mm, 79*mm])
+            header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                        ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+            body.append(header)
+        else:
+            body.append(_paragraph(f"单位：{company_name}　日期：{v.voucher_date}　凭证号：{v.voucher_no}", normal))
+        body.append(Spacer(1, 5*mm))
         rows = [[_paragraph(x, normal) for x in ("摘要", "总账科目", "明细科目", "借方金额", "贷方金额")]]
         for e in v.entries:
             rows.append([_paragraph(e.summary or v.note, normal),

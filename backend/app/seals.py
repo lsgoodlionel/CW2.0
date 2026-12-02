@@ -86,11 +86,12 @@ def pdf_seal(db, kind: str):
 class StampedCompanyName(Flowable):
     """将透明印章盖在企业名称正文上，保留原文可检索和复制。"""
 
-    def __init__(self, name: str, style, seal: PdfImage):
+    def __init__(self, name: str, style, seal: PdfImage, label: str = "企业名称："):
         super().__init__()
-        self.paragraph = Paragraph(f"企业名称：{escape(name)}", style)
+        self.paragraph = Paragraph(f"{escape(label)}{escape(name)}", style)
         self.style = style
         self.seal = seal
+        self.label = label
 
     def wrap(self, availWidth, availHeight):
         self.width = availWidth
@@ -101,7 +102,7 @@ class StampedCompanyName(Flowable):
 
     def draw(self):
         self.paragraph.drawOn(self.canv, 0, (self.height - self.text_height) / 2)
-        label_width = pdfmetrics.stringWidth("企业名称：", self.style.fontName, self.style.fontSize)
+        label_width = pdfmetrics.stringWidth(self.label, self.style.fontName, self.style.fontSize)
         self.seal.drawOn(self.canv, label_width + 2 * mm,
                          (self.height - self.seal.drawHeight) / 2)
 

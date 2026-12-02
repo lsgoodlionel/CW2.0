@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag } from 'antd'
+import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag, Tabs } from 'antd'
 import {
   DashboardOutlined, FileTextOutlined, ProfileOutlined, BarChartOutlined,
   SettingOutlined, BookOutlined, HistoryOutlined, TeamOutlined, IdcardOutlined,
@@ -50,6 +50,24 @@ interface MenuItemDef {
   saasOnly?: boolean
 }
 
+const APPROVAL_PAGES: MenuItemDef[] = [
+  { key: '/approvals', icon: <AuditOutlined />, label: '审批中心', module: 'approval' },
+  { key: '/workflow', icon: <PartitionOutlined />, label: '流程设计', module: 'workflow' },
+  { key: '/expense-apply', icon: <FileDoneOutlined />, label: '费用申请', module: 'expense_apply' },
+  { key: '/expense', icon: <SolutionOutlined />, label: '费用报销', module: 'expense' },
+]
+
+const SYSTEM_PAGES: MenuItemDef[] = [
+  { key: '/about', icon: <InfoCircleOutlined />, label: '关于系统', module: '' },
+  { key: '/logs', icon: <HistoryOutlined />, label: '操作日志', module: 'logs' },
+  { key: '/users', icon: <SafetyCertificateOutlined />, label: '用户与权限', module: 'user' },
+  { key: '/ai-settings', icon: <RobotOutlined />, label: 'AI 模型配置', module: '', adminOnly: true },
+  { key: '/financial-rules', icon: <BookOutlined />, label: '财务规则模板', module: '', adminOnly: true },
+  { key: '/settings', icon: <SettingOutlined />, label: '企业信息', module: 'company' },
+  { key: '/platform', icon: <ClusterOutlined />, label: '平台管理', module: '', superOnly: true, saasOnly: true },
+  { key: '/diagnostics', icon: <BugOutlined />, label: '运行诊断', module: '', superOnly: true },
+]
+
 const MENU: MenuItemDef[] = [
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', module: '' },
   { key: '/intake', icon: <InboxOutlined />, label: '智能收集', module: 'voucher' },
@@ -59,20 +77,10 @@ const MENU: MenuItemDef[] = [
   { key: '/accounts', icon: <ProfileOutlined />, label: '会计科目', module: 'account' },
   { key: '/ledgers', icon: <BookOutlined />, label: '会计账簿', module: 'ledger' },
   { key: '/reports', icon: <BarChartOutlined />, label: '财务报表', module: 'report' },
-  { key: '/workflow', icon: <PartitionOutlined />, label: '流程设计', module: 'workflow' },
-  { key: '/approvals', icon: <AuditOutlined />, label: '审批中心', module: 'approval' },
-  { key: '/expense-apply', icon: <FileDoneOutlined />, label: '费用申请', module: 'expense_apply' },
-  { key: '/expense', icon: <SolutionOutlined />, label: '费用报销', module: 'expense' },
+  { key: '/approval-management', icon: <AuditOutlined />, label: '审批管理', module: '' },
   { key: '/contracts', icon: <FileProtectOutlined />, label: '合同管理', module: 'contract' },
   { key: '/tax', icon: <CalculatorOutlined />, label: '税务管理', module: 'tax' },
-  { key: '/logs', icon: <HistoryOutlined />, label: '操作日志', module: 'logs' },
-  { key: '/users', icon: <SafetyCertificateOutlined />, label: '用户与权限', module: 'user' },
-  { key: '/ai-settings', icon: <RobotOutlined />, label: 'AI 模型配置', module: '', adminOnly: true },
-  { key: '/financial-rules', icon: <BookOutlined />, label: '财务规则模板', module: '', adminOnly: true },
-  { key: '/settings', icon: <SettingOutlined />, label: '企业信息', module: 'company' },
-  { key: '/platform', icon: <ClusterOutlined />, label: '平台管理', module: '', superOnly: true, saasOnly: true },
-  { key: '/diagnostics', icon: <BugOutlined />, label: '运行诊断', module: '', superOnly: true },
-  { key: '/about', icon: <InfoCircleOutlined />, label: '关于系统', module: '' },
+  { key: '/system', icon: <SettingOutlined />, label: '系统管理', module: '' },
 ]
 
 export default function App() {
@@ -119,7 +127,7 @@ export default function App() {
     )
   }
 
-  const visibleMenu = MENU.filter((m) => {
+  const canSeePage = (m: MenuItemDef) => {
     // 仅 SaaS 项:私有化部署隐藏(如平台管理)
     if (m.saasOnly && !user.is_saas) return false
     // 仅超管项:非超管隐藏(如平台管理、运行诊断)
@@ -127,8 +135,16 @@ export default function App() {
     if (m.adminOnly) return user.is_super_admin || user.is_tenant_admin
     // 普通项:无模块要求或具备 <module>:view 权限
     return !m.module || hasPerm(user, m.module, 'view')
-  })
-  const selectedKey =
+  }
+  const visibleApproval = APPROVAL_PAGES.filter(canSeePage)
+  const visibleSystem = SYSTEM_PAGES.filter(canSeePage)
+  const visibleMenu = MENU.filter((m) =>
+    m.key === '/approval-management' ? visibleApproval.length > 0 : canSeePage(m))
+  const pageMatches = (key: string) => location.pathname === key || location.pathname.startsWith(`${key}/`)
+  const approvalPage = visibleApproval.find((page) => pageMatches(page.key))
+  const systemPage = visibleSystem.find((page) => pageMatches(page.key))
+  const activeGroup = approvalPage ? '/approval-management' : systemPage ? '/system' : null
+  const selectedKey = activeGroup ||
     visibleMenu.map((m) => m.key)
       .filter((k) => k !== '/' && location.pathname.startsWith(k))
       .sort((a, b) => b.length - a.length)[0] || '/'
@@ -148,7 +164,8 @@ export default function App() {
         <div className="app-logo">💰 财务记账系统</div>
         <Menu theme="dark" mode="inline" selectedKeys={[selectedKey]}
           items={visibleMenu.map(({ key, icon, label }) => ({ key, icon, label }))}
-          onClick={({ key }) => navigate(key)} />
+          onClick={({ key }) => navigate(key === '/system' ? '/about' :
+            key === '/approval-management' ? visibleApproval[0]?.key || '/' : key)} />
       </Sider>
       <Layout>
         <Header style={{ background: '#fff', padding: '0 24px', display: 'flex',
@@ -167,6 +184,10 @@ export default function App() {
           </Dropdown>
         </Header>
         <Content style={{ margin: 24 }}>
+          {activeGroup && <Tabs activeKey={(approvalPage || systemPage)?.key}
+            onChange={(key) => navigate(key)}
+            items={(activeGroup === '/approval-management' ? visibleApproval : visibleSystem)
+              .map(({ key, label }) => ({ key, label }))} />}
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/intake" element={<Intake />} />
@@ -181,15 +202,17 @@ export default function App() {
             <Route path="/ledgers" element={<Ledgers />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/workflow" element={<Workflow />} />
+            <Route path="/approval-management" element={<Navigate to={visibleApproval[0]?.key || '/'} replace />} />
             <Route path="/approvals" element={<ApprovalCenter />} />
             <Route path="/expense-apply" element={<ExpenseApply />} />
             <Route path="/expense" element={<Expense />} />
             <Route path="/contracts" element={<Contracts />} />
             <Route path="/tax" element={<Tax />} />
+            <Route path="/system" element={<Navigate to="/about" replace />} />
             <Route path="/about" element={<About />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/users" element={<UsersAdmin />} />
-            <Route path="/settings" element={<Settings />} />
+            <Route path="/settings/*" element={<Settings />} />
             <Route path="/platform" element={<PlatformAdmin />} />
             <Route path="/diagnostics" element={<Diagnostics />} />
             <Route path="*" element={<Navigate to="/" replace />} />

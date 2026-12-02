@@ -7,11 +7,13 @@ from decimal import Decimal
 from types import SimpleNamespace
 from pathlib import Path
 from openpyxl import load_workbook
+from PIL import Image, ImageDraw
+from reportlab.lib.units import mm
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app import archive_preview, ledger_archive, ledgers, models, report_pdf, reports_cn
+from app import archive_preview, ledger_archive, ledgers, models, report_pdf, reports_cn, seals
 from app.config import settings
 from app.database import Base
 from app.tenant import install_tenant_isolation, set_current_tenant
@@ -46,6 +48,12 @@ def test_archive_and_print():
         models.VoucherEntry(line_no=2, account=bank, debit=0, credit=Decimal("50")),
     ])
     db.add_all([posted, draft, earlier]); db.flush()
+    seal_image = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+    ImageDraw.Draw(seal_image).ellipse((5, 5, 115, 115), outline=(210, 0, 0, 255), width=8)
+    seal_bytes = io.BytesIO()
+    seal_image.save(seal_bytes, format="PNG")
+    db.add(models.CompanySeal(kind="finance", image_data=seal_bytes.getvalue(),
+                              sha256=seals.digest(seal_bytes.getvalue())))
     with tempfile.TemporaryDirectory() as temp:
         previous = settings.upload_dir
         settings.upload_dir = temp
@@ -76,7 +84,18 @@ def test_archive_and_print():
                 assert zf.read(attachment_item["path"]) == ledger_archive.item_content(
                     db, period, "all", vouchers, items, attachment_item)
                 assert zf.read("凭证封面.pdf").startswith(b"%PDF")
-                assert len([name for name in names if name.endswith("子封面.pdf")]) == 1
+                stamped_files = [item["path"] for item in items
+                                 if item["type"] in {"总封面", "子封面", "凭证"}]
+                assert len(stamped_files) == 3
+                for name in stamped_files:
+                    content = zf.read(name)
+                    assert b"/Subtype /Image" in content, name
+                    item = next(i for i in items if i["path"] == name)
+                    assert b"/Subtype /Image" in ledger_archive.item_content(
+                        db, period, "all", vouchers, items, item)
+                    preview, mime = archive_preview.render_file(name, content)
+                    assert mime == "application/pdf" and preview == content
+                assert seals.pdf_seal(db, "finance").drawWidth == 22 * mm
                 voucher_index = next(i for i, name in enumerate(zf.namelist()) if name.endswith(f"_{posted.id}.pdf"))
                 assert zf.namelist()[voucher_index + 1] == attachment_item["path"]
                 assert zf.read("账簿/会计账簿.xlsx").startswith(b"PK")
@@ -89,7 +108,14 @@ def test_archive_and_print():
                 assert mime.startswith("text/html") and "封面".encode() in html
                 pdf, mime = archive_preview.render_file("凭证.pdf", zf.read("凭证封面.pdf"))
                 assert mime == "application/pdf" and pdf.startswith(b"%PDF")
+            dated = ledger_archive.build_archive(db, period, "all", "date")
+            with zipfile.ZipFile(io.BytesIO(dated)) as zf:
+                month_cover = next(name for name in zf.namelist() if name.endswith("子封面.pdf"))
+                assert "2026-07" in month_cover
+                assert b"/Subtype /Image" in zf.read(month_cover)
             assert report_pdf.build_report_pdf(db, period).startswith(b"%PDF")
+            assert b"/Subtype /Image" in ledger_archive.build_vouchers_pdf(
+                db, [posted], "测试公司", include_cover=True)
             assert report_pdf.build_report_pdf(db, period, "portrait").startswith(b"%PDF")
             tax = SimpleNamespace(entries=[
                 SimpleNamespace(account=models.Account(code="2221", name="应交税费", category="liability", direction="credit"),

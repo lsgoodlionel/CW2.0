@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
-import { Card, Select, Segmented, Button, Space, Table, Tag, Empty, Alert, DatePicker, Modal, Tree, Input, message, Radio, Typography } from 'antd'
+import { Card, Select, Segmented, Button, Space, Table, Tag, Empty, Alert, DatePicker, Modal, Tree, Input, message, Radio, Typography, Tabs } from 'antd'
 import { DownloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http, Account, withToken, Ledger, LedgerRow, LEDGER_TYPE_LABEL, formatAmount } from '../api'
@@ -27,6 +27,7 @@ export default function Ledgers() {
   const [data, setData] = useState<Ledger | null>(null)
   const [loading, setLoading] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveTab, setArchiveTab] = useState<'package' | 'quick' | 'records'>('package')
   const [archiveMode, setArchiveMode] = useState<'subject' | 'date'>('subject')
   const [archiveLedgerType, setArchiveLedgerType] = useState<string>('all')
   const [folderNames, setFolderNames] = useState<Record<string, string>>(() => {
@@ -36,7 +37,6 @@ export default function Ledgers() {
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [fondsNo, setFondsNo] = useState('')
   const [catalogNo, setCatalogNo] = useState('')
-  const [recordOpen, setRecordOpen] = useState(false)
   const [recordQuery, setRecordQuery] = useState('')
   const [archiveRecords, setArchiveRecords] = useState<ArchiveRecord[]>([])
   const [fileBusy, setFileBusy] = useState<string | null>(null)
@@ -57,18 +57,20 @@ export default function Ledgers() {
 
   useEffect(() => {
     setLoading(true)
+    setArchivePreview(null)
     http.get<Ledger>('/ledgers', { params })
       .then((r) => setData(r.data))
       .finally(() => setLoading(false))
   }, [params])
 
-  const exportExcel = (all: boolean) => {
-    const p = { ...params, ledger_type: all ? 'all' : ledgerType }
+  const exportExcel = () => {
+    const p = { ...params, ledger_type: archiveLedgerType }
     const qs = new URLSearchParams(p as Record<string, string>).toString()
     window.open(withToken(`/api/ledgers/export-excel?${qs}`), '_blank')
   }
   const exportPdf = (preview: boolean) => {
-    const qs = new URLSearchParams({ ...params, preview: String(preview) } as Record<string, string>).toString()
+    const qs = new URLSearchParams({ ...params, ledger_type: archiveLedgerType,
+      preview: String(preview) } as Record<string, string>).toString()
     window.open(withToken(`/api/ledgers/export-pdf?${qs}`), '_blank')
   }
   const archivePayload = () => ({ ...params, ledger_type: archiveLedgerType,
@@ -101,7 +103,6 @@ export default function Ledgers() {
       setTimeout(() => URL.revokeObjectURL(url), 30000)
       const archiveNo = String(r.headers['x-archive-no'] || '')
       message.success(`归档已保存，档案编号：${archiveNo}`)
-      if (recordOpen) loadArchiveRecords(recordQuery)
     } catch { message.error('归档包生成失败') }
     finally { setArchiveBusy(false) }
   }
@@ -167,18 +168,11 @@ export default function Ledgers() {
         <Select allowClear placeholder="全部科目" style={{ width: 200 }} value={accountCode}
           showSearch optionFilterProp="label" onChange={setAccountCode}
           options={accounts.map((a) => ({ value: a.code, label: `${a.code} ${a.name}` }))} />
-        <Button type="primary" icon={<DownloadOutlined />} onClick={() => exportExcel(false)}>
-          导出本账簿
-        </Button>
-        <Button icon={<DownloadOutlined />} onClick={() => exportExcel(true)}>
-          导出全套账簿
-        </Button>
-        <Button onClick={() => exportPdf(true)}>预览盖章账簿 PDF</Button>
-        <Button icon={<DownloadOutlined />} onClick={() => exportPdf(false)}>下载盖章账簿 PDF</Button>
-        <Button icon={<DownloadOutlined />} onClick={() => { setArchiveOpen(true); setArchivePreview(null) }}>
+        <Button type="primary" icon={<DownloadOutlined />} onClick={() => {
+          setArchiveTab('package'); setArchiveOpen(true); setArchivePreview(null)
+        }}>
           导出账簿及凭证附件
         </Button>
-        <Button onClick={() => { setRecordOpen(true); loadArchiveRecords() }}>查询归档记录</Button>
       </Space>
 
       {data?.note && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={data.note} />}
@@ -206,24 +200,44 @@ export default function Ledgers() {
           />
         </div>
       ))}
-      <Modal title="账簿、凭证及附件归档" open={archiveOpen} width={920}
-        onCancel={() => setArchiveOpen(false)} footer={[
+      <Modal title="账簿导出与归档" open={archiveOpen} width={980}
+        onCancel={() => setArchiveOpen(false)} footer={archiveTab === 'package' ? [
           <Button key="preview" loading={archiveBusy} onClick={previewArchive}>预览目录与清单</Button>,
           <Button key="export" type="primary" loading={archiveBusy} disabled={!archivePreview}
             onClick={exportArchive}>一键打包下载</Button>,
-        ]}>
-        <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          <Typography.Text>按当前账簿种类、期间与科目筛选归档，仅包含已入账凭证。每次导出一份总封面，每个费用科目或月份一份子封面，附件紧随对应凭证。导出后可凭档案编号查询和重新下载。</Typography.Text>
+        ] : null}>
+        <Tabs activeKey={archiveTab} onChange={(key) => {
+          setArchiveTab(key as typeof archiveTab)
+          if (key === 'records') loadArchiveRecords(recordQuery)
+        }} items={[
+          { key: 'package', label: '账簿与凭证附件归档' },
+          { key: 'quick', label: '单独导出账簿' },
+          { key: 'records', label: '查询归档记录' },
+        ]} />
+        {archiveTab !== 'records' && <Space direction="vertical" style={{ width: '100%', marginBottom: 12 }}>
+          <Typography.Text>账簿范围</Typography.Text>
+          <Select value={archiveLedgerType} style={{ width: 250 }} onChange={(v) => {
+            setArchiveLedgerType(v); setArchivePreview(null)
+          }} options={[{ value: 'all', label: '全套六类账簿' },
+            ...Object.entries(LEDGER_TYPE_LABEL).map(([value, label]) => ({ value, label }))]} />
+          <Typography.Text type="secondary">期间与科目沿用页面上方的筛选条件。</Typography.Text>
+        </Space>}
+        {archiveTab === 'quick' && <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Typography.Text>单独取得当前范围的账簿，不生成归档编号；需要凭证和附件时请使用「账簿与凭证附件归档」。</Typography.Text>
+          <Space wrap>
+            <Button icon={<DownloadOutlined />} onClick={exportExcel}>下载账簿 Excel</Button>
+            <Button onClick={() => exportPdf(true)}>预览盖章账簿 PDF</Button>
+            <Button icon={<DownloadOutlined />} onClick={() => exportPdf(false)}>下载盖章账簿 PDF</Button>
+          </Space>
+        </Space>}
+        {archiveTab === 'package' && <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Typography.Text>按上方所选账簿范围和页面期间、科目筛选归档，仅包含已入账凭证。ZIP 同时包含账簿 Excel、盖章 PDF、凭证及附件；每次导出一份总封面，每个费用科目或月份一份子封面，附件紧随对应凭证。导出后可凭档案编号查询和重新下载。</Typography.Text>
           <Radio.Group value={archiveMode} onChange={(e) => { setArchiveMode(e.target.value); setArchivePreview(null) }}
             options={[{ label: '凭证及附件按费用科目', value: 'subject' }, { label: '凭证及附件按凭证日期', value: 'date' }]} />
           <Space wrap><Input style={{ width: 190 }} placeholder="全宗号（默认自动生成）" value={fondsNo}
             onChange={(e) => { setFondsNo(e.target.value); setArchivePreview(null) }} />
             <Input style={{ width: 190 }} placeholder="目录号（默认自动生成）" value={catalogNo}
               onChange={(e) => { setCatalogNo(e.target.value); setArchivePreview(null) }} /></Space>
-          <Select value={archiveLedgerType} style={{ width: 250 }} onChange={(v) => {
-            setArchiveLedgerType(v); setArchivePreview(null)
-          }} options={[{ value: 'all', label: '全套六类账簿' },
-            ...Object.entries(LEDGER_TYPE_LABEL).map(([value, label]) => ({ value, label }))]} />
           {archiveMode === 'subject' && <Space wrap>
             <Select showSearch placeholder="选择科目设置目录" style={{ width: 240 }} value={folderCode}
               onChange={setFolderCode} optionFilterProp="label"
@@ -258,11 +272,10 @@ export default function Ledgers() {
                   render: (path: string, item: ArchiveItem) => <Button type="link" size="small"
                     loading={fileBusy === path} onClick={() => previewFile(item)}>{path}</Button> }]} />
           </>}
-        </Space>
-      </Modal>
-      <Modal title="归档记录与编号反查" open={recordOpen} width={980} footer={null}
-        onCancel={() => setRecordOpen(false)}>
-        <Space style={{ marginBottom: 12 }}><Input placeholder="输入档案编号查询" value={recordQuery}
+        </Space>}
+        {archiveTab === 'records' && <>
+        <Typography.Text type="secondary">按档案编号反查已保存的归档包，可预览原文件并重新下载。</Typography.Text>
+        <Space style={{ display: 'flex', marginTop: 12, marginBottom: 12 }}><Input placeholder="输入档案编号查询" value={recordQuery}
           onChange={(e) => setRecordQuery(e.target.value)} onPressEnter={() => loadArchiveRecords(recordQuery)} />
           <Button onClick={() => loadArchiveRecords(recordQuery)}>查询</Button></Space>
         <Table rowKey="archive_no" size="small" dataSource={archiveRecords}
@@ -279,6 +292,7 @@ export default function Ledgers() {
             { title: '操作', render: (_, r) => <Button size="small" onClick={() =>
               window.open(withToken(`/api/ledgers/archive-records/${encodeURIComponent(r.archive_no)}/download`), '_blank')}>
               下载归档包</Button> }]} />
+        </>}
       </Modal>
       <Modal title={`文件预览：${filePreview?.path || ''}`} open={Boolean(filePreview)} width={980}
         onCancel={closeFilePreview} footer={<Button onClick={closeFilePreview}>关闭</Button>} destroyOnClose>
