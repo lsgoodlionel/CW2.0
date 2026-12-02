@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals
+from .financial_rules import match_approved
 from .intake_models import IntakeDocument
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
 from .tenant import get_current_tenant
@@ -109,6 +110,16 @@ def suggest_account(db: Session, document_id: int,
         models.Account.is_active.is_(True)).order_by(models.Account.code)).all()
     if not accounts:
         return None
+    approved = match_approved(db, evidence)
+    if approved is not None:
+        business = [line for line in approved.lines if line["account_code"].startswith("6")]
+        if len(business) == 1:
+            account = next((item for item in accounts if item.code == business[0]["account_code"]), None)
+            if account is not None:
+                return AccountSuggestion(account.id, account.code, account.name,
+                                         f"已批准模板 {approved.name} v{approved.version}；各行金额与结算仍须人工核对", None,
+                                         "approved_rule", evidence.event, evidence.role,
+                                         evidence.warnings + ("模板分录需人工逐行审核，不会自动入账",))
     candidate = rule_candidate(evidence)
     if candidate is not None:
         account = next((item for item in accounts if item.code == candidate.account_code), None)

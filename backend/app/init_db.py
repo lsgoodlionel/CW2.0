@@ -3,7 +3,7 @@ from sqlalchemy import inspect, text, select
 
 from .database import Base, engine, SessionLocal
 from . import models
-from . import intake_models, intake_guard, llm_settings  # Register CW2.0 tables before create_all.
+from . import intake_models, intake_guard, llm_settings, financial_rules  # Register CW2.0 tables before create_all.
 from .seed_accounts import ACCOUNTS
 from .seed_subaccounts import SUB_ACCOUNTS
 from . import subaccounts_svc
@@ -76,6 +76,7 @@ def _seed_membership(db) -> None:
 _ADDED_COLUMNS = {
     "intake_documents": [
         ("batch_id", "INTEGER"),
+        ("expense_claim_id", "INTEGER"),
     ],
     "vouchers": [
         ("customer_id", "INTEGER"),

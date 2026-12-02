@@ -34,6 +34,8 @@ def _attach(db: Session, documents: list[IntakeDocument], voucher: models.Vouche
     for document in documents:
         if document.voucher_id == voucher.id:
             continue
+        if document.expense_claim_id is not None:
+            raise HTTPException(409, "收集文件已归属报销单")
         if document.voucher_id is not None:
             raise HTTPException(409, "收集文件已归属其他凭证")
         if not Path(document.stored_path).is_file():
@@ -68,6 +70,8 @@ def create_draft(db: Session, document_ids: list[int],
     if payload.status != "draft":
         raise HTTPException(400, "智能制证仅允许生成草稿")
     documents = _load_documents(db, document_ids)
+    if any(document.expense_claim_id is not None for document in documents):
+        raise HTTPException(409, "收集文件已归属报销单，请刷新后核对")
     linked = {document.voucher_id for document in documents if document.voucher_id is not None}
     if linked:
         if len(linked) == 1 and all(document.voucher_id in linked for document in documents):

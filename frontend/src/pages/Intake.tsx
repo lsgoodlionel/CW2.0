@@ -13,6 +13,7 @@ interface CollectedDocument {
   warnings: string[]
   duplicate: boolean
   voucher_id: number | null
+  expense_claim_id: number | null
   batch_id: number | null
 }
 
@@ -22,10 +23,19 @@ interface AccountSuggestion {
   account_name: string
   reason: string
   confidence: number | null
-  source?: 'rule' | 'model' | string
+  source?: 'approved_rule' | 'rule' | 'model' | string
   business_event?: string
   party_role?: string
   warnings?: string[]
+}
+
+interface TemplatePreview {
+  matched: boolean
+  name?: string
+  version?: number
+  rationale?: string
+  lines?: { side: 'debit' | 'credit'; account_code: string; account_name: string; amount_basis: string }[]
+  warnings: string[]
 }
 
 interface Candidate {
@@ -54,9 +64,21 @@ interface IntakeBatch {
   needs_review: number
 }
 
+interface ExpenseClaimOption {
+  id: number
+  claim_no: string
+  reason: string
+  status: string
+  total_amount: number | string
+}
+
 const statusLabel: Record<string, string> = {
   pending: '待处理', processing: '识别中', recognized: '待确认', needs_review: '待人工核对',
   unassigned: '待归属', assigned: '已归属', duplicate: '重复文件', failed: '处理失败',
+}
+
+const claimStatusLabel: Record<string, string> = {
+  draft: '草稿', pending: '审批中', approved: '已通过', rejected: '已驳回', paid: '已生成凭证',
 }
 
 const fieldLabels: Record<string, string> = {
@@ -116,7 +138,13 @@ export default function Intake() {
   const [batchBusy, setBatchBusy] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
   const [suggestion, setSuggestion] = useState<AccountSuggestion | null>(null)
+  const [templatePreview, setTemplatePreview] = useState<TemplatePreview | null>(null)
+  const [previewingTemplate, setPreviewingTemplate] = useState(false)
   const [businessContext, setBusinessContext] = useState('未说明')
+  const [claimPickerGroup, setClaimPickerGroup] = useState<GroupPreview | null>(null)
+  const [claimPickerId, setClaimPickerId] = useState<number | null>(null)
+  const [claimOptions, setClaimOptions] = useState<ExpenseClaimOption[]>([])
+  const [claimPickerBusy, setClaimPickerBusy] = useState(false)
 
   const loadDocuments = useCallback(async () => {
     setLoading(true)
@@ -126,6 +154,10 @@ export default function Intake() {
         http.get<IntakeBatch[]>('/intake/batches'),
       ])
       setDocuments(Array.isArray(data) ? data : data.items)
+      const available = new Set((Array.isArray(data) ? data : data.items)
+        .filter((document) => !document.voucher_id && !document.expense_claim_id)
+        .map((document) => document.id))
+      setSelectedIds((ids) => ids.filter((id) => available.has(id)))
       setBatches(batchData)
       setBatchId((current) => current !== null && batchData.some((batch) => batch.id === current)
         ? current : null)
@@ -179,6 +211,7 @@ export default function Intake() {
       setSelectedIds([])
       setGroups([])
       setSuggestion(null)
+      setTemplatePreview(null)
       setBusinessContext('未说明')
       message.success('收集批次已创建')
     } finally {
@@ -223,21 +256,62 @@ export default function Intake() {
     }
   }
 
+  const previewTemplate = async (documentId: number) => {
+    setPreviewingTemplate(true)
+    setTemplatePreview(null)
+    try {
+      const { data } = await http.post<TemplatePreview>('/financial-rules/document-preview', {
+        document_id: documentId, business_context: businessContext,
+      })
+      setTemplatePreview(data)
+    } finally {
+      setPreviewingTemplate(false)
+    }
+  }
+
+  const attachDocuments = async (group: GroupPreview, targetId: number, isClaim: boolean) => {
+    await http.post(isClaim ? '/intake/groups/attach-claim' : '/intake/groups/attach', {
+      document_ids: group.document_ids,
+      [isClaim ? 'expense_claim_id' : 'voucher_id']: targetId,
+    })
+    message.success(isClaim ? '已补到指定报销单' : '已补到凭证')
+    setGroups([])
+    setSelectedIds([])
+    await loadDocuments()
+  }
+
   const attachGroup = (group: GroupPreview, candidate: Candidate) => {
+    const isClaim = candidate.target_type === 'expense_claim'
     Modal.confirm({
       title: '确认附件归属',
-      content: `将所选 ${group.document_ids.length} 份原件补到凭证 ${candidate.target_id}？请先核对原件和交易。`,
+      content: `将所选 ${group.document_ids.length} 份原件补到${isClaim ? '报销单' : '凭证'} ${candidate.target_id}？请先核对原件、报销明细和交易；归属后不能再分配给其他业务对象。`,
       okText: '确认归属', cancelText: '取消',
-      onOk: async () => {
-        await http.post('/intake/groups/attach', {
-          document_ids: group.document_ids, voucher_id: candidate.target_id,
-        })
-        message.success('已补到凭证')
-        setGroups([])
-        setSelectedIds([])
-        await loadDocuments()
-      },
+      onOk: () => attachDocuments(group, candidate.target_id, isClaim),
     })
+  }
+
+  const openClaimPicker = async (group: GroupPreview) => {
+    setClaimPickerBusy(true)
+    try {
+      const { data } = await http.get<ExpenseClaimOption[]>('/expense/claims')
+      setClaimOptions(data)
+      setClaimPickerId(null)
+      setClaimPickerGroup(group)
+    } finally {
+      setClaimPickerBusy(false)
+    }
+  }
+
+  const attachChosenClaim = async () => {
+    if (!claimPickerGroup || !claimPickerId) return
+    setClaimPickerBusy(true)
+    try {
+      await attachDocuments(claimPickerGroup, claimPickerId, true)
+      setClaimPickerGroup(null)
+      setClaimPickerId(null)
+    } finally {
+      setClaimPickerBusy(false)
+    }
   }
 
   return (
@@ -246,7 +320,7 @@ export default function Intake() {
         <Typography.Paragraph type="secondary">上传发票、订单或付款材料，识别后核对票面信息与归属。文件和识别结果会保留在当前账套。</Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
-            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setBusinessContext('未说明') }}
+            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
             options={[{ value: 'all', label: '全部文件（含旧资料）' }, ...batches.map((batch) => ({
               value: batch.id,
               label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
@@ -274,13 +348,14 @@ export default function Intake() {
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
           <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
             renderItem={(item) => (
-              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null); setBusinessContext('未说明') }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
-                {!item.voucher_id && <Checkbox checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
+              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
+                {!item.voucher_id && !item.expense_claim_id && <Checkbox checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
                 <List.Item.Meta title={item.original_name} description={
                   <Space size={8}>
-                    <Tag color={item.duplicate ? 'orange' : item.voucher_id ? 'green' : 'blue'}>
-                      {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证' : statusLabel[item.status] || item.status}
+                    <Tag color={item.duplicate ? 'orange' : item.voucher_id || item.expense_claim_id ? 'green' : 'blue'}>
+                      {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证'
+                        : item.expense_claim_id ? '已关联报销单' : statusLabel[item.status] || item.status}
                     </Tag>
                     <span>{item.document_type || '类型待确认'}</span>
                   </Space>
@@ -295,12 +370,22 @@ export default function Intake() {
             <Space wrap><Typography.Text>已核对业务场景：</Typography.Text>
               <Select style={{ minWidth: 180 }} value={businessContext}
                 options={contextOptions.map((value) => ({ value, label: value }))}
-                onChange={(value) => { setBusinessContext(value); setSuggestion(null) }} />
+                onChange={(value) => { setBusinessContext(value); setSuggestion(null); setTemplatePreview(null) }} />
               <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>获取科目建议</Button>
+              <Button loading={previewingTemplate} onClick={() => void previewTemplate(selected.id)}>查看已批准分录模板</Button>
             </Space>
+            {templatePreview && <Alert type={templatePreview.matched ? 'info' : 'warning'} showIcon
+              message={templatePreview.matched ? `${templatePreview.name} v${templatePreview.version} · 待人工填金额` : '当前没有唯一匹配的已批准模板'}
+              description={<Space direction="vertical" size={0}>
+                {templatePreview.rationale && <span>批准依据：{templatePreview.rationale}</span>}
+                {templatePreview.lines?.map((line, index) => <span key={`${line.account_code}-${index}`}>
+                  {line.side === 'debit' ? '借' : '贷'}：{line.account_code} {line.account_name} · 金额人工核对（{line.amount_basis}）
+                </span>)}
+                {templatePreview.warnings.map((warning) => <span key={warning}>{warning}</span>)}
+              </Space>} />}
             {suggestion && <Alert type="info" showIcon message={`候选科目：${suggestion.account_code} ${suggestion.account_name}`}
               description={<Space direction="vertical" size={0}>
-                <span>{suggestion.source === 'rule' ? '内置规则' : suggestion.source === 'model' ? '模型建议' : '科目候选'}：{suggestion.reason}</span>
+                <span>{suggestion.source === 'approved_rule' ? '本账套已批准模板' : suggestion.source === 'rule' ? '内置规则' : suggestion.source === 'model' ? '模型建议' : '科目候选'}：{suggestion.reason}</span>
                 {suggestion.business_event && <span>业务事件：{eventLabels[suggestion.business_event] || suggestion.business_event}</span>}
                 {suggestion.party_role && <span>本账套角色：{roleLabels[suggestion.party_role] || suggestion.party_role}</span>}
                 {suggestion.confidence != null && <span>模型自报置信度：{Math.round(suggestion.confidence * 100)}%（未经本账套样本校准）</span>}
@@ -312,6 +397,7 @@ export default function Intake() {
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}
               renderItem={([name, value]) => <List.Item><strong style={{ minWidth: 145 }}>{fieldLabels[name] || name}</strong>{fieldText(value)}</List.Item>} />
             {selected.voucher_id && <Button href={`/vouchers/${selected.voucher_id}`}>查看关联凭证</Button>}
+            {selected.expense_claim_id && <Button onClick={() => navigate('/expense')}>前往费用报销（#{selected.expense_claim_id}）</Button>}
           </Space> : <Empty description="选择左侧文件查看识别结果" />}
         </Card></Col>
       </Row>
@@ -322,13 +408,31 @@ export default function Intake() {
           {group.candidates.map((candidate) => <Space key={`${candidate.target_type}-${candidate.target_id}`}>
             <Tag color={candidate.recommended ? 'green' : 'default'}>{candidate.recommended ? '优先核对' : '候选'}</Tag>
             <span>{candidate.target_type === 'voucher' ? '凭证' : '报销单'} {candidate.target_id} · {candidate.reasons.join('、')}</span>
-            {candidate.target_type === 'voucher' && <Button onClick={() => attachGroup(group, candidate)}>补到凭证</Button>}
+            {(candidate.target_type === 'voucher' || candidate.target_type === 'expense_claim') &&
+              <Button onClick={() => attachGroup(group, candidate)}>
+                {candidate.target_type === 'expense_claim' ? '补到报销单' : '补到凭证'}
+              </Button>}
           </Space>)}
+          <Button loading={claimPickerBusy} onClick={() => void openClaimPicker(group)}>
+            指定其他报销单归属
+          </Button>
           <Button onClick={() => navigate(`/vouchers/new?intakeDocumentIds=${group.document_ids.join(',')}`)}>
             核对分录并生成草稿
           </Button>
         </Space>
       </Card>)}
+      <Modal title="指定报销单归属" open={claimPickerGroup !== null}
+        onCancel={() => { setClaimPickerGroup(null); setClaimPickerId(null) }}
+        onOk={() => void attachChosenClaim()} okText="确认归属" confirmLoading={claimPickerBusy}
+        okButtonProps={{ disabled: claimPickerId === null }}>
+        <Typography.Paragraph>请核对原件与报销明细。归属后原件不能再分配给其他凭证或报销单。</Typography.Paragraph>
+        <Select showSearch style={{ width: '100%' }} placeholder="选择当前账套报销单"
+          value={claimPickerId} onChange={setClaimPickerId}
+          optionFilterProp="label" options={claimOptions.map((claim) => ({
+            value: claim.id,
+            label: `${claim.claim_no} · ${claim.reason || '无事由'} · ${claim.total_amount} 元 · ${claimStatusLabel[claim.status] || claim.status}`,
+          }))} />
+      </Modal>
     </Space>
   )
 }

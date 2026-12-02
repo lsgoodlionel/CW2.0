@@ -52,8 +52,8 @@ def find_target_candidates(db: Session, group: GroupSuggestion) -> list[TargetCa
         IntakeDocument.id.in_(group.document_ids))).all()
     if len(documents) != len(group.document_ids):
         raise ValueError("组内资料不存在或不属于当前账套")
-    if any(document.voucher_id for document in documents):
-        raise ValueError("已关联凭证的资料不能再次建议归属")
+    if any(document.voucher_id or document.expense_claim_id for document in documents):
+        raise ValueError("已归属凭证或报销单的资料不能再次建议归属")
     money, multi_invoice = _group_amount(documents)
     occurred = next((value for document in documents if (value := business_date(document)) is not None), None)
     periods = {value for document in documents if (value := service_period(document))}

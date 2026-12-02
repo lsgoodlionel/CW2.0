@@ -220,7 +220,7 @@ def extract_text_fields(text: str, source: str) -> dict:
         "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
         "issued_on": r"(?:开票日期|开具日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
-        "total_amount": rf"(?:价税合计(?:\s*\(小写\))?|小写)\s*[:：]?\s*{money}",
+        "total_amount": rf"(?:价税合计\s*(?:[（(]小写[）)])?|[（(]小写[）)]|小写)\s*[:：]?\s*{money}",
         "net_amount": rf"(?:不含税金额|金额合计|合计金额)\s*[:：]?\s*{money}",
         "tax_amount": rf"(?:税额合计|合计税额|税额|税款)\s*[:：]?\s*{money}",
         "tax_rate": r"(?:税率|征收率)\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9]+)?\s*[%％])",
@@ -292,29 +292,36 @@ def extract_pdf_fields(path: Path) -> dict:
         pages = [(index, page.extract_text() or "") for index, page in enumerate(reader.pages[:5], 1)]
     except Exception:
         return {}
-    if any(text.strip() for _, text in pages):
-        fields = {}
-        for index, text in pages:
-            for name, item in extract_text_fields(text, f"pdf:text:page{index}").items():
-                if name not in fields:
-                    fields[name] = item
-                elif fields[name]["value"] != item["value"]:
-                    fields[name].setdefault("conflicts", []).append(item)
+    fields = {}
+    for index, text in pages:
+        for name, item in extract_text_fields(text, f"pdf:text:page{index}").items():
+            if name not in fields:
+                fields[name] = item
+            elif fields[name]["value"] != item["value"]:
+                fields[name].setdefault("conflicts", []).append(item)
+    # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
+    if {"invoice_no", "issued_on", "total_amount"} <= fields.keys():
         _complete_amounts(fields)
         return fields
     try:
         import pypdfium2 as pdfium
         document = pdfium.PdfDocument(str(path))
         if len(document) == 0:
-            return {}
+            return fields
         page = document[0]
         width, height = page.get_size()
         if width * height * 4 > 40_000_000:
-            return {}
+            return fields
         image = page.render(scale=2).to_pil()
-        return extract_text_fields(_ocr_image(image), "pdf:ocr:page1")
+        for name, item in extract_text_fields(_ocr_image(image), "pdf:ocr:page1").items():
+            if name not in fields:
+                fields[name] = item
+            elif fields[name]["value"] != item["value"]:
+                fields[name].setdefault("conflicts", []).append(item)
+        _complete_amounts(fields)
+        return fields
     except Exception:
-        return {}
+        return fields
 
 
 def extract_ofd_fields(content: bytes) -> dict:

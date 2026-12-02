@@ -1,6 +1,7 @@
 """Receipt recognition keeps origin evidence across OFD and image paths."""
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -8,7 +9,7 @@ from PIL import Image
 
 from app.intake_service import (
     detect_file_type, extract_image_fields, extract_ofd_fields,
-    extract_text_fields, extract_xml_fields, validation_warnings,
+    extract_pdf_fields, extract_text_fields, extract_xml_fields, validation_warnings,
 )
 
 
@@ -86,3 +87,25 @@ def test_conflicting_structured_amounts_are_exposed_for_review():
     assert fields["total_amount"]["value"] == "800.00"
     assert fields["total_amount"]["conflicts"][0]["value"] == "900.00"
     assert any("total_amount" in warning for warning in validation_warnings(fields))
+
+
+def test_pdf_text_layer_with_missing_amount_is_complemented_by_ocr():
+    page = SimpleNamespace(extract_text=lambda: "发票号码：12345678\n开票日期：2026年10月1日")
+    render_page = SimpleNamespace(get_size=lambda: (600, 800),
+                                  render=lambda scale: SimpleNamespace(to_pil=lambda: object()))
+    pdf = SimpleNamespace(pages=[page])
+    # Pdfium 文档支持下标；使用小型假对象避免测试下载真实票样。
+    class RasterDocument:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            return render_page
+
+    with patch("pypdf.PdfReader", return_value=pdf), \
+         patch("pypdfium2.PdfDocument", return_value=RasterDocument()), \
+         patch("app.intake_service._ocr_image", return_value="(小写)¥800.00"):
+        fields = extract_pdf_fields(Path("synthetic.pdf"))
+    assert fields["invoice_no"]["source"] == "pdf:text:page1"
+    assert fields["total_amount"]["value"] == "800.00"
+    assert fields["total_amount"]["source"] == "pdf:ocr:page1"

@@ -112,8 +112,8 @@ def group_documents(db: Session, document_ids: list[int]) -> list[GroupSuggestio
         IntakeDocument.tenant_id == tenant_id, IntakeDocument.id.in_(document_ids))).all()
     if len(documents) != len(document_ids):
         raise ValueError("部分资料不存在或不属于当前账套")
-    if any(document.voucher_id for document in documents):
-        raise ValueError("已关联凭证的资料不能再次归组")
+    if any(document.voucher_id or document.expense_claim_id for document in documents):
+        raise ValueError("已归属凭证或报销单的资料不能再次归组")
     by_id = {document.id: document for document in documents}
     identities: dict[tuple[str, str, str], list[int]] = {}
     for document in documents:

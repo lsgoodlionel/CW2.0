@@ -24,6 +24,7 @@ import Logs from './pages/Logs'
 import UsersAdmin from './pages/Users'
 import Settings from './pages/Settings'
 import AISettings from './pages/AISettings'
+import FinancialRules from './pages/FinancialRules'
 import Intake from './pages/Intake'
 import PlatformAdmin from './pages/PlatformAdmin'
 import Diagnostics from './pages/Diagnostics'
@@ -67,6 +68,7 @@ const MENU: MenuItemDef[] = [
   { key: '/logs', icon: <HistoryOutlined />, label: '操作日志', module: 'logs' },
   { key: '/users', icon: <SafetyCertificateOutlined />, label: '用户与权限', module: 'user' },
   { key: '/ai-settings', icon: <RobotOutlined />, label: 'AI 模型配置', module: '', adminOnly: true },
+  { key: '/financial-rules', icon: <BookOutlined />, label: '财务规则模板', module: '', adminOnly: true },
   { key: '/settings', icon: <SettingOutlined />, label: '企业信息', module: 'company' },
   { key: '/platform', icon: <ClusterOutlined />, label: '平台管理', module: '', superOnly: true, saasOnly: true },
   { key: '/diagnostics', icon: <BugOutlined />, label: '运行诊断', module: '', superOnly: true },
@@ -169,6 +171,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/intake" element={<Intake />} />
             <Route path="/ai-settings" element={user.is_super_admin || user.is_tenant_admin ? <AISettings /> : <Navigate to="/" replace />} />
+            <Route path="/financial-rules" element={user.is_super_admin || user.is_tenant_admin ? <FinancialRules /> : <Navigate to="/" replace />} />
             <Route path="/vouchers" element={<VoucherList />} />
             <Route path="/vouchers/new" element={<VoucherEdit />} />
             <Route path="/vouchers/:id" element={<VoucherEdit />} />

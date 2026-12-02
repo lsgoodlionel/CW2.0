@@ -32,6 +32,8 @@ class IntakeDocument(Base, TenantMixin):
     extracted_fields: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     warnings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     voucher_id: Mapped[int | None] = mapped_column(ForeignKey("vouchers.id", ondelete="SET NULL"), nullable=True)
+    expense_claim_id: Mapped[int | None] = mapped_column(
+        ForeignKey("expense_claims.id", ondelete="SET NULL"), nullable=True, index=True)
     batch_id: Mapped[int | None] = mapped_column(ForeignKey("intake_batches.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
 

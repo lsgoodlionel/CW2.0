@@ -17,6 +17,7 @@ from .intake_service import ingest
 from .intake_grouping import group_documents
 from .intake_matching import find_target_candidates
 from .intake_vouchers import attach_to_voucher, create_draft
+from .intake_claims import attach_to_claim
 from .intake_batch import create_batch, add_document, finish_batch, batch_status, list_batches
 from .intake_llm import suggest_account
 from .intake_guard import review_voucher
@@ -34,6 +35,10 @@ class DocumentSelection(BaseModel):
 
 class AttachSelection(DocumentSelection):
     voucher_id: int
+
+
+class AttachClaimSelection(DocumentSelection):
+    expense_claim_id: int
 
 
 class DraftSelection(DocumentSelection):
@@ -78,6 +83,7 @@ def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
         "document_type": document.document_type, "original_name": document.original_name,
         "extracted_fields": document.extracted_fields, "warnings": document.warnings,
         "duplicate": duplicate, "voucher_id": document.voucher_id,
+        "expense_claim_id": document.expense_claim_id,
         "batch_id": document.batch_id,
     }
 
@@ -187,6 +193,19 @@ def confirm_attachment(payload: AttachSelection, db: Session = Depends(get_db),
     _guard(user, "edit")
     voucher = attach_to_voucher(db, payload.document_ids, payload.voucher_id)
     return {"voucher_id": voucher.id, "status": voucher.status}
+
+
+@router.post("/groups/attach-claim")
+def confirm_claim_attachment(payload: AttachClaimSelection, db: Session = Depends(get_db),
+                             user=Depends(current_user)):
+    _guard(user, "edit")
+    _tenant_id()
+    if user is not None and not getattr(user, "is_super_admin", False):
+        if not auth_svc.user_has(user, "expense", "edit"):
+            raise HTTPException(403, "无权修改费用报销单")
+    claim = attach_to_claim(db, payload.document_ids, payload.expense_claim_id)
+    return {"expense_claim_id": claim.id, "status": claim.status,
+            "voucher_id": claim.voucher_id}
 
 
 @router.post("/groups/draft", status_code=201)

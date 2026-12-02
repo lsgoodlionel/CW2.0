@@ -84,8 +84,10 @@ def batch_status(db: Session, batch_id: int) -> dict:
         "finished_at": batch.finished_at,
         "document_ids": [document.id for document in documents],
         "total": len(documents),
-        "assigned": sum(document.voucher_id is not None for document in documents),
-        "needs_review": sum(document.voucher_id is None for document in documents),
+        "assigned": sum(document.voucher_id is not None or document.expense_claim_id is not None
+                        for document in documents),
+        "needs_review": sum(document.voucher_id is None and document.expense_claim_id is None
+                            for document in documents),
     }
 
 
