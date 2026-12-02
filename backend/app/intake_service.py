@@ -298,15 +298,84 @@ def extract_image_fields(path: Path) -> dict:
     return extract_text_fields(text, "image:ocr")
 
 
+def _invoice_columns(fields, blocks, page):
+    """数电票竖排购销栏。用两侧标签定位，拒绝缺列、多候选或颠倒版式。"""
+    def unique(label):
+        hits = [b for b in blocks if "".join(b[2].split()) == label]
+        return hits[0] if len(hits) == 1 else None
+
+    buyer, seller = unique("购"), unique("销")
+    if not buyer or not seller or abs(buyer[1] - seller[1]) > 3:
+        return
+    width = seller[0] - buyer[0]
+    if width < 100:
+        return
+
+    def add(key, block, value=None):
+        x, y, raw = block
+        _append_candidate(fields, key, value or raw, f"pdf:columns:page{page}",
+                          raw, {"page": page, "x": x, "y": y})
+
+    for role, (left, top, _) in (("buyer", buyer), ("seller", seller)):
+        column = [b for b in blocks if left <= b[0] < left + width and top-48 <= b[1] <= top+3]
+        if not any("纳税人识别号" in b[2] for b in column):
+            continue
+        ids = [b for b in column if b[1] < top-15 and re.fullmatch(r"[A-Z0-9]{15,20}", b[2])]
+        names = [b for b in column if b[0] > left+10 and b[1] > top-16
+                 and len(b[2]) >= 2 and not re.search(r"名称|[:：\n]", b[2])]
+        if len(ids) == 1:
+            add(role+"_tax_id", ids[0])
+            if len(names) == 1:
+                add(role+"_name", names[0])
+
+    for key, label, pattern in (
+        ("invoice_no", "发票号码", r"[0-9]{20}"),
+        ("issued_on", "开票日期", r"20\d{2}年\d{1,2}月\d{1,2}日"),
+    ):
+        labels = [b for b in blocks if label in b[2] and b[1] > buyer[1]]
+        if len(labels) != 1:
+            continue
+        hits = [b for b in blocks if b[0] > max(labels[0][0], seller[0])
+                and abs(b[1]-labels[0][1]) < 3 and re.fullmatch(pattern, b[2])]
+        if len(hits) == 1:
+            value = _date(hits[0][2]) if key == "issued_on" else hits[0][2]
+            if value:
+                add(key, hits[0], value)
+
+    gross = [b for b in blocks if b[2].startswith("价税合计")]
+    if len(gross) == 1:
+        values = [b for b in blocks if b[0] > seller[0] and abs(b[1]-gross[0][1]) < 3
+                  and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2])]
+        if len(values) == 1:
+            add("total_amount", values[0], values[0][2][1:].strip().replace(",", ""))
+
+    total = unique("合计")
+    if total and total[1] < buyer[1]-48:
+        amounts = sorted(b for b in blocks if b[0] > seller[0] and abs(b[1]-total[1]) < 3
+                         and re.fullmatch(r"[¥￥]\s*\d+(?:,\d{3})*\.\d{2}", b[2]))
+        if len(amounts) == 2 and amounts[1][0]-amounts[0][0] > 30:
+            for key, block in zip(("net_amount", "tax_amount"), amounts):
+                add(key, block, block[2][1:].strip().replace(",", ""))
+
+
 def extract_pdf_fields(path: Path) -> dict:
     try:
         from pypdf import PdfReader
         reader = PdfReader(str(path))
-        pages = [(index, page.extract_text() or "") for index, page in enumerate(reader.pages[:5], 1)]
+        pages = []
+        for index, page in enumerate(reader.pages[:5], 1):
+            blocks = []
+            def collect(raw, cm, tm, *_):
+                if raw.strip():
+                    blocks.append((tm[4]*cm[0]+tm[5]*cm[2]+cm[4],
+                                   tm[4]*cm[1]+tm[5]*cm[3]+cm[5], raw.strip()))
+            content = page.extract_text(visitor_text=collect) or ""
+            pages.append((index, content, blocks))
     except Exception:
         return {}
     fields = {}
-    for index, text in pages:
+    for index, text, blocks in pages:
+        _invoice_columns(fields, blocks, index)
         for name, item in extract_text_fields(text, f"pdf:text:page{index}").items():
             if name not in fields:
                 fields[name] = item

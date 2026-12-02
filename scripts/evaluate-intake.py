@@ -5,6 +5,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -83,6 +84,9 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
               "warnings": 0, "account_labeled": 0, "account_correct": 0,
               "rule": 0, "model": 0, "manual": 0, "blocked": 0,
               "model_abstained": 0, "sample_errors": 0, "model_errors": 0}
+    seen = set()
+    result["duplicates"] = 0
+    reviewed_types = set()
     for sample in samples:
         try:
             relative = Path(sample["file"])
@@ -91,9 +95,18 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
             path = (root / relative).resolve()
             if not path.is_relative_to(root):
                 raise ValueError("样本路径超出清单目录")
+            if not path.is_file() or path.stat().st_size > 20 * 1024 * 1024:
+                raise ValueError("无效样本")
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            if digest in seen:
+                result["duplicates"] += 1
+                continue
+            seen.add(digest)
             fields = _extract(path)
             result["samples"] += 1
-            sample_type = str(sample.get("sample_type", "未分类"))[:40]
+            sample_type = sample.get("sample_type")
+            if sample_type not in {"普票", "专票", "回单", "铁路客票", "航空行程单", "税票", "订单"}:
+                sample_type = "未分类"
             result["sample_types"][sample_type] = result["sample_types"].get(sample_type, 0) + 1
             result["warnings"] += len(validation_warnings(fields))
             for name, expected in sample.get("expected_fields", {}).items():
@@ -104,13 +117,18 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
                     result["field_correct"] += 1
                     item["correct"] += 1
             if "expected_account_code" in sample:
+                if not isinstance(sample["expected_account_code"], str) or not sample["expected_account_code"].strip():
+                    raise ValueError("科目答案不能为空")
+                if sample.get("gold_reviewed") is True:
+                    result["financial_gold_reviewed"] += 1
+                    if sample_type != "未分类":
+                        reviewed_types.add(sample_type)
                 result["account_labeled"] += 1
                 code, source = _account_candidate(sample, fields, model_config)
                 result[source] += 1
                 if code == sample["expected_account_code"]:
                     result["account_correct"] += 1
                 if sample.get("gold_reviewed") is True:
-                    result["financial_gold_reviewed"] += 1
                     if code == sample["expected_account_code"]:
                         result["financial_gold_correct"] += 1
         except (HTTPError, URLError, TimeoutError):
@@ -126,7 +144,8 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
         if result["financial_gold_reviewed"] else None)
     result["sufficient_for_acceptance"] = (result["samples"] >= 100
                                             and result["financial_gold_reviewed"] >= 50
-                                            and len(result["sample_types"]) >= 4)
+                                            and len(reviewed_types) >= 4
+                                            and not result["sample_errors"] and not result["model_errors"])
     return result
 
 

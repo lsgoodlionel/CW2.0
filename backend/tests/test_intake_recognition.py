@@ -97,7 +97,7 @@ def test_conflicting_structured_amounts_are_exposed_for_review():
 
 
 def test_pdf_text_layer_with_missing_amount_is_complemented_by_ocr():
-    page = SimpleNamespace(extract_text=lambda: "发票号码：12345678\n开票日期：2026年10月1日")
+    page = SimpleNamespace(extract_text=lambda **kwargs: "发票号码：12345678\n开票日期：2026年10月1日")
     render_page = SimpleNamespace(get_size=lambda: (600, 800),
                                   render=lambda scale: SimpleNamespace(to_pil=lambda: object()))
     pdf = SimpleNamespace(pages=[page])
@@ -116,3 +116,15 @@ def test_pdf_text_layer_with_missing_amount_is_complemented_by_ocr():
     assert fields["invoice_no"]["source"] == "pdf:text:page1"
     assert fields["total_amount"]["value"] == "800.00"
     assert fields["total_amount"]["source"] == "pdf:ocr:page1"
+
+
+def test_invoice_columns_ignore_stream_order_and_ambiguous_id():
+    from app.intake_service import _invoice_columns
+    fields = {}
+    blocks = [(300,300,"销"), (10,300,"购"), (300,260,"纳税人识别号"),
+              (10,260,"纳税人识别号"), (420,267,"A"*18), (120,267,"B"*18),
+              (45,296,"买方公司"), (420,267,"C"*18)]
+    _invoice_columns(fields, blocks, 1)
+    assert fields["buyer_tax_id"]["value"] == "B"*18
+    assert fields["buyer_name"]["value"] == "买方公司"
+    assert "seller_tax_id" not in fields
