@@ -13,7 +13,8 @@ import {
 import AttachmentEditor from '../components/AttachmentEditor'
 
 const STATUS_COLOR: Record<string, string> = {
-  draft: 'default', pending: 'processing', approved: 'success', rejected: 'error', paid: 'gold',
+  draft: 'default', pending: 'processing', approved: 'success', rejected: 'error',
+  voucher_draft: 'orange', paid: 'gold', voucher_missing: 'red',
 }
 
 export default function Expense() {
@@ -128,8 +129,11 @@ export default function Expense() {
   const remove = (id: number) =>
     http.delete(`/expense/claims/${id}`).then(() => { message.success('已删除'); load() })
   const makeVoucher = (id: number) =>
-    http.post(`/expense/claims/${id}/make-voucher`).then((r) => {
-      message.success(`已生成凭证 ${r.data.voucher_no}`); load()
+    http.post<ExpenseClaim>(`/expense/claims/${id}/make-voucher`).then((r) => {
+      message.success(r.data.voucher_status === 'draft'
+        ? `已生成凭证草稿 ${r.data.voucher_no}，请核对收集原件、银行回单和分录后复核过账`
+        : `已生成凭证 ${r.data.voucher_no}`)
+      load()
     })
   const regenDoc = (id: number) =>
     http.post(`/expense/claims/${id}/regenerate-approval-doc`).then((r) => {
@@ -148,7 +152,10 @@ export default function Expense() {
     { title: '状态', dataIndex: 'status', width: 100,
       render: (s: string) => <Tag color={STATUS_COLOR[s]}>{EXPENSE_STATUS_LABEL[s] || s}</Tag> },
     { title: '凭证', dataIndex: 'voucher_no', width: 130,
-      render: (v: string, r: ExpenseClaim) => v ? <a onClick={() => navigate(`/vouchers/${r.voucher_id}`)}>{v}</a> : '-' },
+      render: (v: string, r: ExpenseClaim) => v ? <Space size={4}>
+        <a onClick={() => navigate(`/vouchers/${r.voucher_id}`)}>{v}</a>
+        {r.voucher_status === 'draft' && <Tag color="orange">待复核</Tag>}
+      </Space> : '-' },
     {
       title: '操作', width: 190, render: (_: unknown, r: ExpenseClaim) => (
         <Space wrap>

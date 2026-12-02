@@ -9,13 +9,16 @@ from sqlalchemy.orm import Session, selectinload
 from ..database import get_db
 from ..schemas_read import ActiveWorkflowOut, ExpenseMetaOut
 from .. import models, schemas, workflow_svc, subaccounts_svc, attach_svc, approval_doc
+from ..intake_guard import IntakePostingReview, _verify_documents
+from ..intake_models import IntakeDocument
 from ..tenant import tenant_get
 from .attachments import read_upload
 
 router = APIRouter(prefix="/api/expense", tags=["expense"])
 
 STATUS_LABEL = {"draft": "草稿", "pending": "审批中", "approved": "已通过",
-                "rejected": "已驳回", "paid": "已生成凭证"}
+                "rejected": "已驳回", "voucher_draft": "凭证待复核/过账",
+                "paid": "凭证已过账"}
 
 
 def _claim_no(db: Session, d: date) -> str:
@@ -26,9 +29,12 @@ def _claim_no(db: Session, d: date) -> str:
 
 
 def _sync_status(db: Session, claim: models.ExpenseClaim) -> None:
-    """从关联的流程实例同步状态(未生成凭证时)。"""
+    """以凭证真实状态为准；草稿不可标记为已过账。"""
     if claim.voucher_id:
-        claim.status = "paid"
+        voucher = tenant_get(db, models.Voucher, claim.voucher_id)
+        claim.status = ("voucher_draft" if voucher and voucher.status == "draft"
+                        else "paid" if voucher and voucher.status == "posted"
+                        else "voucher_missing")
         return
     if claim.workflow_instance_id:
         inst = tenant_get(db, models.WorkflowInstance, claim.workflow_instance_id)
@@ -36,6 +42,15 @@ def _sync_status(db: Session, claim: models.ExpenseClaim) -> None:
             claim.status = inst.status  # pending/approved/rejected
     elif claim.status not in ("draft",):
         claim.status = "draft"
+
+
+def sync_claim_for_voucher(db: Session, voucher: models.Voucher) -> None:
+    """凭证过账/退回草稿时同步其报销单的持久状态。"""
+    claims = db.scalars(select(models.ExpenseClaim).where(
+        models.ExpenseClaim.tenant_id == voucher.tenant_id,
+        models.ExpenseClaim.voucher_id == voucher.id)).all()
+    for claim in claims:
+        claim.status = "paid" if voucher.status == "posted" else "voucher_draft"
 
 
 def _out(db: Session, claim: models.ExpenseClaim) -> schemas.ExpenseClaimOut:
@@ -48,6 +63,7 @@ def _out(db: Session, claim: models.ExpenseClaim) -> schemas.ExpenseClaimOut:
     if claim.voucher_id:
         v = tenant_get(db, models.Voucher, claim.voucher_id)
         item.voucher_no = v.voucher_no if v else ""
+        item.voucher_status = v.status if v else None
     if claim.application_id:
         app = tenant_get(db, models.ExpenseApplication, claim.application_id)
         item.application_no = app.apply_no if app else ""
@@ -83,12 +99,12 @@ def list_claims(status: str | None = None, applicant_employee_id: int | None = N
     stmt = (select(models.ExpenseClaim).order_by(models.ExpenseClaim.id.desc())
             .options(selectinload(models.ExpenseClaim.items),
                      selectinload(models.ExpenseClaim.attachments)))
-    if status:
-        stmt = stmt.where(models.ExpenseClaim.status == status)
     if applicant_employee_id:
         stmt = stmt.where(models.ExpenseClaim.applicant_employee_id == applicant_employee_id)
     claims = db.scalars(stmt).all()
     out = [_out(db, c) for c in claims]
+    if status:
+        out = [claim for claim in out if claim.status == status]
     db.commit()  # 持久化同步后的状态
     return out
 
@@ -187,18 +203,41 @@ def make_voucher(claim_id: int, credit_account_code: str = Query("1002"),
         raise HTTPException(status_code=400, detail="仅审批通过的报销单可生成凭证")
     if claim.voucher_id:
         raise HTTPException(status_code=409, detail="已生成凭证")
-    credit_acc = db.scalar(select(models.Account).where(models.Account.code == credit_account_code))
+    source_documents = db.scalars(select(IntakeDocument).where(
+        IntakeDocument.tenant_id == claim.tenant_id,
+        IntakeDocument.expense_claim_id == claim.id,
+    ).order_by(IntakeDocument.id).with_for_update()).all()
+    if source_documents:
+        if any(document.voucher_id is not None for document in source_documents):
+            raise HTTPException(409, "报销原件已关联其他凭证，请人工核查")
+        _verify_documents(db, source_documents)
+    credit_acc = db.scalar(select(models.Account).where(
+        models.Account.tenant_id == claim.tenant_id,
+        models.Account.code == credit_account_code,
+        models.Account.is_active.is_(True)))
     if credit_acc is None:
         raise HTTPException(status_code=400, detail="贷方科目不存在")
 
     # 校验:每笔非零金额的费用明细都必须已选科目,否则会漏记借方分录导致借贷不平
     if any(it.amount and not it.account_id for it in claim.items):
         raise HTTPException(status_code=400, detail="存在未选择费用科目的报销明细,无法生成凭证,请先补全科目")
+    account_ids = {it.account_id for it in claim.items if it.account_id is not None}
+    active_ids = set(db.scalars(select(models.Account.id).where(
+        models.Account.tenant_id == claim.tenant_id,
+        models.Account.id.in_(account_ids),
+        models.Account.is_active.is_(True))).all())
+    if account_ids != active_ids:
+        raise HTTPException(400, "报销明细含其他账套或已停用的科目")
+    if not claim.items or any(it.amount < 0 for it in claim.items) or claim.total_amount <= 0:
+        raise HTTPException(400, "报销金额须为正数且明细不可为负")
 
     from .vouchers import _next_voucher_no
     voucher = models.Voucher(
+        tenant_id=claim.tenant_id,
         voucher_no=_next_voucher_no(db, date.today()), voucher_date=date.today(),
-        note=f"报销:{claim.reason or claim.claim_no}", status="posted")
+        note=f"报销:{claim.reason or claim.claim_no}",
+        status="draft" if source_documents else "posted",
+        required_attachment_kinds="receipt" if source_documents and credit_acc.code == "1002" else "")
     line = 1
     debit_total = Decimal("0")
     for it in claim.items:
@@ -217,10 +256,17 @@ def make_voucher(claim_id: int, credit_account_code: str = Query("1002"),
     # 合计按实际分录借方汇总,确保借贷平衡(而非直接用 claim.total_amount)
     voucher.total_debit = debit_total
     voucher.total_credit = debit_total
+    if debit_total <= 0 or debit_total != claim.total_amount:
+        raise HTTPException(400, "报销明细合计与报销单金额不一致")
     db.add(voucher)
     db.flush()
+    if source_documents:
+        db.add(IntakePostingReview(tenant_id=claim.tenant_id,
+                                   voucher_id=voucher.id, fingerprint=""))
+        for document in source_documents:
+            document.voucher_id = voucher.id
     claim.voucher_id = voucher.id
-    claim.status = "paid"
+    claim.status = "voucher_draft" if source_documents else "paid"
 
     # 附件同步:把报销单及其关联费用申请、关联合同的附件挂到新生成的凭证上。
     # 合同附件可能已被同一合同的其它凭证归属,仅同步尚未归属任何凭证的(voucher_id 为空),避免抢占。
@@ -230,6 +276,7 @@ def make_voucher(claim_id: int, credit_account_code: str = Query("1002"),
     if claim.contract_id:
         owners.append(models.Attachment.contract_id == claim.contract_id)
     related = db.scalars(select(models.Attachment).where(
+        models.Attachment.tenant_id == claim.tenant_id,
         or_(*owners), models.Attachment.voucher_id.is_(None))).all()
     for att in related:
         att.voucher_id = voucher.id

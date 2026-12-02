@@ -93,7 +93,9 @@ export const EXPENSE_STATUS_LABEL: Record<string, string> = {
   pending: '审批中',
   approved: '已通过',
   rejected: '已驳回',
-  paid: '已生成凭证',
+  voucher_draft: '凭证待复核/过账',
+  paid: '凭证已过账',
+  voucher_missing: '关联凭证缺失',
 }
 
 /** 费用申请单(事前审批)状态 */

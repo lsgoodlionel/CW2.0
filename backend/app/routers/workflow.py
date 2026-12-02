@@ -248,6 +248,8 @@ def _on_approved(db: Session, inst: models.WorkflowInstance) -> None:
         if v and v.workflow_instance_id == inst.id:
             ensure_postable(db, v)
             v.status = "posted"     # 过账入账,进入报表与账簿
+            from .expense import sync_claim_for_voucher
+            sync_claim_for_voucher(db, v)
 
 
 @router.post("/tasks/{task_id}/reassign", response_model=schemas.InstanceOut)

@@ -351,6 +351,8 @@ def update_voucher(
     voucher.note = payload.note
     voucher.customer_id = payload.customer_id
     voucher.status = payload.status
+    from .expense import sync_claim_for_voucher
+    sync_claim_for_voucher(db, voucher)
     voucher.required_attachment_kinds = dump_required_attachment_kinds(payload.required_attachment_kinds)
     voucher.total_debit = sum((e.debit for e in payload.entries), Decimal("0"))
     voucher.total_credit = sum((e.credit for e in payload.entries), Decimal("0"))

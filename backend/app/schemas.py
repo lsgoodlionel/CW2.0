@@ -415,6 +415,7 @@ class ExpenseClaimOut(BaseModel):
     workflow_instance_id: int | None
     voucher_id: int | None
     voucher_no: str = ""
+    voucher_status: str | None = None
     note: str
     created_at: datetime
     items: list[ExpenseItemOut] = []

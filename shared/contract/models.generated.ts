@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 147 个类型。
+ * 共 160 个类型。
  */
 /* eslint-disable */
 
@@ -22,6 +22,10 @@ export interface AboutOut {
   manual_url: string
   manual_download: string
   tech_stack: string[]
+}
+
+export interface AccountContext {
+  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '退款或红冲'
 }
 
 export interface AccountCreate {
@@ -79,6 +83,11 @@ export interface AddMemberIn {
   position?: string
 }
 
+export interface ApprovalIn {
+  confirmed_accounting_policy: boolean
+  approval_note: string
+}
+
 export interface ApproverCheckOut {
   approver_count: number
   has_approver: boolean
@@ -119,6 +128,16 @@ export interface ArchiveRequest {
   folder_names?: Record<string, string>
   fonds_no?: string | null
   catalog_no?: string | null
+}
+
+export interface AttachClaimSelection {
+  document_ids: number[]
+  expense_claim_id: number
+}
+
+export interface AttachSelection {
+  document_ids: number[]
+  voucher_id: number
 }
 
 export interface AttachmentOut {
@@ -175,6 +194,10 @@ export interface BalanceSheetRowOut {
   indent: number | null
   end: number | null
   begin: number | null
+}
+
+export interface BatchCreate {
+  idempotency_key?: string | null
 }
 
 export interface ChangePwIn {
@@ -392,6 +415,20 @@ export interface DataImportOut {
   links: number
 }
 
+export interface DocumentPreviewIn {
+  document_id: number
+  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '退款或红冲'
+}
+
+export interface DocumentSelection {
+  document_ids: number[]
+}
+
+export interface DraftSelection {
+  document_ids: number[]
+  voucher: VoucherCreate
+}
+
 export interface EmployeeCreate {
   name: string
   employee_no?: string
@@ -550,6 +587,7 @@ export interface ExpenseClaimOut {
   workflow_instance_id: number | null
   voucher_id: number | null
   voucher_no: string
+  voucher_status: string | null
   note: string
   created_at: string
   items: ExpenseItemOut[]
@@ -681,6 +719,20 @@ export interface LinkedVoucher {
   voucher_date: string
   voucher_note: string
   total_debit: string
+}
+
+export interface LlmSettingsIn {
+  base_url?: string
+  model?: string
+  api_key?: string | null
+  enabled?: boolean
+}
+
+export interface LlmSettingsOut {
+  base_url: string
+  model: string
+  has_api_key: boolean
+  enabled: boolean
 }
 
 export interface LogItemOut {
@@ -897,6 +949,15 @@ export interface RoleOut {
   note: string
   is_system: boolean
   perms: string[]
+}
+
+export interface RuleIn {
+  name: string
+  signal: string
+  role: 'buyer' | 'seller'
+  event: string
+  lines: TemplateLine[]
+  rationale: string
 }
 
 export interface SealMeta {
@@ -1178,6 +1239,13 @@ export interface TaxSalarySave {
   items?: TaxSalaryItem[]
 }
 
+export interface TemplateLine {
+  side: 'debit' | 'credit'
+  account_code: string
+  amount_basis?: 'net' | 'tax' | 'gross' | 'manual'
+  note?: string
+}
+
 /** 登录选租户时供选择的租户条目。 */
 export interface TenantBriefOut {
   id: number
@@ -1227,6 +1295,11 @@ export interface TenantUpdateIn {
   status?: string | null
   expires_at?: string | null
   max_users?: number | null
+}
+
+export interface TestResult {
+  ok: boolean
+  message: string
 }
 
 export interface TrendPointOut {

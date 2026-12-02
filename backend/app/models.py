@@ -470,7 +470,8 @@ class ExpenseClaim(Base, TenantMixin):
     )
     reason: Mapped[str] = mapped_column(String(200), default="")   # 报销事由
     total_amount: Mapped[Decimal] = mapped_column(MONEY, default=0)
-    # draft 草稿 / pending 审批中 / approved 已通过 / rejected 已驳回 / paid 已生成凭证
+    # draft 草稿 / pending 审批中 / approved 已通过 / rejected 已驳回
+    # voucher_draft 凭证待复核/过账 / paid 凭证已过账 / voucher_missing 关联凭证缺失
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     workflow_instance_id: Mapped[int | None] = mapped_column(
         ForeignKey("workflow_instances.id", ondelete="SET NULL"), nullable=True

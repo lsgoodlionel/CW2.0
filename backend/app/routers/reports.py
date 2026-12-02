@@ -451,8 +451,9 @@ def _ops_summary(db: Session) -> dict:
         "claim_approved": _count(models.ExpenseClaim,
                                  models.ExpenseClaim.status == "approved",
                                  models.ExpenseClaim.voucher_id.is_(None)),
-        "claim_paid": _count(models.ExpenseClaim,
-                             models.ExpenseClaim.status == "paid"),
+        "claim_paid": db.scalar(select(func.count(models.ExpenseClaim.id))
+                                .join(models.Voucher, models.ExpenseClaim.voucher_id == models.Voucher.id)
+                                .where(models.Voucher.status == "posted")) or 0,
         "customers": _count(models.Customer),
         "employees": _count(models.Employee),
         "attachments": _count(models.Attachment),

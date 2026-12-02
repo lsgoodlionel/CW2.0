@@ -25,7 +25,7 @@ def attach_to_claim(db: Session, document_ids: list[int], claim_id: int) -> mode
         if voucher is None or voucher.tenant_id != tenant_id:
             raise HTTPException(409, "报销单关联凭证异常，请人工核对")
     for document in documents:
-        if document.voucher_id is not None:
+        if document.voucher_id is not None and document.voucher_id != claim.voucher_id:
             raise HTTPException(409, "收集文件已归属凭证")
         if document.expense_claim_id not in (None, claim.id):
             raise HTTPException(409, "收集文件已归属其他报销单")
@@ -51,6 +51,8 @@ def attach_to_claim(db: Session, document_ids: list[int], claim_id: int) -> mode
         content = source.read_bytes()
         if hashlib.sha256(content).hexdigest() != document.sha256:
             raise HTTPException(409, "收集原件内容与登记哈希不一致，请人工核查")
+        if claim.voucher_id is not None:
+            document.voucher_id = claim.voucher_id
         existing_attachments = db.scalars(select(models.Attachment).where(
             models.Attachment.tenant_id == tenant_id,
             models.Attachment.expense_claim_id == claim.id,
@@ -83,6 +85,7 @@ def attach_to_claim(db: Session, document_ids: list[int], claim_id: int) -> mode
         attachment.tenant_id = tenant_id
         db.add(attachment)
         document.expense_claim_id = claim.id
+        document.voucher_id = claim.voucher_id
         document.status = "assigned"
     db.commit()
     db.refresh(claim)

@@ -78,7 +78,8 @@ const statusLabel: Record<string, string> = {
 }
 
 const claimStatusLabel: Record<string, string> = {
-  draft: '草稿', pending: '审批中', approved: '已通过', rejected: '已驳回', paid: '已生成凭证',
+  draft: '草稿', pending: '审批中', approved: '已通过', rejected: '已驳回',
+  voucher_draft: '凭证待复核/过账', paid: '凭证已过账', voucher_missing: '关联凭证缺失',
 }
 
 const fieldLabels: Record<string, string> = {

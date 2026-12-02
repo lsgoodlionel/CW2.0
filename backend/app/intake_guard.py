@@ -63,6 +63,22 @@ def _verify_documents(db: Session, documents: list[IntakeDocument]) -> None:
                 digest.update(chunk)
         if digest.hexdigest() != document.sha256:
             raise HTTPException(409, "智能收集原件内容与登记记录不符")
+    voucher_id = documents[0].voucher_id
+    if voucher_id is not None:
+        linked = db.scalars(select(models.Attachment).where(
+            models.Attachment.tenant_id == documents[0].tenant_id,
+            models.Attachment.voucher_id == voucher_id)).all()
+        attachment_hashes: set[str] = set()
+        for attachment in linked:
+            path = Path(attachment.stored_path)
+            if path.is_file():
+                digest = hashlib.sha256()
+                with path.open("rb") as source:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                attachment_hashes.add(digest.hexdigest())
+        if any(document.sha256 not in attachment_hashes for document in documents):
+            raise HTTPException(409, "智能收集原件尚未作为本凭证附件归档，请核对报销归属")
     if not known:
         return
     tenant_id = documents[0].tenant_id
@@ -85,7 +101,26 @@ def _entry_data(entries) -> list[dict]:
     } for entry in entries]
 
 
-def _fingerprint(voucher: models.Voucher, documents: list[IntakeDocument],
+def _verify_bank_receipt(db: Session, voucher: models.Voucher,
+                         payload: schemas.VoucherCreate | None = None) -> None:
+    entries = payload.entries if payload is not None else voucher.entries
+    account_ids = {entry.account_id for entry in entries
+                   if entry.debit != 0 or entry.credit != 0}
+    bank_ids = set(db.scalars(select(models.Account.id).where(
+        models.Account.tenant_id == voucher.tenant_id,
+        models.Account.id.in_(account_ids),
+        models.Account.code == "1002")).all())
+    if not bank_ids:
+        return
+    receipts = db.scalars(select(models.Attachment).where(
+        models.Attachment.tenant_id == voucher.tenant_id,
+        models.Attachment.voucher_id == voucher.id,
+        models.Attachment.kind == "receipt")).all()
+    if not any(Path(attachment.stored_path).is_file() for attachment in receipts):
+        raise HTTPException(409, "银行分录须核对本凭证的付款回单后才能复核或过账")
+
+
+def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDocument],
                  payload: schemas.VoucherCreate | None = None) -> str:
     source = payload or voucher
     data = {
@@ -100,7 +135,20 @@ def _fingerprint(voucher: models.Voucher, documents: list[IntakeDocument],
         "documents": [(document.id, document.sha256, document.status,
                        document.document_type, document.extracted_fields)
                       for document in documents],
+        "attachments": [],
     }
+    attachments = db.scalars(select(models.Attachment).where(
+        models.Attachment.tenant_id == voucher.tenant_id,
+        models.Attachment.voucher_id == voucher.id).order_by(models.Attachment.id)).all()
+    for attachment in attachments:
+        path = Path(attachment.stored_path)
+        if not path.is_file():
+            raise HTTPException(409, "凭证附件缺失，请恢复后重新复核")
+        digest = hashlib.sha256()
+        with path.open("rb") as source_file:
+            for chunk in iter(lambda: source_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        data["attachments"].append((attachment.id, attachment.kind, digest.hexdigest()))
     if payload:
         data["required_attachment_kinds"] = sorted(payload.required_attachment_kinds)
     else:
@@ -128,7 +176,8 @@ def review_voucher(db: Session, voucher_id: int, reviewer_id: int | None) -> Int
     if review is None:
         raise HTTPException(400, "该凭证不是智能制证草稿")
     _verify_documents(db, documents)
-    review.fingerprint = _fingerprint(voucher, documents)
+    _verify_bank_receipt(db, voucher)
+    review.fingerprint = _fingerprint(db, voucher, documents)
     review.reviewer_id = reviewer_id
     review.reviewed_at = datetime.now()
     db.commit()
@@ -148,5 +197,6 @@ def ensure_postable(db: Session, voucher: models.Voucher,
     if not review.fingerprint:
         raise HTTPException(409, "智能收集凭证须先核对原件与分录")
     _verify_documents(db, documents)
-    if review.fingerprint != _fingerprint(voucher, documents, payload):
+    _verify_bank_receipt(db, voucher, payload)
+    if review.fingerprint != _fingerprint(db, voucher, documents, payload):
         raise HTTPException(409, "凭证或原件在复核后发生变化，请重新核对")
