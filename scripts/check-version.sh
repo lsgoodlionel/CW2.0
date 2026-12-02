@@ -29,6 +29,16 @@ check "packaging/version_win.txt ProductVersion" \
   "$(field packaging/version_win.txt "s/.*'ProductVersion', '\([0-9.]*\)\.0'.*/\1/p")"
 check "packaging/version_win.txt filevers" \
   "$(field packaging/version_win.txt 's/.*filevers=(\([0-9]*\), \([0-9]*\), \([0-9]*\), 0).*/\1.\2.\3/p')"
+check "frontend/public/manual.html 适用系统版本" \
+  "$(field frontend/public/manual.html 's/.*适用系统版本 v\([0-9.]*\) · 备份格式.*/\1/p')"
+backup_version="$(field backend/app/routers/data_io.py 's/^EXPORT_VERSION = \([0-9]*\)$/\1/p')"
+manual_backup_version="$(field frontend/public/manual.html 's/.*适用系统版本 v[0-9.]* · 备份格式 v\([0-9]*\).*/\1/p')"
+if [ "$manual_backup_version" = "$backup_version" ]; then
+  echo "ok   frontend/public/manual.html 备份格式 = $manual_backup_version"
+else
+  echo "FAIL frontend/public/manual.html 备份格式 = ${manual_backup_version:-<空>},应为 $backup_version"
+  fail=1
+fi
 
 if [ $# -ge 1 ] && [ -n "$1" ]; then
   check "git 标签" "${1#v}"

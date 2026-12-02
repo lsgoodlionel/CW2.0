@@ -56,7 +56,7 @@ else
 fi
 
 # 优先使用当前提交的不可混淆镜像标签。正式 Release 使用 vX.Y.Z，
-# 其他提交使用 CI 的 sha-XXXXXXX；显式配置的镜像仍由管理员决定。
+# 其他提交使用 CI 的 sha-XXXXXXX。已固定的旧镜像不得冒充本次源码部署。
 HEAD_SHA="$(git -c "safe.directory=$(pwd)" rev-parse HEAD 2>/dev/null || true)"
 if [ -n "$HEAD_SHA" ]; then
   IMAGE_TAG="sha-${HEAD_SHA:0:7}"
@@ -64,6 +64,20 @@ if [ -n "$HEAD_SHA" ]; then
     RELEASE_TAG="v$(cat VERSION)"
     TAG_SHA="$(git -c "safe.directory=$(pwd)" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
     [ "$TAG_SHA" != "$HEAD_SHA" ] || IMAGE_TAG="$RELEASE_TAG"
+  fi
+  if [ "${FORCE_BUILD:-0}" != "1" ]; then
+    for service in BACKEND FRONTEND; do
+      variable="${service}_IMAGE"
+      configured="${!variable:-}"
+      if [ -z "$configured" ]; then
+        configured="$(grep -E "^${variable}=" .env | tail -1 | cut -d= -f2- || true)"
+      fi
+      expected="ghcr.io/lsgoodlionel/cw2-${service,,}:${IMAGE_TAG}"
+      if [ -n "$configured" ] && [ "$configured" != "$expected" ]; then
+        err "${variable} 固定为非当前提交镜像，请将 .env 改为 ${expected} 后再部署。"
+        exit 1
+      fi
+    done
   fi
   if [ -z "${BACKEND_IMAGE:-}" ] && ! grep -q '^BACKEND_IMAGE=' .env; then
     export BACKEND_IMAGE="ghcr.io/lsgoodlionel/cw2-backend:${IMAGE_TAG}"
