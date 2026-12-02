@@ -476,7 +476,7 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh 
 
 #### 后端镜像走 GitHub Releases/GHCR(稳定升级,免服务器 pip 构建)
 
-`main` 的每次提交须先通过完整 CI；通过后 Actions 自动发布不可变的 GitHub 预发布：当前 `VERSION` 首次出现时创建 `vX.Y.Z`，同版本的后续提交创建 `build-<提交 SHA>`。首次版本标签还会触发原生安装包和 GHCR 版本标签补齐；平时 GHCR 保留 `sha-xxxxxxx` 镜像标签。Release 只表示该提交完成自动检查，财务口径、迁移与生产试点须单独验收；部署脚本仍按实际 Git 提交固定镜像，发布 Release 不会自动改动运行中的服务器。版本号变更须同时更新 `VERSION`、后端、前端、Windows 打包版本及手册标注，CI 的 `scripts/check-version.sh` 会检查一致性。查看 [CW2.0 Releases](https://github.com/lsgoodlionel/CW2.0/releases)。
+`main` 的每次提交须先通过完整 CI；通过后 Actions 自动发布不可变的 GitHub 预发布：当前 `VERSION` 首次出现时创建 `vX.Y.Z`，同版本的后续提交创建 `build-<提交 SHA>`。首次版本标签还会触发原生安装包和 GHCR 版本标签补齐；平时 GHCR 保留 `sha-xxxxxxx` 镜像标签。自动触发未发生时，可手动运行「发布 CW2.0 版本与提交快照」工作流；它仍要求当前 `main` 提交已有成功 CI。Release 只表示该提交完成自动检查，财务口径、迁移与生产试点须单独验收；部署脚本仍按实际 Git 提交固定镜像，发布 Release 不会自动改动运行中的服务器。版本号变更须同时更新 `VERSION`、后端、前端、Windows 打包版本及手册标注，CI 的 `scripts/check-version.sh` 会检查一致性。查看 [CW2.0 Releases](https://github.com/lsgoodlionel/CW2.0/releases)。
 
 升级时 `deploy.sh` 会先通过数据库网桥验证当前 `.env` 的账号密码,再按当前 Git 提交的 `sha-xxxxxxx` 标签或对应 Release 的 `vX.Y.Z` 标签拉取 GHCR 镜像。已有服务拉取失败时会停止并保留旧容器;需要服务器本地构建时显式使用 `FORCE_BUILD=1`。新装环境拉取失败可回退本地构建。服务健康、前后端镜像 ID 和版本全部核对通过后，脚本原子更新 `.env` 中的两个镜像标签并记录 `.deployed_sha`；因此后续单独执行 `docker compose` 不会回退 `latest`。升级失败时 `.env` 保留旧标签并尝试恢复旧容器；外部环境变量指定不匹配当前提交或 `.env` 使用非 CW2.0 镜像时，脚本会停止并提示人工核对。
 

@@ -6,6 +6,7 @@ on:
   workflow_run:
     workflows: ["PR 检查(后端测试 + 前端构建 + 镜像构建)"]
     types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,24 +19,34 @@ concurrency:
 jobs:
   publish:
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - name: 校验并发布
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-          CI_URL: ${{ github.event.workflow_run.html_url }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          CI_URL: ${{ github.event.workflow_run.html_url || '' }}
         run: |
           set -euo pipefail
           bash scripts/check-version.sh
+          if [ -z "$CI_URL" ]; then
+            CI_URL="$(gh run list -R "$REPO" --workflow ci.yml --branch main --limit 20 \
+              --json headSha,conclusion,url | jq -r --arg sha "$SOURCE_SHA" \
+              '.[] | select(.headSha == $sha and .conclusion == "success") | .url' | head -1)"
+            if [ -z "$CI_URL" ]; then
+              echo "手动触发必须已有本提交的成功 CI" >&2
+              exit 1
+            fi
+          fi
           current="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [ "$current" != "$SOURCE_SHA" ]; then
             echo "main 已前进，跳过旧提交 $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
