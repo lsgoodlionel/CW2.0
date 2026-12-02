@@ -15,6 +15,7 @@ from app.config import settings
 from app.database import Base
 from app.intake_models import IntakeBatch, IntakeDocument
 from app.intake_guard import IntakePostingReview
+from app.financial_rules import FinancialRule
 from app.routers import data_io
 from app.tenant import install_tenant_isolation, set_current_tenant
 
@@ -98,6 +99,66 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 assert legacy_document is not None and legacy_document.batch_id is None
                 set_current_tenant(2)
                 assert db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 2)).id == other.id
+        finally:
+            set_current_tenant(None)
+            settings.upload_dir = old_upload_dir
+            settings.deploy_mode = old_mode
+
+
+def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility():
+    install_tenant_isolation()
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    old_upload_dir, old_mode = settings.upload_dir, settings.deploy_mode
+    with tempfile.TemporaryDirectory() as root:
+        settings.upload_dir = root
+        settings.deploy_mode = "private"
+        try:
+            set_current_tenant(None)
+            with Session(engine) as db:
+                db.add(models.Tenant(id=1, name="甲", code="a"))
+                db.add_all([
+                    models.Account(tenant_id=1, code="6602", name="管理费用", category="profit", direction="debit"),
+                    models.Account(tenant_id=1, code="2202", name="应付账款", category="liability", direction="credit"),
+                ])
+                claim = models.ExpenseClaim(tenant_id=1, claim_no="TEST-1", reason="测试", total_amount=10)
+                db.add(claim)
+                db.flush()
+                content = b'<?xml version="1.0"?><Invoice><Fphm>12345678</Fphm></Invoice>'
+                source = Path(root) / "claim.xml"
+                source.write_bytes(content)
+                db.add(IntakeDocument(tenant_id=1, sha256=sha256(content).hexdigest(),
+                    original_name="claim.xml", stored_path=str(source), mime_type="application/xml",
+                    size_bytes=len(content), status="assigned", document_type="invoice",
+                    extracted_fields={}, warnings=[], expense_claim_id=claim.id))
+                db.add(FinancialRule(tenant_id=1, name="租赁未付款", version=1,
+                    status="approved", signal="服务器租赁", role="buyer", event="unpaid",
+                    lines=[{"side": "debit", "account_code": "6602", "amount_basis": "manual"},
+                           {"side": "credit", "account_code": "2202", "amount_basis": "manual"}],
+                    rationale="已批准的测试规则"))
+                db.commit()
+                snapshot = data_io.build_backup_zip(db)
+                with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
+                    payload = json.loads(zf.read("data.json"))
+                    assert payload["version"] == 27
+                    assert payload["intake_documents"][0]["claim_ref"] == claim.id
+                    assert len(payload["financial_rules"]) == 1
+                    data_io._restore(db, zf, payload)
+                restored_doc = db.scalar(select(IntakeDocument))
+                restored_rule = db.scalar(select(FinancialRule))
+                assert restored_doc.expense_claim_id is not None
+                assert db.get(models.ExpenseClaim, restored_doc.expense_claim_id).claim_no == "TEST-1"
+                assert restored_rule.status == "approved" and restored_rule.version == 1
+                assert restored_rule.lines[0]["account_code"] == "6602"
+                legacy = dict(payload)
+                legacy["version"] = 26
+                legacy.pop("financial_rules")
+                legacy["intake_documents"] = [{key: value for key, value in entry.items()
+                    if key != "claim_ref"} for entry in payload["intake_documents"]]
+                with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
+                    data_io._restore(db, zf, legacy)
+                assert db.scalar(select(FinancialRule)) is None
+                assert db.scalar(select(IntakeDocument)).expense_claim_id is None
         finally:
             set_current_tenant(None)
             settings.upload_dir = old_upload_dir

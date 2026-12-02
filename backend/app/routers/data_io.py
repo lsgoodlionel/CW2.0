@@ -21,18 +21,19 @@ from ..database import get_db
 from ..config import settings
 from .. import models
 from .. import llm_settings
+from .. import financial_rules
 from ..intake_models import IntakeBatch, IntakeDocument
 from ..intake_guard import IntakePostingReview
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 26
+EXPORT_VERSION = 27
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}
 
 
 def _json_safe(v):
@@ -115,6 +116,15 @@ def build_backup_zip(db: Session) -> bytes:
              "model": row.model, "enabled": row.enabled,
              "encrypted_api_key": row.encrypted_api_key}
             for row in db.scalars(select(llm_settings.LlmSettings)).all()
+        ],
+        "financial_rules": [
+            {"tenant_ref": row.tenant_id, "name": row.name, "version": row.version,
+             "status": row.status, "signal": row.signal, "role": row.role,
+             "event": row.event, "lines": row.lines, "rationale": row.rationale,
+             "created_at": _json_safe(row.created_at),
+             "approved_at": _json_safe(row.approved_at)}
+            for row in db.scalars(select(financial_rules.FinancialRule)
+                                  .order_by(financial_rules.FinancialRule.id)).all()
         ],
         "accounts": [
             {"code": a.code, "name": a.name, "category": a.category,
@@ -381,7 +391,9 @@ def build_backup_zip(db: Session) -> bytes:
             "mime_type": document.mime_type, "size_bytes": document.size_bytes,
             "status": document.status, "document_type": document.document_type,
             "extracted_fields": document.extracted_fields, "warnings": document.warnings,
-            "voucher_ref": document.voucher_id, "batch_ref": document.batch_id,
+            "voucher_ref": document.voucher_id,
+            "claim_ref": document.expense_claim_id,
+            "batch_ref": document.batch_id,
             "created_at": _json_safe(document.created_at),
         })
         file_map.append((arc_name, src))
@@ -548,6 +560,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.OperationLog))
     db.execute(delete(models.AuthPreset))
     db.execute(delete(llm_settings.LlmSettings))
+    db.execute(delete(financial_rules.FinancialRule))
     db.execute(delete(models.UserRole))
     db.execute(delete(models.RolePermission))
     if scope_tid is None:
@@ -621,6 +634,30 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         )
         db.add(acc)
         code_to_account[a["code"]] = acc
+
+    # v27：审批状态和版本由备份保存；跨账套恢复须重新映射且科目仍存在。
+    for entry in payload.get("financial_rules", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        if target_tid is None:
+            raise ValueError("财务规则所属账套不存在")
+        lines = entry.get("lines")
+        if (entry.get("status") not in {"draft", "approved", "retired"}
+                or entry.get("signal") not in financial_rules.SIGNALS
+                or entry.get("role") not in financial_rules.ROLES
+                or entry.get("event") not in financial_rules.EVENTS
+                or not isinstance(lines, list) or not 2 <= len(lines) <= 8
+                or {line.get("side") for line in lines if isinstance(line, dict)} != {"debit", "credit"}
+                or any(not isinstance(line, dict)
+                       or line.get("account_code") not in code_to_account
+                       or line.get("amount_basis") not in {"net", "tax", "gross", "manual"}
+                       for line in lines)):
+            raise ValueError("财务规则无效或引用了不存在的科目")
+        db.add(financial_rules.FinancialRule(
+            tenant_id=target_tid, name=entry["name"], version=entry["version"],
+            status=entry["status"], signal=entry["signal"], role=entry["role"],
+            event=entry["event"], lines=lines, rationale=entry["rationale"],
+            created_at=_dt(entry.get("created_at")),
+            approved_at=_dt(entry.get("approved_at"))))
 
     # 3b. 客户(记录旧 ref → 新对象映射)
     ref_to_customer: dict[int, models.Customer] = {}
@@ -1128,6 +1165,12 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         voucher = ref_to_voucher.get(voucher_ref) if voucher_ref is not None else None
         if voucher_ref is not None and voucher is None:
             raise ValueError("收集原件关联凭证不存在")
+        claim_ref = entry.get("claim_ref")
+        claim = ref_to_claim.get(claim_ref) if claim_ref is not None else None
+        if claim_ref is not None and claim is None:
+            raise ValueError("收集原件关联报销单不存在")
+        if voucher is not None and claim is not None and claim.voucher_id != voucher.id:
+            raise ValueError("收集原件凭证与报销单归属不一致")
         batch_ref = entry.get("batch_ref")
         batch = ref_to_intake_batch.get(batch_ref) if batch_ref is not None else None
         if batch_ref is not None and batch is None:
@@ -1146,6 +1189,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             extracted_fields=entry.get("extracted_fields") or {},
             warnings=entry.get("warnings") or [],
             voucher_id=voucher.id if voucher else None,
+            expense_claim_id=claim.id if claim else None,
             batch_id=batch.id if batch else None,
             created_at=_dt(entry.get("created_at"))))
 
