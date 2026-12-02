@@ -8,7 +8,7 @@ type Rule = { id: number; name: string; version: number; status: string; signal:
 type ReferenceLink = { document_id: string; page: number; label: string }
 type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string; references: ReferenceLink[] }
 type ReferenceDocument = { id: string; title: string; authority: string; standard: string; category: string; status: string; pdf_url: string; official_url: string; pages: number; sha256: string; description: string }
-type StandardAccount = { code: string; name: string; category: string; page: number; current_name?: string; status: string }
+type StandardAccount = { code: string; name: string; category: string; page: number; section_page: number; current_name?: string; status: string }
 type PackRule = Preset & { disabled: boolean; usable: boolean }
 type PackCatalog = { standard: string | null; industry: string; pack_version: string; rules: PackRule[] }
 type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number;
@@ -114,7 +114,7 @@ export default function FinancialRules() {
           { title: '类别', dataIndex: 'category' }, { title: '官方编号', dataIndex: 'code' }, { title: '官方科目', dataIndex: 'name' },
           { title: '当前同码科目', render: (_: unknown, item: StandardAccount) => item.current_name || '—' },
           { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.status === '一致' ? 'green' : 'orange'}>{item.status}</Tag> },
-          { title: '原文', render: (_: unknown, item: StandardAccount) => <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.page, label: item.name })}>第 {item.page} 页</Button> },
+          { title: '原文', render: (_: unknown, item: StandardAccount) => <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.section_page, label: item.name })}>账务处理 · 第 {item.section_page} 页</Button> },
         ]} />
       </Card>
     </> : <>
