@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.intake_account_rules import classify, rule_candidate, safe_model_signals  # noqa: E402
+from app.intake_account_rules import classify, model_eligible, rule_candidate, safe_model_signals  # noqa: E402
 from app.intake_llm import _allowed_model_accounts, _ask_model  # noqa: E402
 from app.intake_models import IntakeDocument  # noqa: E402
 from app.intake_service import (  # noqa: E402
@@ -52,9 +52,7 @@ def _account_candidate(sample: dict, fields: dict, model_config: dict | None) ->
     rule = rule_candidate(evidence)
     if rule and rule.account_code in allowed_by_code:
         return rule.account_code, "rule"
-    if not model_config or not evidence.signals or evidence.role == "unknown":
-        return None, "manual"
-    if evidence.role == "seller" and evidence.event != "service_fulfilled":
+    if not model_config or not model_eligible(evidence):
         return None, "manual"
     accounts = [SimpleNamespace(id=item["account_id"], code=item["code"],
                                 category=item["category"], direction=item["direction"])
@@ -79,6 +77,7 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
         raise ValueError("样本清单必须是非空 JSON 数组")
     root = manifest.resolve().parent
     result = {"samples": 0, "field_checks": 0, "field_correct": 0,
+              "field_metrics": {},
               "warnings": 0, "account_labeled": 0, "account_correct": 0,
               "rule": 0, "model": 0, "manual": 0, "blocked": 0,
               "model_abstained": 0, "sample_errors": 0, "model_errors": 0}
@@ -95,8 +94,11 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
             result["warnings"] += len(validation_warnings(fields))
             for name, expected in sample.get("expected_fields", {}).items():
                 result["field_checks"] += 1
+                item = result["field_metrics"].setdefault(name, {"checked": 0, "correct": 0})
+                item["checked"] += 1
                 if str(fields.get(name, {}).get("value", "")) == str(expected):
                     result["field_correct"] += 1
+                    item["correct"] += 1
             if "expected_account_code" in sample:
                 result["account_labeled"] += 1
                 code, source = _account_candidate(sample, fields, model_config)

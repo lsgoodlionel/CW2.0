@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.financial_rules import (FinancialRule, RuleIn, approve_rule, create_rule,
+from app.financial_rules import (FinancialRule, RuleIn, ApprovalIn, approve_rule, create_rule,
                                  match_approved, preview_rule, document_preview, DocumentPreviewIn, retire_rule)
 from app.intake_account_rules import Evidence
 from app.models import Account, CompanyInfo
@@ -36,7 +36,7 @@ def test_rule_versions_approval_and_manual_template():
             assert first["version"] == 1 and match_approved(db, evidence) is None
             preview = preview_rule(first["id"], db)
             assert all(line["amount"] is None and line["requires_manual_review"] for line in preview["lines"])
-            approve_rule(first["id"], db)
+            approve_rule(first["id"], ApprovalIn(confirmed_accounting_policy=True, approval_note="已由本账套财务核定租赁科目口径"), db)
             assert match_approved(db, evidence).id == first["id"]
             request = Request({"type": "http", "state": {"user": type("User", (), {"is_super_admin": True})()}})
             document_result = document_preview(DocumentPreviewIn(document_id=document_id, business_context="尚未付款"), request, db)
@@ -45,15 +45,29 @@ def test_rule_versions_approval_and_manual_template():
             assert all(line["amount"] is None for line in document_result["lines"])
             second = create_rule(payload, db)
             assert second["version"] == 2 and match_approved(db, evidence).id == first["id"]
-            approve_rule(second["id"], db)
+            approve_rule(second["id"], ApprovalIn(confirmed_accounting_policy=True, approval_note="已由本账套财务核定新版本口径"), db)
             assert db.get(FinancialRule, first["id"]).status == "retired"
+            assert match_approved(db, evidence).id == second["id"]
+            conflicting = create_rule(payload.model_copy(update={"name": "另一个租赁规则"}), db)
+            try:
+                approve_rule(conflicting["id"], ApprovalIn(confirmed_accounting_policy=True, approval_note="已由本账套财务核定另一规则口径"), db)
+                assert False, "conflicting approved conditions must fail"
+            except HTTPException as error:
+                assert error.status_code == 409
+            company = db.query(CompanyInfo).first()
+            original_tax_id = company.tax_number
+            company.tax_number = "CHANGEDTAX123456789"
+            db.commit()
+            assert match_approved(db, evidence) is None
+            company.tax_number = original_tax_id
+            db.commit()
             assert match_approved(db, evidence).id == second["id"]
             retire_rule(second["id"], db)
             assert match_approved(db, evidence) is None
             set_current_tenant(2)
             assert match_approved(db, evidence) is None
             try:
-                approve_rule(second["id"], db)
+                approve_rule(second["id"], ApprovalIn(confirmed_accounting_policy=True, approval_note="已由本账套财务核定新版本口径"), db)
                 assert False, "cross tenant approval must fail"
             except HTTPException as error:
                 assert error.status_code == 404

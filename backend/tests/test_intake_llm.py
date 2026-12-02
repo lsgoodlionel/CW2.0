@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.intake_llm import suggest_account
+from app.intake_account_rules import classify, model_eligible
 from app.intake_models import IntakeDocument
 from app.llm_settings import LlmSettings
 from app.models import Account, CompanyInfo
@@ -88,6 +89,7 @@ def test_historical_narrow_rules_precede_model_and_do_not_infer_payment():
                         direction="debit", is_active=True),
                 Account(tenant_id=1, code="6001", name="主营业务收入", category="profit",
                         direction="credit", is_active=True),
+                LlmSettings(tenant_id=1, base_url="https://example.com/", model="test", encrypted_api_key="encrypted", enabled=True),
             ])
             db.add_all([
                 IntakeDocument(tenant_id=1, sha256=character * 64, original_name=f"{character}.xml",
@@ -97,7 +99,9 @@ def test_historical_narrow_rules_precede_model_and_do_not_infer_payment():
                                    "buyer_tax_id": {"value": "BUYER-TAX"}}, warnings=[])
                 for character, description in (("a", "服务器租赁费"), ("b", "银行账户管理费"),
                                                ("c", "通讯费"), ("d", "车辆油费"),
-                                               ("e", "红字冲销服务器租赁费"))
+                                               ("e", "红字冲销服务器租赁费"),
+                                               ("h", "*汽油*95号车用汽油"),
+                                               ("i", "*生产生活服务*其他有形 动产经营租赁服务"))
             ])
             db.commit()
             documents = {item.extracted_fields["description"]["value"]: item
@@ -111,6 +115,13 @@ def test_historical_narrow_rules_precede_model_and_do_not_infer_payment():
                 assert suggest_account(db, documents["通讯费"].id).account_code == "6602"
                 assert suggest_account(db, documents["车辆油费"].id) is None
                 assert suggest_account(db, documents["车辆油费"].id, "费用报销").account_code == "6602"
+                assert suggest_account(db, documents["*汽油*95号车用汽油"].id) is None
+                assert suggest_account(db, documents["*汽油*95号车用汽油"].id, "费用报销").account_code == "6602"
+                generic = classify(documents["*生产生活服务*其他有形 动产经营租赁服务"], "本账套企业", "BUYER-TAX")
+                assert "有形动产经营租赁" in generic.signals
+                assert "服务器租赁" not in generic.signals
+                assert not model_eligible(generic)
+                assert suggest_account(db, documents["*生产生活服务*其他有形 动产经营租赁服务"].id) is None
                 assert suggest_account(db, documents["服务器租赁费"].id, "已经付款").account_code == "6602"
                 assert suggest_account(db, documents["红字冲销服务器租赁费"].id) is None
                 assert suggest_account(db, documents["服务器租赁费"].id, "退款或红冲") is None

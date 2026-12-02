@@ -215,7 +215,7 @@ def extract_xml_fields(content: bytes) -> dict:
 def extract_text_fields(text: str, source: str) -> dict:
     """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
     text = text[:100_000]
-    money = r"[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)"
+    money = r"(?:CNY|RMB|[¥￥])?\s*([0-9,]+(?:\.[0-9]{1,2})?)"
     patterns = {
         "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
@@ -230,18 +230,31 @@ def extract_text_fields(text: str, source: str) -> dict:
         "buyer_name": r"(?:购买方|购方)\s*(?:名称)?\s*[:：][ \t]*([^\n\r]{2,100})",
         "description": r"(?:项目名称|货物或应税劳务、服务名称|服务名称|商品名称)\s*[:：]\s*([^\n\r]{2,200})",
         "service_period": r"(?:服务期间|费用所属期|所属期间)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*月?)",
+        "transaction_amount": rf"交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
+        "transaction_on": r"交易日期\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
     }
     fields = {}
     for name, pattern in patterns.items():
         for match in list(re.finditer(pattern, text, flags=re.I))[:20]:
+            if name == "total_amount" and "交易金额" in text[text.rfind("\n", 0, match.start()) + 1:match.end()]:
+                # 回单“交易金额(小写)”不是发票价税合计。
+                continue
             raw = match.group(1).strip()
             value = (_money(raw) if name.endswith("amount") else
                      _rate(raw) if name == "tax_rate" else
-                     _date(raw) if name == "issued_on" else
+                     _date(raw) if name in {"issued_on", "transaction_on"} else
                      _period(raw) if name == "service_period" else raw)
             if value is not None:
                 _append_candidate(fields, name, value, source, match.group(0),
                                   {"start": match.start(), "end": match.end()})
+    # 数电票的 PDF/OCR 项目明细常直接以星号开头，不再重复“项目名称：”。
+    # 只取带星号的项目行及紧随的一行中文续行，避免将整张票据抬头当成业务摘要。
+    if "description" not in fields:
+        item = re.search(r"(?m)^[ \t]*[*＊][^\r\n]{2,100}(?:\r?\n[ \t]*[\u4e00-\u9fff]{2,25})?", text)
+        if item:
+            description = " ".join(item.group(0).split())[:200]
+            _append_candidate(fields, "description", description, source, item.group(0),
+                              {"start": item.start(), "end": item.end()})
     if "service_period" not in fields and "description" in fields:
         description = fields["description"]["value"]
         match = re.search(r"(20\d{2}\s*年\s*\d{1,2}\s*月)(?:份)?.{0,12}?(?:通讯|租赁|服务|油|账户管理)费", description)
@@ -300,7 +313,9 @@ def extract_pdf_fields(path: Path) -> dict:
             elif fields[name]["value"] != item["value"]:
                 fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
-    if {"invoice_no", "issued_on", "total_amount"} <= fields.keys():
+    if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
+            or ({"transaction_amount", "transaction_on"} <= fields.keys()
+                and "invoice_no" not in fields)):
         _complete_amounts(fields)
         return fields
     try:
@@ -376,7 +391,9 @@ def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, 
         document = IntakeDocument(
             tenant_id=tenant_id, sha256=digest, original_name=Path(filename).name[:255],
             stored_path=str(stored), mime_type=FILE_TYPES[file_type], size_bytes=len(content),
-            document_type="invoice" if is_invoice else "unknown", extracted_fields=fields,
+            document_type=("invoice" if is_invoice else "payment"
+                           if {"transaction_amount", "transaction_on"} <= fields.keys()
+                           else "unknown"), extracted_fields=fields,
             warnings=warnings,
         )
         db.add(document)

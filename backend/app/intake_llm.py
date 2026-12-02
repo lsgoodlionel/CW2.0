@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .config import is_saas
-from .intake_account_rules import classify, rule_candidate, safe_model_signals
+from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
 from .financial_rules import match_approved
 from .intake_models import IntakeDocument
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
@@ -128,6 +128,8 @@ def suggest_account(db: Session, document_id: int,
                                      candidate.reason, None, "rule", evidence.event,
                                      evidence.role, evidence.warnings + (
                                          "内置规则仅供本账套财务核对，不代表当前账套已批准的会计政策",))
+    if not model_eligible(evidence):
+        return None
     configuration = db.scalar(select(LlmSettings).where(
         LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
     if (not configuration or not configuration.enabled or not configuration.encrypted_api_key

@@ -29,6 +29,7 @@ def test_evaluation_uses_labeled_local_samples_and_aggregates_only(tmp_path):
     assert result["sample_errors"] == 1
     assert result["field_checks"] == result["field_correct"] == 3
     assert result["field_accuracy"] == 1.0
+    assert result["field_metrics"]["invoice_no"] == {"checked": 1, "correct": 1}
     assert all("Test Seller" not in str(value) for value in result.values())
 
 

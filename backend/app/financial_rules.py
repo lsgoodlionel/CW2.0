@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func, select
+from sqlalchemy import DateTime, Integer, JSON, String, UniqueConstraint, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import models, auth_svc
@@ -32,6 +32,8 @@ class FinancialRule(Base, TenantMixin):
     event: Mapped[str] = mapped_column(String(40), nullable=False)
     lines: Mapped[list] = mapped_column(JSON, nullable=False)
     rationale: Mapped[str] = mapped_column(String(500), nullable=False)
+    company_tax_id: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    approval_note: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -41,6 +43,11 @@ class TemplateLine(BaseModel):
     account_code: str = Field(min_length=4, max_length=20)
     amount_basis: Literal["net", "tax", "gross", "manual"] = "manual"
     note: str = Field(default="", max_length=200)
+
+
+class ApprovalIn(BaseModel):
+    confirmed_accounting_policy: Literal[True]
+    approval_note: str = Field(min_length=10, max_length=500)
 
 
 class RuleIn(BaseModel):
@@ -68,7 +75,7 @@ def _admin(request: Request) -> None:
 
 
 def _out(rule: FinancialRule) -> dict:
-    return {key: getattr(rule, key) for key in ("id", "name", "version", "status", "signal", "role", "event", "lines", "rationale", "created_at", "approved_at")}
+    return {key: getattr(rule, key) for key in ("id", "name", "version", "status", "signal", "role", "event", "lines", "rationale", "company_tax_id", "approval_note", "created_at", "approved_at")}
 
 
 def _validate(db: Session, payload: RuleIn) -> None:
@@ -82,9 +89,6 @@ def _validate(db: Session, payload: RuleIn) -> None:
     accounts = db.scalars(select(models.Account).where(models.Account.tenant_id == _tenant(), models.Account.code.in_(codes), models.Account.is_active.is_(True))).all()
     if {account.code for account in accounts} != codes:
         raise HTTPException(422, "模板包含非本账套启用科目")
-    if any(line.amount_basis == "tax" for line in payload.lines):
-        # 税务口径不得从发票字段自动推导，需财务在预览时填入。
-        return
 
 
 @router.get("", dependencies=[Depends(_admin)])
@@ -98,7 +102,10 @@ def create_rule(payload: RuleIn, db: Session = Depends(get_db)):
     previous = db.scalar(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.name == payload.name).order_by(FinancialRule.version.desc()).limit(1))
     if previous and previous.status == "draft":
         raise HTTPException(409, "已有待审核版本，请先处理该版本")
-    row = FinancialRule(tenant_id=_tenant(), name=payload.name, version=(previous.version + 1 if previous else 1), status="draft", signal=payload.signal, role=payload.role, event=payload.event, lines=[line.model_dump() for line in payload.lines], rationale=payload.rationale)
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).order_by(models.CompanyInfo.id).limit(1))
+    if not company or not company.tax_number.strip():
+        raise HTTPException(422, "请先在企业信息中配置本账套税号")
+    row = FinancialRule(tenant_id=_tenant(), company_tax_id=company.tax_number.strip().upper(), name=payload.name, version=(previous.version + 1 if previous else 1), status="draft", signal=payload.signal, role=payload.role, event=payload.event, lines=[line.model_dump() for line in payload.lines], rationale=payload.rationale)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -106,15 +113,29 @@ def create_rule(payload: RuleIn, db: Session = Depends(get_db)):
 
 
 @router.post("/{rule_id}/approve", dependencies=[Depends(_admin)])
-def approve_rule(rule_id: int, db: Session = Depends(get_db)):
+def approve_rule(rule_id: int, payload: ApprovalIn, db: Session = Depends(get_db)):
     rule = tenant_get(db, FinancialRule, rule_id)
     if not rule or rule.tenant_id != _tenant():
         raise HTTPException(404, "财务规则不存在")
     if rule.status != "draft":
         raise HTTPException(409, "仅待审核版本可批准")
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).order_by(models.CompanyInfo.id).limit(1))
+    if not company or company.tax_number.strip().upper() != rule.company_tax_id:
+        raise HTTPException(409, "企业税号已变更，请重新建立本账套规则版本")
+    conflicting = db.scalar(select(FinancialRule).where(
+        FinancialRule.tenant_id == _tenant(), FinancialRule.status == "approved",
+        FinancialRule.name != rule.name, FinancialRule.signal == rule.signal,
+        FinancialRule.role == rule.role, FinancialRule.event == rule.event).limit(1))
+    if conflicting:
+        raise HTTPException(409, "同一业务条件已有其他已批准规则，请先停用冲突规则")
+    codes = {line["account_code"] for line in rule.lines}
+    active = db.scalars(select(models.Account).where(models.Account.tenant_id == _tenant(), models.Account.code.in_(codes), models.Account.is_active.is_(True))).all()
+    if {account.code for account in active} != codes:
+        raise HTTPException(409, "模板科目已停用，请建立新版本")
     for older in db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.name == rule.name, FinancialRule.status == "approved")).all():
         older.status = "retired"
     rule.status = "approved"
+    rule.approval_note = payload.approval_note.strip()
     rule.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     return _out(rule)
@@ -136,7 +157,10 @@ def retire_rule(rule_id: int, db: Session = Depends(get_db)):
 def match_approved(db: Session, evidence: Evidence) -> FinancialRule | None:
     if evidence.blocked or evidence.role not in ROLES or evidence.event not in EVENTS:
         return None
-    rows = db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.status == "approved", FinancialRule.role == evidence.role, FinancialRule.event == evidence.event, FinancialRule.signal.in_(evidence.signals)).order_by(FinancialRule.id.desc())).all()
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).order_by(models.CompanyInfo.id).limit(1))
+    if not company or not company.tax_number.strip():
+        return None
+    rows = db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.company_tax_id == company.tax_number.strip().upper(), FinancialRule.status == "approved", FinancialRule.role == evidence.role, FinancialRule.event == evidence.event, FinancialRule.signal.in_(evidence.signals)).order_by(FinancialRule.id.desc())).all()
     return rows[0] if len(rows) == 1 else None  # 多条同时命中交回人工，不自选政策。
 
 

@@ -27,7 +27,8 @@ _SIGNALS = (
     ("服务器租赁", ("服务器租赁", "云服务器租赁", "主机租赁")),
     ("车辆租赁", ("车辆租赁", "汽车租赁")),
     ("通讯服务", ("通讯费", "通信费", "话费", "手机费", "宽带费")),
-    ("车辆燃油", ("车辆油费", "汽车油费", "加油费", "燃油费")),
+    ("车辆燃油", ("车辆油费", "汽车油费", "加油费", "燃油费", "车用汽油", "汽油")),
+    ("有形动产经营租赁", ("有形动产经营租赁",)),
     ("技术服务", ("技术服务", "技术咨询", "咨询服务")),
     ("办公租赁", ("办公租赁", "办公室租赁", "办公场地租赁")),
     ("软件服务", ("软件服务", "软件订阅", "软件许可")),
@@ -92,8 +93,9 @@ def classify(document: IntakeDocument, company_name: str = "",
     description = " ".join(_field(document, name) for name in (
         "description", "item_summary", "item_name", "project_name", "product_name"))
     lowered = description.lower()
+    compacted = "".join(lowered.split())
     signals = tuple(label for label, keywords in _SIGNALS
-                    if any(keyword.lower() in lowered for keyword in keywords))
+                    if any("".join(keyword.lower().split()) in compacted for keyword in keywords))
     role = _role(document, company_name, company_tax_id)
     event = _event(business_context)
     if event == "reimbursement" and role == "unknown":
@@ -147,3 +149,15 @@ def rule_candidate(evidence: Evidence) -> RuleCandidate | None:
 def safe_model_signals(evidence: Evidence) -> str:
     """外部模型只看到受控业务标签，不传票据原文、姓名、税号或历史摘要。"""
     return ",".join(evidence.signals[:6])
+
+
+def model_eligible(evidence: Evidence) -> bool:
+    """已批准账套规则优先；无规则时严格限制模型兜底的业务类型。"""
+    if evidence.blocked or evidence.role not in {"buyer", "seller"} or not evidence.signals:
+        return False
+    signals = set(evidence.signals)
+    if "有形动产经营租赁" in signals and not signals.intersection({"服务器租赁", "车辆租赁"}):
+        return False
+    if "车辆燃油" in signals and evidence.event != "reimbursement":
+        return False
+    return True

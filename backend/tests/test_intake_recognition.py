@@ -80,6 +80,13 @@ def test_text_fields_keep_positions_and_do_not_infer_business_date():
                 fields["total_amount"]["position"]["end"]] == fields["total_amount"]["original_text"]
 
 
+def test_bank_receipt_uses_transaction_fields_without_invoice_assumptions():
+    fields = extract_text_fields("交易日期：2026年11月23日\n交易金额(小写)：CNY800.00", "pdf:text:page1")
+    assert fields["transaction_on"]["value"] == "2026-11-23"
+    assert fields["transaction_amount"]["value"] == "800.00"
+    assert "issued_on" not in fields and "total_amount" not in fields
+
+
 def test_conflicting_structured_amounts_are_exposed_for_review():
     fields = extract_xml_fields(b'''<?xml version="1.0"?><Invoice>
     <Jshj>800.00</Jshj><TotalAmount>900.00</TotalAmount><Se>0.00</Se>

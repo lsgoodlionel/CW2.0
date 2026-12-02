@@ -22,7 +22,18 @@ export default function FinancialRules() {
     try { await http.post('/financial-rules', values); message.success('已保存待审批版本'); form.resetFields(); await refresh() }
     finally { setSaving(false) }
   }
-  const approve = async (rule: Rule) => { await http.post(`/financial-rules/${rule.id}/approve`); message.success('已批准'); await refresh() }
+  const approve = async (rule: Rule, note: string) => {
+    if (note.trim().length < 10) { message.error('请填写至少 10 字的财务口径确认说明'); throw new Error('请填写财务口径确认说明') }
+    await http.post(`/financial-rules/${rule.id}/approve`, { confirmed_accounting_policy: true, approval_note: note.trim() })
+    message.success('已批准'); await refresh()
+  }
+  const confirmApproval = (rule: Rule) => {
+    let note = ''
+    Modal.confirm({ title: `批准 ${rule.name} v${rule.version}？`,
+      content: <Space direction="vertical"><span>确认本账套科目、税务和结算口径，批准后停用同名旧版本。</span><Input.TextArea rows={3} maxLength={500} placeholder="填写财务口径确认说明，至少 10 字" onChange={(e) => { note = e.target.value }} /></Space>,
+      onOk: () => approve(rule, note),
+    })
+  }
   const retire = async (rule: Rule) => { await http.post(`/financial-rules/${rule.id}/retire`); message.success('已停用，历史版本仍保留'); await refresh() }
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
     <Alert type="warning" showIcon message="模板仅供逐行核对" description="批准后才参与当前账套科目建议；金额、税务和结算仍须核对原件，模板不会自动记账。科目编码使用当前账套配置，不能直接视为某套会计准则的官方编码。" />
@@ -53,7 +64,7 @@ export default function FinancialRules() {
       { title: '标签', dataIndex: 'signal' }, { title: '角色', dataIndex: 'role', render: (v: string) => v === 'buyer' ? '购方' : '销方' },
       { title: '事件', dataIndex: 'event', render: (v: string) => events.find((e) => e.value === v)?.label || v },
       { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{statusLabel[v] || v}</Tag> },
-      { title: '操作', render: (_: unknown, rule: Rule) => <Space><Button onClick={() => setPreview(rule)}>预览</Button>{rule.status === 'draft' && <Button onClick={() => Modal.confirm({ title: `批准 ${rule.name} v${rule.version}？`, content: '请先确认科目、税务和结算口径。批准将停用同名旧版本。', onOk: () => approve(rule) })}>批准</Button>}{rule.status === 'approved' && <Button danger onClick={() => Modal.confirm({ title: `停用 ${rule.name} v${rule.version}？`, content: '停用后不再参与科目建议；已保存的历史版本仍会保留。', onOk: () => retire(rule) })}>停用</Button>}</Space> },
+      { title: '操作', render: (_: unknown, rule: Rule) => <Space><Button onClick={() => setPreview(rule)}>预览</Button>{rule.status === 'draft' && <Button onClick={() => confirmApproval(rule)}>批准</Button>}{rule.status === 'approved' && <Button danger onClick={() => Modal.confirm({ title: `停用 ${rule.name} v${rule.version}？`, content: '停用后不再参与科目建议；已保存的历史版本仍会保留。', onOk: () => retire(rule) })}>停用</Button>}</Space> },
     ]} /></Card>
     <Modal title={preview ? `${preview.name} v${preview.version}` : '规则预览'} open={!!preview} footer={null} onCancel={() => setPreview(null)}>
       {preview && <><p>{preview.rationale}</p>{preview.lines.map((line, i) => <p key={i}>{line.side === 'debit' ? '借' : '贷'}：{line.account_code} {accounts.find((a) => a.code === line.account_code)?.name || ''} · 金额人工核对（{line.amount_basis}）</p>)}<Alert type="info" message="预览不会创建凭证，金额尚未填写" /></>}
