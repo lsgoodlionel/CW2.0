@@ -66,10 +66,10 @@ if [ -n "$HEAD_SHA" ]; then
     [ "$TAG_SHA" != "$HEAD_SHA" ] || IMAGE_TAG="$RELEASE_TAG"
   fi
   if [ -z "${BACKEND_IMAGE:-}" ] && ! grep -q '^BACKEND_IMAGE=' .env; then
-    export BACKEND_IMAGE="ghcr.io/lsgoodlionel/cw-backend:${IMAGE_TAG}"
+    export BACKEND_IMAGE="ghcr.io/lsgoodlionel/cw2-backend:${IMAGE_TAG}"
   fi
   if [ -z "${FRONTEND_IMAGE:-}" ] && ! grep -q '^FRONTEND_IMAGE=' .env; then
-    export FRONTEND_IMAGE="ghcr.io/lsgoodlionel/cw-frontend:${IMAGE_TAG}"
+    export FRONTEND_IMAGE="ghcr.io/lsgoodlionel/cw2-frontend:${IMAGE_TAG}"
   fi
 fi
 
@@ -83,8 +83,8 @@ FRONTEND_CID="$($DC ps -q frontend 2>/dev/null || true)"
 [ -z "$BACKEND_CID" ] || OLD_BACKEND_ID="$(docker inspect --format '{{.Image}}' "$BACKEND_CID" 2>/dev/null || true)"
 [ -z "$FRONTEND_CID" ] || OLD_FRONTEND_ID="$(docker inspect --format '{{.Image}}' "$FRONTEND_CID" 2>/dev/null || true)"
 if [ -n "$OLD_BACKEND_ID" ] && [ -n "$OLD_FRONTEND_ID" ]; then
-  docker tag "$OLD_BACKEND_ID" cw-backend:pre-deploy-local
-  docker tag "$OLD_FRONTEND_ID" cw-frontend:pre-deploy-local
+  docker tag "$OLD_BACKEND_ID" cw2-backend:pre-deploy-local
+  docker tag "$OLD_FRONTEND_ID" cw2-frontend:pre-deploy-local
 fi
 DB_CID="$($DC ps -q db 2>/dev/null || true)"
 UP_ARGS=(up -d)
@@ -96,7 +96,7 @@ PORT="${RAW_PORT##*:}"          # 支持 127.0.0.1:18080 等回环绑定
 rollback() {
   [ -n "$OLD_BACKEND_ID" ] && [ -n "$OLD_FRONTEND_ID" ] || return 0
   warn "部署验证失败,恢复升级前的前后端镜像。"
-  BACKEND_IMAGE=cw-backend:pre-deploy-local FRONTEND_IMAGE=cw-frontend:pre-deploy-local \
+  BACKEND_IMAGE=cw2-backend:pre-deploy-local FRONTEND_IMAGE=cw2-frontend:pre-deploy-local \
     $DC up -d --no-deps --force-recreate --no-build backend frontend || true
   local i
   for i in $(seq 1 18); do

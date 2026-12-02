@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     paper_repo: str = "lsgoodlionel/paper"       # owner/repo(多应用共用)
     paper_repo_token: str = ""                   # GitHub PAT(contents 写权限);空则功能禁用
     paper_repo_branch: str = "main"
-    log_app_slug: str = "CW"                     # 仓库内本应用顶层目录:<slug>/logs/<时间戳>.zip
+    log_app_slug: str = "CW2"                     # 仓库内本应用顶层目录:<slug>/logs/<时间戳>.zip
     error_report_cooldown: int = 600             # 同类错误上传冷却秒数(节流去重)
 
 

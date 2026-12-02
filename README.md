@@ -197,7 +197,7 @@
 - 凭据仅来自环境变量 `PAPER_REPO_TOKEN`(GitHub PAT),缺失则功能自动禁用(私有化默认不外传)。
 - `PAPER_REPO_TOKEN` 必须单独填写有效令牌,不能把中文说明或 `#` 注释写入值;无效值会在诊断页显示配置提示,不会发起上传或历史查询。令牌值不会出现在页面或日志中。
 - 超管在 `/diagnostics` 页查看采集与上传的独立状态、最近日志,并可本地打包下载;配置专用令牌后可手动上传并查看私有仓库记录。开发排查:`git clone` 该仓库看 `<slug>/logs/` 下的 zip。
-- 私有仓库无法随安装包预置访问令牌。在 [GitHub 细粒度令牌页面](https://github.com/settings/personal-access-tokens/new) 为 `lsgoodlionel/paper` 创建仅授予该仓库 **Contents: Read and write** 的 PAT,在服务器交互终端运行 `sudo env APP_DIR=/opt/cw python3 /opt/cw/scripts/configure-diagnostics.py` 并在隐藏输入提示中填写;不要把令牌放在聊天、命令参数或仓库。脚本验证仓库访问,备份并限制 `.env` 权限,重建后端,再以一份测试诊断包验证写入。
+- 私有仓库无法随安装包预置访问令牌。在 [GitHub 细粒度令牌页面](https://github.com/settings/personal-access-tokens/new) 为 `lsgoodlionel/paper` 创建仅授予该仓库 **Contents: Read and write** 的 PAT,在服务器交互终端运行 `sudo env APP_DIR=/opt/cw2 python3 /opt/cw2/scripts/configure-diagnostics.py` 并在隐藏输入提示中填写;不要把令牌放在聊天、命令参数或仓库。脚本验证仓库访问,备份并限制 `.env` 权限,重建后端,再以一份测试诊断包验证写入。
 - **注意**:日志可能含敏感信息,该仓库应设为 private。
 
 ---
@@ -440,23 +440,23 @@ GET    /api/diag/status | /recent           POST /api/diag/report
 在全新 Ubuntu 云服务器上,一行命令自动完成「安装 Docker/git → 拉取代码 → 构建启动」:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
 ```
 
 自定义端口 / 安装目录:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | HTTP_PORT=80 APP_DIR=/opt/cw bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | HTTP_PORT=80 APP_DIR=/opt/cw2 bash
 ```
 
-部署完成后访问 `http://<服务器IP>:<端口>`(默认 8080)。非 root 用户需具备 `sudo`。如果通过 SSH 远程执行且 `sudo` 需要输入密码,请使用交互终端,例如 `ssh -t <host> 'curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash'`,或先登录服务器后执行脚本;非 TTY 管道里无法安全读取 sudo 密码。
+部署完成后访问 `http://<服务器IP>:<端口>`(默认 8080)。非 root 用户需具备 `sudo`。如果通过 SSH 远程执行且 `sudo` 需要输入密码,请使用交互终端,例如 `ssh -t <host> 'curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash'`,或先登录服务器后执行脚本;非 TTY 管道里无法安全读取 sudo 密码。
 
 > **已有 Nginx 前置的服务器**:不要让 Docker 直接绑定公网端口。先在部署目录 `.env` 设置 `HTTP_PORT=127.0.0.1:18080`,再由 Nginx 监听公网端口(如 8080/443)并反代到 `127.0.0.1:18080`。升级脚本检测到已有 `.env` 后会保留该端口绑定,不会再把它改回裸 `8080`。
 
 > **连不上 GitHub / 报「502 Bad Gateway」或「语法错误 `<head>`」?** 说明 `curl` 取到的是错误页而非脚本(服务器到 raw.githubusercontent 的网络不稳)。改用 **jsDelivr 镜像**并「先下载再执行」:
 >
 > ```bash
-> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW@main/install.sh -o /tmp/cw-install.sh && bash /tmp/cw-install.sh
+> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw-install.sh && bash /tmp/cw-install.sh
 > ```
 >
 > 脚本内部拉取源码也已内置**超时 + 归档下载兜底**,git 不通时会自动改用 HTTPS 归档,不会卡死。
@@ -466,7 +466,7 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | H
 以多租户 SaaS 模式部署(登录选租户、平台管理后台、按租户隔离、可选自助注册):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash
 ```
 
 - **无默认管理员**:SaaS 部署不预置任何账号。首次访问 `http://<服务器IP>:<端口>`,登录页会自动进入 **「首次设置超级管理员」**,填写用户名/密码即创建平台超管并自动登录;该入口设置后即失效(防接管)。
@@ -479,7 +479,7 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | D
 
 若预检提示数据库密码认证失败,**不要删除数据库卷或反复重建容器**。PostgreSQL 数据卷中的账户密码不会因修改 `.env` 自动更新;先核对现有账户并安全统一凭据。运行中的数据库容器初始化环境与 `.env` 不一致时,预检以实际密码认证结果为准,不会显示密码值。
 
-> **一次性设置(启用免鉴权拉取)**:首次 CI 发布后,打开 <https://github.com/lsgoodlionel?tab=packages> → 分别进入 `cw-backend`、`cw-frontend` → **Package settings → Change visibility → Public**。设为公开后,服务器即可免登录拉取预构建镜像。
+> **一次性设置(启用免鉴权拉取)**:首次 CI 发布后,打开 <https://github.com/lsgoodlionel?tab=packages> → 分别进入 `cw2-backend`、`cw2-frontend` → **Package settings → Change visibility → Public**。设为公开后,服务器即可免登录拉取预构建镜像。
 >
 > 若暂不公开镜像:已有服务会保持运行并停止升级;需要显式本地构建时,可先在服务器 `.env` 设置 PyPI 镜像源再执行 `FORCE_BUILD=1`:
 >
@@ -496,7 +496,7 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | D
 **macOS**(终端一行,推荐):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install-mac.command | bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install-mac.command | bash
 ```
 
 或下载 [`install-mac.command`](install-mac.command) 后右键 → 打开(首次需在"系统设置 → 隐私与安全性"允许)。
@@ -537,7 +537,7 @@ docker compose up -d --build
 **安装与升级是同一条命令**——脚本自动识别:已部署则升级(自动定位目录、升级前备份、保留数据卷),未部署则首次安装。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
 ```
 
 升级流程:**自动定位部署目录 → 保留已有 `.env` 端口与数据库凭据 → 升级前自动备份 → 拉取最新代码(git,失败回退 HTTPS 归档)→ 重建重启(保留数据卷,数据不丢)→ 健康检查**。后端优先拉取 GHCR 预构建镜像,不在服务器跑 pip。
@@ -546,13 +546,13 @@ curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | b
 >
 > **务必用管道或先下载执行,不要让脚本读丢自身**:`curl ... | bash` 已修复(备份步骤切断 stdin)。若服务器 raw 报 502/取到错误页,用镜像先下载再执行:
 > ```bash
-> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
+> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
 > ```
 
 自动定位失败时显式指定目录;`FORCE=1` 可在代码已最新时强制重建:
 
 ```bash
-APP_DIR=/opt/cw bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh)"
+APP_DIR=/opt/cw2 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh)"
 ```
 
 也可在仓库目录内运行 `./install.sh`(或兼容的 `./upgrade.sh`)。数据库表结构变更在启动时自动迁移。
@@ -562,14 +562,14 @@ APP_DIR=/opt/cw bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodli
 > - 升级用**不带参数**的 `curl … | bash` 即可——它只升级,不改 `.env`(`DEPLOY_MODE=saas` 等配置原样保留)。**升级时不要再带 `DEPLOY_MODE`/`ADMIN_PASSWORD` 等参数**,以免覆盖已有配置。
 > - 升级前会自动生成**全量备份**(含所有租户与成员)到 `backups/`。
 > - `git reset --hard` 会覆盖服务器上对**代码**的本地改动(`.env`、`backups/` 不受影响)。
-> - 部署在非常见目录(非 `$HOME/CW`、`/opt/cw` 等)时,升级请带 `APP_DIR=/你的目录` 以确保正确定位、避免误装成新实例。
+> - 部署在非常见目录(非 `$HOME/CW`、`/opt/cw2` 等)时,升级请带 `APP_DIR=/你的目录` 以确保正确定位、避免误装成新实例。
 
 ### 一键卸载(停用服务 + 删除数据)
 
 在服务器上一行命令卸载(**危险操作,不可恢复**;管道运行需显式确认 `ASSUME_YES=1`):
 
 ```bash
-ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/uninstall.sh)"
+ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/uninstall.sh)"
 ```
 
 卸载流程:**卸载前把数据导出到仓库目录之外做一次安全备份**(`$HOME/cw-uninstall-backups/`)→ 停止并删除容器 → 删除数据卷 `db_data`(数据库)与 `uploads`(附件)→ 删除本地构建镜像。
@@ -590,7 +590,7 @@ ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlione
 
 ```bash
 # 1) 强制重建容器(即使代码已是最新)
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | FORCE=1 bash
+curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | FORCE=1 bash
 # 2) 浏览器强制刷新:Ctrl+Shift+R(Mac 为 Cmd+Shift+R),或用无痕窗口
 ```
 

@@ -2,7 +2,7 @@
 # 小企业财务记账系统 —— 一键卸载(停用服务 + 删除数据)
 #
 # 【远程一行卸载】在已部署的 Ubuntu 服务器上执行(非交互需显式确认 ASSUME_YES=1):
-#   ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/uninstall.sh)"
+#   ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/uninstall.sh)"
 #
 # 【本地卸载】在仓库目录执行: ./uninstall.sh
 #
@@ -18,7 +18,7 @@
 #   APP_DIR=...    显式指定部署目录(自动定位失败时使用)
 set -euo pipefail
 
-REPO_MATCH="lsgoodlionel/CW"
+REPO_MATCH="lsgoodlionel/CW2.0"
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 info() { echo -e "${GREEN}[卸载]${NC} $1"; }
 warn() { echo -e "${YELLOW}[警告]${NC} $1"; }
@@ -49,7 +49,7 @@ _find_repo_dir() {
     done
   fi
   local c
-  for c in "$HOME/CW" "$HOME/cw" /opt/cw /opt/CW /root/CW /srv/CW; do
+  for c in "$HOME/CW2.0" "$HOME/cw" /opt/cw2 /opt/CW2 /root/CW2 /srv/CW2; do
     if _is_our_repo "$c"; then echo "$c"; return 0; fi
   done
   local base gc
@@ -68,7 +68,7 @@ REPO_DIR="$(_find_repo_dir || true)"
 if [ -z "$REPO_DIR" ]; then
   err "未能自动定位已部署目录。"
   echo "  · 请显式指定目录后重试,例如:"
-  echo "      APP_DIR=/opt/cw ASSUME_YES=1 bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/${REPO_MATCH}/main/uninstall.sh)\""
+  echo "      APP_DIR=/opt/cw2 ASSUME_YES=1 bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/${REPO_MATCH}/main/uninstall.sh)\""
   exit 1
 fi
 info "已定位部署目录:$REPO_DIR"

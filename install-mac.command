@@ -2,7 +2,7 @@
 # 小企业财务记账系统 —— macOS 本地一键安装 / 启动 / 更新
 #
 # 用法一(推荐,终端一行):
-#   curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install-mac.command | bash
+#   curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install-mac.command | bash
 # 用法二(双击):下载本文件后,右键 → 打开(首次需在“系统设置 → 隐私与安全性”允许);
 #   或在“终端”执行:  bash ~/Downloads/install-mac.command
 #
@@ -10,7 +10,7 @@
 # 幂等:首次安装并构建;再次运行会更新代码并重启(数据保留在 Docker 数据卷,不丢)。
 set -euo pipefail
 
-REPO="lsgoodlionel/CW"; BRANCH="main"
+REPO="lsgoodlionel/CW2.0"; BRANCH="main"
 APP_DIR="${CW_DIR:-$HOME/CW}"
 G='\033[0;32m'; R='\033[0;31m'; Y='\033[1;33m'; N='\033[0m'
 say(){ printf "${G}[CW]${N} %s\n" "$1"; }

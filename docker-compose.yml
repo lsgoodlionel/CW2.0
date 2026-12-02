@@ -16,7 +16,7 @@ services:
 
   backend:
     # 预构建镜像(GHCR):deploy.sh 优先 pull;拉取失败回退下方本地 build
-    image: ${BACKEND_IMAGE:-ghcr.io/lsgoodlionel/cw-backend:latest}
+    image: ${BACKEND_IMAGE:-ghcr.io/lsgoodlionel/cw2-backend:latest}
     build:
       context: ./backend
       args:
@@ -38,7 +38,7 @@ services:
       PAPER_REPO: ${PAPER_REPO:-lsgoodlionel/paper}
       PAPER_REPO_TOKEN: ${PAPER_REPO_TOKEN:-}
       PAPER_REPO_BRANCH: ${PAPER_REPO_BRANCH:-main}
-      LOG_APP_SLUG: ${LOG_APP_SLUG:-CW}
+      LOG_APP_SLUG: ${LOG_APP_SLUG:-CW2}
       ERROR_REPORT_COOLDOWN: ${ERROR_REPORT_COOLDOWN:-600}
     volumes:
       - uploads:/data/uploads
@@ -47,7 +47,7 @@ services:
         condition: service_healthy
 
   frontend:
-    image: ${FRONTEND_IMAGE:-ghcr.io/lsgoodlionel/cw-frontend:latest}
+    image: ${FRONTEND_IMAGE:-ghcr.io/lsgoodlionel/cw2-frontend:latest}
     build: ./frontend
     restart: unless-stopped
     ports:

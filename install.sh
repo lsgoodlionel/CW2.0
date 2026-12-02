@@ -2,13 +2,13 @@
 # 小企业财务记账系统 —— 一键部署 / 升级(Ubuntu),同一条命令通吃
 #
 # 脚本自动识别:未部署→首次安装;已部署→升级(升级前自动备份、保留数据卷)。
-#   curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
 #
 # 网络不稳导致 curl 取到错误页(<head>/502)时,改为「先下载再执行」:
-#   curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
+#   curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
 #
 # 可选参数(环境变量):
-#   APP_DIR=/opt/cw   安装目录(默认 $HOME/CW;升级时自动定位已有部署)
+#   APP_DIR=/opt/cw2   安装目录(默认 $HOME/CW2.0;升级时自动定位已有部署)
 #   BRANCH=main       分支
 #   HTTP_PORT=8080    对外端口(可写 host:port,如 127.0.0.1:18080)
 #   DEPLOY_MODE=saas  部署模式(private 私有化 / saas 多租户)
@@ -19,9 +19,9 @@
 # SaaS 一键:   curl -fsSL .../install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash
 set -euo pipefail
 
-REPO_SLUG="lsgoodlionel/CW"
+REPO_SLUG="lsgoodlionel/CW2.0"
 REPO_URL="${REPO_URL:-https://github.com/${REPO_SLUG}.git}"
-APP_DIR="${APP_DIR:-$HOME/CW}"
+APP_DIR="${APP_DIR:-$HOME/CW2.0}"
 BRANCH="${BRANCH:-main}"
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
@@ -97,7 +97,7 @@ _find_repo_dir() {
     done
   fi
   local c
-  for c in "$HOME/CW" "$HOME/cw" /opt/cw /opt/CW /root/CW /srv/CW; do
+  for c in "$HOME/CW2.0" "$HOME/cw" /opt/cw2 /opt/CW2 /root/CW2 /srv/CW2; do
     _is_our_repo "$c" && { echo "$c"; return 0; }
   done
   return 1
