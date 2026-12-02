@@ -78,6 +78,8 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
     root = manifest.resolve().parent
     result = {"samples": 0, "field_checks": 0, "field_correct": 0,
               "field_metrics": {},
+              "sample_types": {}, "financial_gold_reviewed": 0,
+              "financial_gold_correct": 0,
               "warnings": 0, "account_labeled": 0, "account_correct": 0,
               "rule": 0, "model": 0, "manual": 0, "blocked": 0,
               "model_abstained": 0, "sample_errors": 0, "model_errors": 0}
@@ -91,6 +93,8 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
                 raise ValueError("样本路径超出清单目录")
             fields = _extract(path)
             result["samples"] += 1
+            sample_type = str(sample.get("sample_type", "未分类"))[:40]
+            result["sample_types"][sample_type] = result["sample_types"].get(sample_type, 0) + 1
             result["warnings"] += len(validation_warnings(fields))
             for name, expected in sample.get("expected_fields", {}).items():
                 result["field_checks"] += 1
@@ -105,6 +109,10 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
                 result[source] += 1
                 if code == sample["expected_account_code"]:
                     result["account_correct"] += 1
+                if sample.get("gold_reviewed") is True:
+                    result["financial_gold_reviewed"] += 1
+                    if code == sample["expected_account_code"]:
+                        result["financial_gold_correct"] += 1
         except (HTTPError, URLError, TimeoutError):
             result["model_errors"] += 1
         except (KeyError, OSError, ValueError, TypeError, json.JSONDecodeError):
@@ -113,6 +121,12 @@ def evaluate(manifest: Path, model_config: dict | None = None) -> dict:
                                 if result["field_checks"] else None)
     result["account_accuracy"] = (result["account_correct"] / result["account_labeled"]
                                   if result["account_labeled"] else None)
+    result["reviewed_account_accuracy"] = (
+        result["financial_gold_correct"] / result["financial_gold_reviewed"]
+        if result["financial_gold_reviewed"] else None)
+    result["sufficient_for_acceptance"] = (result["samples"] >= 100
+                                            and result["financial_gold_reviewed"] >= 50
+                                            and len(result["sample_types"]) >= 4)
     return result
 
 

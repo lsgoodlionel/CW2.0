@@ -30,6 +30,8 @@ def test_evaluation_uses_labeled_local_samples_and_aggregates_only(tmp_path):
     assert result["field_checks"] == result["field_correct"] == 3
     assert result["field_accuracy"] == 1.0
     assert result["field_metrics"]["invoice_no"] == {"checked": 1, "correct": 1}
+    assert result["sample_types"] == {"未分类": 1}
+    assert result["sufficient_for_acceptance"] is False
     assert all("Test Seller" not in str(value) for value in result.values())
 
 
@@ -55,6 +57,7 @@ def test_model_evaluation_sends_only_labels_and_validates_allowed_account(tmp_pa
     monkeypatch.setattr(tool, "_ask_model", fake_model)
     result = tool.evaluate(manifest, {"base_url": "https://example.test/", "model": "test", "api_key": "secret"})
     assert result["model"] == result["account_correct"] == 1
+    assert result["reviewed_account_accuracy"] is None
     assert "软件服务" in sent[0][0]
     assert "Private Seller" not in str(sent)
     assert [item["code"] for item in sent[0][2]] == ["6602"]

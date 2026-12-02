@@ -16,11 +16,20 @@ from ..database import get_db
 from .. import models, reports_cn, report_excel, report_pdf, tax_reconcile
 from ..schemas_read import DashboardOut, OfficialReportsOut, TrialBalanceOut
 from ..voucher_attachments import count_missing_attachment_vouchers
+from ..tenant import get_current_tenant
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 ZERO = Decimal("0")
 REPORT_TYPES = {"month", "quarter", "year"}
+
+
+def _require_small_enterprise_report(db: Session) -> None:
+    """会小企 01/02/03 不能作为企业准则正式报表交付。"""
+    tenant_id = get_current_tenant() or 1
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant_id).limit(1))
+    if company and company.accounting_standard == "企业会计准则":
+        raise HTTPException(409, "当前企业执行企业会计准则；会小企报表模板尚未适配，不能按小企业格式生成正式报表")
 
 
 def _resolve_period(report_type: str, year: int, month: int | None,
@@ -43,6 +52,7 @@ def official_reports(
     db: Session = Depends(get_db),
 ):
     """三张官方报表(会小企01/02/03)的结构化数据,供页面展示。"""
+    _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
     return {
         "period": {"label": period.label, "report_type": period.report_type,
@@ -63,6 +73,7 @@ def export_excel(
     db: Session = Depends(get_db),
 ):
     """按会小企模板一键导出年报/季报/月报 Excel。"""
+    _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
     content = report_excel.build_report_workbook(db, period)
     fname = f"财务报表-{period.label}.xls"
@@ -83,6 +94,7 @@ def export_report_pdf(
 ):
     if orientation not in ("auto", "portrait", "landscape"):
         raise HTTPException(status_code=400, detail="纸张方向须为自动、纵向或横向")
+    _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
     content = report_pdf.build_report_pdf(db, period, orientation)
     disposition = "inline" if preview else "attachment"

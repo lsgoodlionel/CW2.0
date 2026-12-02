@@ -14,7 +14,7 @@ from .intake_models import IntakeDocument
 from .intake_feedback import feedback_bundle
 from .tenant import TenantMixin, get_current_tenant, tenant_get
 from .config import is_saas
-from .financial_references import references, standard_accounts, references_for_preset
+from .financial_references import references, account_catalog, industry_account_pack, references_for_preset
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
 SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
@@ -57,6 +57,20 @@ class FinancialRulePreset(Base):
     industries: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     pack_version: Mapped[str] = mapped_column(String(30), default="2026.12.1", nullable=False)
     auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class FinancialAccountPreset(Base):
+    """发行版的准则科目原始目录，独立于租户实际科目表。"""
+    __tablename__ = "financial_account_presets"
+    __table_args__ = (UniqueConstraint("standard", "code", name="uq_financial_account_preset"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    standard: Mapped[str] = mapped_column(String(30), nullable=False)
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    source_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    catalog_version: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
 class FinancialRulePresetOverride(Base, TenantMixin):
@@ -156,16 +170,54 @@ def list_references():
 
 
 @router.get("/standard-accounts", dependencies=[Depends(_admin)])
-def compare_standard_accounts(db: Session = Depends(get_db)):
-    """原文小企业科目目录和当前账套差异；只读，不覆盖历史科目。"""
-    current = {row.code: row.name for row in db.scalars(select(models.Account).where(
-        models.Account.tenant_id == _tenant())).all()}
-    official = standard_accounts()
-    return {"standard": "small", "document_id": "small_appendix", "accounts": [
-        dict(row, current_name=current.get(row["code"]),
-             status="一致" if current.get(row["code"]) == row["name"] else
-                    "同码异名" if row["code"] in current else "尚未设置")
-        for row in official]}
+def compare_standard_accounts(standard: Literal["small", "enterprise"] | None = None,
+                              db: Session = Depends(get_db)):
+    """按企业准则对照科目目录；只读，历史凭证与报表均不自动改写。"""
+    tenant_id = _tenant()
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant_id).limit(1))
+    chosen = standard or _standard(company) or "small"
+    catalog = account_catalog(chosen)
+    current_rows = db.scalars(select(models.Account).where(models.Account.tenant_id == tenant_id)).all()
+    by_code = {row.code: row for row in current_rows}
+    by_name = {row.name: row for row in current_rows}
+    usage = dict(db.execute(select(models.VoucherEntry.account_id, func.count(models.VoucherEntry.id))
+                            .where(models.VoucherEntry.tenant_id == tenant_id)
+                            .group_by(models.VoucherEntry.account_id)).all())
+    result = []
+    blockers = 0
+    for source in catalog["accounts"]:
+        row = by_code.get(source["code"])
+        same_name = by_name.get(source["name"])
+        status = ("一致" if row and row.name == source["name"] else
+                  "同码异名" if row else "同名异码" if same_name else "尚未设置")
+        affected = usage.get(row.id, 0) if row else 0
+        if status == "同码异名" and affected:
+            blockers += 1
+        result.append({**source, "current_name": row.name if row else None,
+                       "current_code_by_name": same_name.code if same_name else None,
+                       "voucher_entry_count": affected, "status": status,
+                       "migration_blocker": bool(status == "同码异名" and affected)})
+    source_codes = {row["code"] for row in catalog["accounts"]}
+    unmapped = [{"code": row.code, "name": row.name,
+                 "voucher_entry_count": usage.get(row.id, 0)}
+                for row in current_rows if row.code not in source_codes]
+    return {"standard": chosen, "source_title": catalog["source_title"],
+            "source_url": catalog["source_url"], "catalog_status": catalog["catalog_status"],
+            "document_id": "small_appendix" if chosen == "small" else None,
+            "migration": {"mode": "只读预览", "blocking_code_collisions": blockers,
+                          "voucher_entry_count": sum(usage.values()),
+                          "unmapped_legacy_accounts": unmapped,
+                          "report_status": "现有报表使用 CW 旧科目映射；准则切换后须逐项核对报表口径"},
+            "accounts": result}
+
+
+@router.get("/account-pack", dependencies=[Depends(_admin)])
+def account_pack(standard: Literal["small", "enterprise"],
+                 industry: Literal["general", "technology", "manufacturing", "trade", "service",
+                                   "finance", "insurance", "construction", "agriculture", "energy", "leasing"] = "general"):
+    """按行业提供可筛选的官方科目候选集；不变更账套。"""
+    pack = industry_account_pack(standard, industry)
+    return {"standard": standard, **pack, "mode": "建议目录；实际业务、适用准则和报表口径需核定"}
 
 
 def _standard(company: models.CompanyInfo | None) -> str | None:

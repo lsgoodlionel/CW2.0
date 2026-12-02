@@ -8,7 +8,9 @@ type Rule = { id: number; name: string; version: number; status: string; signal:
 type ReferenceLink = { document_id: string; page: number; label: string }
 type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string; references: ReferenceLink[] }
 type ReferenceDocument = { id: string; title: string; authority: string; standard: string; category: string; status: string; pdf_url: string; official_url: string; pages: number; sha256: string; description: string }
-type StandardAccount = { code: string; name: string; category: string; page: number; section_page: number; current_name?: string; status: string }
+type StandardAccount = { code: string; name: string; category: string; page?: number; section_page?: number; current_name?: string; current_code_by_name?: string; voucher_entry_count: number; migration_blocker: boolean; status: string }
+type AccountComparison = { standard: 'small' | 'enterprise'; source_title: string; source_url: string; catalog_status: string; migration: { blocking_code_collisions: number; voucher_entry_count: number; unmapped_legacy_accounts: { code: string; name: string; voucher_entry_count: number }[]; report_status: string }; accounts: StandardAccount[] }
+type AccountPack = { standard: string; industry: string; mode: string; accounts: StandardAccount[] }
 type PackRule = Preset & { disabled: boolean; usable: boolean }
 type PackCatalog = { standard: string | null; industry: string; pack_version: string; rules: PackRule[] }
 type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number;
@@ -30,7 +32,10 @@ export default function FinancialRules() {
   const [preview, setPreview] = useState<Rule | null>(null)
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'references' ? 'references' : searchParams.get('preset') || searchParams.get('signal') ? 'editor' : 'catalog')
   const [references, setReferences] = useState<ReferenceDocument[]>([])
-  const [standardAccounts, setStandardAccounts] = useState<StandardAccount[]>([])
+  const [accountComparison, setAccountComparison] = useState<AccountComparison | null>(null)
+  const [accountStandard, setAccountStandard] = useState<'small' | 'enterprise'>('small')
+  const [packIndustry, setPackIndustry] = useState('general')
+  const [accountPack, setAccountPack] = useState<AccountPack | null>(null)
   const [referenceFilter, setReferenceFilter] = useState('全部')
   const [selectedReference, setSelectedReference] = useState<{ id: string; page: number } | null>(null)
   const openReference = (link: ReferenceLink) => { setSelectedReference({ id: link.document_id, page: link.page }); setActiveTab('references') }
@@ -47,7 +52,7 @@ export default function FinancialRules() {
   useEffect(() => {
     void refresh(); void refreshPack(); void refreshCoverage()
     http.get<ReferenceDocument[]>('/financial-rules/references').then(({ data }) => setReferences(data))
-    http.get<{ accounts: StandardAccount[] }>('/financial-rules/standard-accounts').then(({ data }) => setStandardAccounts(data.accounts))
+    http.get<AccountComparison>('/financial-rules/standard-accounts').then(({ data }) => { setAccountComparison(data); setAccountStandard(data.standard) })
     http.get<Account[]>('/accounts').then(({ data }) => setAccounts(data.filter((a) => a.is_active)))
     http.get<Preset[]>('/financial-rules/presets').then(({ data }) => {
       setPresets(data)
@@ -91,6 +96,16 @@ export default function FinancialRules() {
     setTimeout(() => URL.revokeObjectURL(url), 30000)
     message.success('已下载当前账套脱敏汇总；发布为规则前仍须财务审批')
   }
+  const downloadMigrationPreview = () => {
+    if (!accountComparison) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify(accountComparison, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a'); link.href = url; link.download = `cw2-account-preview-${accountStandard}.json`; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+  useEffect(() => {
+    void http.get<AccountPack>('/financial-rules/account-pack', { params: { standard: accountStandard, industry: packIndustry } })
+      .then(({ data }) => setAccountPack(data))
+  }, [accountStandard, packIndustry])
   const currentReference = references.find((item) => item.id === selectedReference?.id) || references[0]
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
     <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
@@ -113,13 +128,22 @@ export default function FinancialRules() {
         <p>{currentReference.description} · SHA-256：<code>{currentReference.sha256}</code></p>
         <iframe title={currentReference.title} src={`${currentReference.pdf_url}#page=${selectedReference?.id === currentReference.id ? selectedReference.page : 1}`} style={{ width: '100%', height: '70vh', border: '1px solid #ddd' }} />
       </Card>}
-      <Card title="小企业会计准则附录 · 66 个一级科目对照">
-        <p>同码异名表示现有账套与财政部附录不同。此处只读，不会覆盖已过账凭证、既有科目或报表映射。</p>
-        <Table rowKey="code" size="small" dataSource={standardAccounts} pagination={{ pageSize: 15 }} columns={[
+      <Card title="准则科目目录与旧账迁移预览">
+        <Select value={accountStandard} style={{ width: 200, marginBottom: 12 }} options={[{ value: 'small', label: '小企业会计准则' }, { value: 'enterprise', label: '企业会计准则' }]}
+          onChange={(value: 'small' | 'enterprise') => { setAccountStandard(value); void http.get<AccountComparison>('/financial-rules/standard-accounts', { params: { standard: value } }).then(({ data }) => setAccountComparison(data)) }} />
+        <Button style={{ marginLeft: 8, marginBottom: 12 }} onClick={downloadMigrationPreview} disabled={!accountComparison}>导出只读迁移预览</Button>
+        <Alert type="warning" showIcon message={accountComparison?.catalog_status || '加载中'} description={`预览不修改历史账务。当前账套已有 ${accountComparison?.migration.voucher_entry_count ?? '—'} 条凭证分录；其中 ${accountComparison?.migration.blocking_code_collisions ?? '—'} 个同码异名科目已被使用，不能直接覆盖。${accountComparison?.migration.report_status || ''}`} style={{ marginBottom: 12 }} />
+        <p>{accountComparison?.source_title} · <a href={accountComparison?.source_url} target="_blank" rel="noreferrer">查看原文来源</a></p>
+        <p>现有账套中不在该目录的科目：{accountComparison?.migration.unmapped_legacy_accounts.length ?? '—'} 个；须按业务逐项判断保留、对应或停用。</p>
+        <Space style={{ marginBottom: 12 }}><span>行业建议：</span><Select value={packIndustry} onChange={setPackIndustry} style={{ width: 190 }} options={[
+          ['general', '一般'], ['technology', '科技'], ['manufacturing', '制造'], ['trade', '商贸'], ['service', '服务'],
+          ['finance', '金融'], ['insurance', '保险'], ['construction', '建筑'], ['agriculture', '农业'], ['energy', '能源'], ['leasing', '租赁'],
+        ].map(([value, label]) => ({ value, label }))} /><span>建议目录 {accountPack?.accounts.length ?? '—'} 项；仅供筛选，不自动增设科目。</span></Space>
+        <Table rowKey="code" size="small" dataSource={accountComparison?.accounts || []} pagination={{ pageSize: 15 }} columns={[
           { title: '类别', dataIndex: 'category' }, { title: '官方编号', dataIndex: 'code' }, { title: '官方科目', dataIndex: 'name' },
           { title: '当前同码科目', render: (_: unknown, item: StandardAccount) => item.current_name || '—' },
-          { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.status === '一致' ? 'green' : 'orange'}>{item.status}</Tag> },
-          { title: '原文', render: (_: unknown, item: StandardAccount) => <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.section_page, label: item.name })}>账务处理 · 第 {item.section_page} 页</Button> },
+          { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.migration_blocker ? 'red' : item.status === '一致' ? 'green' : 'orange'}>{item.status}{item.migration_blocker ? ` · 已用 ${item.voucher_entry_count} 笔` : ''}</Tag> },
+          { title: '原文', render: (_: unknown, item: StandardAccount) => item.section_page ? <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.section_page!, label: item.name })}>账务处理 · 第 {item.section_page} 页</Button> : <a href={accountComparison?.source_url} target="_blank" rel="noreferrer">应用指南目录</a> },
         ]} />
       </Card>
     </> : <>

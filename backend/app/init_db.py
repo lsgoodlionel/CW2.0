@@ -7,6 +7,7 @@ from . import intake_models, intake_group_models, intake_guard, intake_feedback,
 from .seed_accounts import ACCOUNTS
 from .seed_subaccounts import SUB_ACCOUNTS
 from .seed_financial_rules import seed_financial_rule_presets
+from .seed_financial_accounts import seed_financial_account_presets
 from . import subaccounts_svc
 
 
@@ -24,6 +25,7 @@ def init_db() -> None:
         _seed_accounts(db)
         _seed_company(db)
         seed_financial_rule_presets(db)
+        seed_financial_account_presets(db)
         db.commit()
         _seed_subaccounts(db)
         _backfill_entry_sub_account_id(db)

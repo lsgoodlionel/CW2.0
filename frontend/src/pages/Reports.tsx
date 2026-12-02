@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo } from 'react'
-import { Card, Tabs, Table, Tag, Segmented, Select, Button, Space, DatePicker } from 'antd'
+import { Alert, Card, Tabs, Table, Tag, Segmented, Select, Button, Space, DatePicker } from 'antd'
 import { DownloadOutlined, FilePdfOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
+import axios from 'axios'
 import {
   http, withToken,
   BalanceSheet, BalanceSheetRow, OfficialReports, Statement, TrialBalance, formatAmount,
@@ -19,6 +20,8 @@ export default function Reports() {
   const [month, setMonth] = useState(now.month() + 1)
   const [quarter, setQuarter] = useState(Math.floor(now.month() / 3) + 1)
   const [data, setData] = useState<OfficialReports | null>(null)
+  const [reportBlocked, setReportBlocked] = useState(false)
+  const [reportError, setReportError] = useState('')
   const [trial, setTrial] = useState<TrialBalance | null>(null)
   const [orientation, setOrientation] = useState<'auto' | 'portrait' | 'landscape'>(() =>
     (localStorage.getItem('report_pdf_orientation') as 'auto' | 'portrait' | 'landscape') || 'auto')
@@ -31,7 +34,13 @@ export default function Reports() {
   }, [reportType, year, month, quarter])
 
   useEffect(() => {
-    http.get<OfficialReports>('/reports/official', { params }).then((r) => setData(r.data))
+    http.get<OfficialReports>('/reports/official', { params }).then((r) => { setData(r.data); setReportBlocked(false); setReportError('') })
+      .catch((error: unknown) => {
+        setData(null)
+        const blocked = axios.isAxiosError(error) && error.response?.status === 409
+        setReportBlocked(blocked)
+        setReportError(blocked ? '会小企 01/02/03 模板不能用于企业会计准则账套。请在财务规则页面查看科目对照与迁移预览。' : '报表加载失败，请稍后重试。')
+      })
   }, [params])
 
   useEffect(() => {
@@ -69,18 +78,19 @@ export default function Reports() {
           <Select value={quarter} style={{ width: 110 }} onChange={setQuarter}
             options={[1, 2, 3, 4].map((q) => ({ value: q, label: `第${q}季度` }))} />
         )}
-        <Button type="primary" icon={<DownloadOutlined />} onClick={exportExcel}>
+        <Button type="primary" icon={<DownloadOutlined />} onClick={exportExcel} disabled={reportBlocked}>
           一键导出 Excel
         </Button>
         <Select value={orientation} style={{ width: 125 }} onChange={(v) => {
           setOrientation(v); localStorage.setItem('report_pdf_orientation', v)
         }} options={[{ value: 'auto', label: 'A4 自动横向' },
           { value: 'landscape', label: 'A4 横向' }, { value: 'portrait', label: 'A4 纵向' }]} />
-        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(true)}>预览 PDF</Button>
-        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(false)}>保存 PDF</Button>
+        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(true)} disabled={reportBlocked}>预览 PDF</Button>
+        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(false)} disabled={reportBlocked}>保存 PDF</Button>
         {data && <Tag color="blue">{data.period.label}</Tag>}
       </Space>
 
+      {reportError && <Alert type="warning" showIcon message="当前报表模板不可用" description={reportError} />}
       {data && (
         <Tabs
           items={[
