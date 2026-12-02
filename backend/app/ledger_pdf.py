@@ -41,8 +41,11 @@ def build_ledger_pdf(db, ledger_type, period, account_code=None):
         name_cell = _text(f"企业名称：{name}", normal)
         seal = seals.pdf_seal(db, "finance")
         if seal:
-            header = Table([[name_cell, seal, _text(f"期间：{period.cur_start} 至 {period.cur_end}", normal)]],
-                           colWidths=[60*mm, 42*mm, width - 102*mm])
+            # 22×22 mm 财务专用章覆盖企业名称正文。
+            name_width = min(150*mm, width * .65)
+            header = Table([[seals.StampedCompanyName(name, normal, seal),
+                             _text(f"期间：{period.cur_start} 至 {period.cur_end}", normal)]],
+                           colWidths=[name_width, width - name_width])
             header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                         ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                         ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))

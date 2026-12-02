@@ -193,13 +193,15 @@ function CompanySeals() {
   }
 
   return <Card title="电子印章" style={{ maxWidth: 760, marginTop: 16 }}>
-    <Paragraph type="secondary">上传红色印章照片后，系统自动去除白底；账簿 PDF 使用财务专用章，财务报表 PDF 使用单位公章。预览与下载使用同一份盖章内容，按 A4 实际尺寸约 38 mm 输出。此处仅允许企业设置编辑权限人员维护。</Paragraph>
+    <Paragraph type="secondary">上传红色印章照片后，系统自动去除白底；账簿 PDF 的财务专用章按 22×22 mm、财务报表 PDF 的单位公章按直径 42 mm 输出，均盖在企业名称文字上。页面图片仅供查看，打印尺寸以 A4 PDF 为准。此处仅允许企业设置编辑权限人员维护。</Paragraph>
     <Row gutter={16}>
       {(['finance', 'company'] as SealKind[]).map((kind) => <Col xs={24} md={12} key={kind}>
         <Card size="small" title={kind === 'finance' ? '财务专用章（会计账簿）' : '单位公章（财务报表）'}>
           {seals?.[kind]?.configured && sealUrls[kind] ? <img alt={kind === 'finance' ? '财务专用章' : '单位公章'}
             src={sealUrls[kind]}
-            style={{ display: 'block', maxWidth: 150, maxHeight: 150, margin: '0 auto 12px' }} />
+            style={{ display: 'block', width: kind === 'finance' ? '22mm' : '42mm',
+              height: kind === 'finance' ? '22mm' : '42mm', objectFit: 'contain',
+              margin: '0 auto 12px' }} />
             : <Text type="secondary">尚未上传</Text>}
           <Space wrap style={{ marginTop: 12 }}>
             <Select value={crop[kind]} style={{ width: 150 }} onChange={(value) => setCrop({ ...crop, [kind]: value })}

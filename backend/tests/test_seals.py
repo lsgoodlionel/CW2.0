@@ -4,6 +4,7 @@ import json
 import zipfile
 
 from PIL import Image, ImageDraw
+from reportlab.lib.units import mm
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -41,6 +42,10 @@ def test_seals_are_cropped_printed_and_backed_up():
         db.add_all([models.CompanySeal(kind=kind, image_data=data, sha256=seals.digest(data))
                     for kind, data in (("finance", finance), ("company", company))])
         db.commit()
+        assert seals.pdf_seal(db, "finance").drawWidth == 22 * mm
+        assert seals.pdf_seal(db, "finance").drawHeight == 22 * mm
+        assert seals.pdf_seal(db, "company").drawWidth == 42 * mm
+        assert seals.pdf_seal(db, "company").drawHeight == 42 * mm
         period = reports_cn.build_period("month", 2026, 12, None)
         report = report_pdf.build_report_pdf(db, period)
         ledger = ledger_pdf.build_ledger_pdf(db, "general", period)

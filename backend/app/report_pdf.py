@@ -48,10 +48,11 @@ def build_report_pdf(db, period, orientation="auto") -> bytes:
         company_name = Paragraph(f"企业名称：{escape(name)}", meta)
         period_text = Paragraph(f"期间：{period.cur_start} 至 {period.cur_end}　单位：元", meta)
         if company_seal:
-            # 印章按 38 mm 物理尺寸打印，与企业名称并排，不随表格列宽放大。
+            # 42 mm 单位公章覆盖企业名称正文；预览/下载走同一构建函数。
             seal_cell = seals.pdf_seal(db, "company")
-            header = Table([[company_name, seal_cell, period_text]],
-                           colWidths=[60*mm, 42*mm, width - 102*mm])
+            name_width = min(150*mm, width * .65)
+            header = Table([[seals.StampedCompanyName(name, meta, seal_cell), period_text]],
+                           colWidths=[name_width, width - name_width])
             header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                         ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                         ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
