@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Col, Empty, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
+import { useNavigate } from 'react-router-dom'
 import { http } from '../api'
 
 interface CollectedDocument {
@@ -21,6 +22,10 @@ interface AccountSuggestion {
   account_name: string
   reason: string
   confidence: number | null
+  source?: 'rule' | 'model' | string
+  business_event?: string
+  party_role?: string
+  warnings?: string[]
 }
 
 interface Candidate {
@@ -55,20 +60,51 @@ const statusLabel: Record<string, string> = {
 }
 
 const fieldLabels: Record<string, string> = {
-  invoice_no: '发票号码', issued_on: '开票日期', total_amount: '价税合计', tax_amount: '税额',
+  invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
+  issued_on: '开票日期', total_amount: '价税合计', net_amount: '未税金额',
+  tax_amount: '税额', tax_rate: '税率', service_period: '服务期间',
   seller_name: '销售方', seller_tax_id: '销售方税号',
   buyer_name: '购买方', buyer_tax_id: '购买方税号',
   amount: '金额', date: '业务日期',
   merchant: '商家', description: '项目名称', order_no: '订单号',
 }
 
-function fieldText(value: unknown): string {
-  if (value == null || value === '') return '—'
-  if (typeof value === 'object') return JSON.stringify(value)
+const contextOptions = [
+  '未说明', '已经付款', '尚未付款', '费用报销', '服务已经完成',
+  '仅开票尚未履约', '银行手续费', '银行利息', '退款或红冲',
+]
+
+const eventLabels: Record<string, string> = {
+  invoice_only: '票面资料，业务事实待核对', payment_confirmed: '经办人选择已付款',
+  unpaid: '经办人选择尚未付款', reimbursement: '费用报销',
+  service_fulfilled: '服务已完成', invoice_unfulfilled: '仅开票未履约',
+  reversal: '退款或红冲', production_use: '生产用途',
+}
+
+const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', unknown: '待确认' }
+
+function fieldText(value: unknown) {
+  if (value == null || value === '') return <Typography.Text type="secondary">—</Typography.Text>
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const field = value as Record<string, unknown>
+    const display = String(field.value ?? '—')
+    const evidence = field.original_text && String(field.original_text) !== display
+      ? `原文：${String(field.original_text)}` : ''
+    const confidence = typeof field.confidence === 'number'
+      ? `置信度 ${Math.round(field.confidence * 100)}%` : ''
+    const source = field.source ? `来源 ${String(field.source)}` : ''
+    return <Space direction="vertical" size={0}>
+      <Typography.Text>{display}</Typography.Text>
+      {(evidence || confidence || source) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {[evidence, confidence, source].filter(Boolean).join(' · ')}
+      </Typography.Text>}
+    </Space>
+  }
   return String(value)
 }
 
 export default function Intake() {
+  const navigate = useNavigate()
   const [documents, setDocuments] = useState<CollectedDocument[]>([])
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -80,6 +116,7 @@ export default function Intake() {
   const [batchBusy, setBatchBusy] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
   const [suggestion, setSuggestion] = useState<AccountSuggestion | null>(null)
+  const [businessContext, setBusinessContext] = useState('未说明')
 
   const loadDocuments = useCallback(async () => {
     setLoading(true)
@@ -142,6 +179,7 @@ export default function Intake() {
       setSelectedIds([])
       setGroups([])
       setSuggestion(null)
+      setBusinessContext('未说明')
       message.success('收集批次已创建')
     } finally {
       setBatchBusy(false)
@@ -176,7 +214,8 @@ export default function Intake() {
     setSuggesting(true)
     setSuggestion(null)
     try {
-      const { data } = await http.post<AccountSuggestion | { status: string }>(`/intake/documents/${documentId}/account-suggestion`)
+      const { data } = await http.post<AccountSuggestion | { status: string }>(
+        `/intake/documents/${documentId}/account-suggestion`, { business_context: businessContext })
       if ('account_id' in data) setSuggestion(data)
       else message.info('当前没有可靠的科目候选，请人工核对或检查管理员模型配置')
     } finally {
@@ -207,7 +246,7 @@ export default function Intake() {
         <Typography.Paragraph type="secondary">上传发票、订单或付款材料，识别后核对票面信息与归属。文件和识别结果会保留在当前账套。</Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
-            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null) }}
+            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setBusinessContext('未说明') }}
             options={[{ value: 'all', label: '全部文件（含旧资料）' }, ...batches.map((batch) => ({
               value: batch.id,
               label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
@@ -235,7 +274,7 @@ export default function Intake() {
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
           <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
             renderItem={(item) => (
-              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null) }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
+              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null); setBusinessContext('未说明') }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
                 {!item.voucher_id && <Checkbox checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
                 <List.Item.Meta title={item.original_name} description={
@@ -253,9 +292,21 @@ export default function Intake() {
           {selected ? <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Text strong>{selected.original_name}</Typography.Text>
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
-            <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>请求模型科目候选</Button>
+            <Space wrap><Typography.Text>已核对业务场景：</Typography.Text>
+              <Select style={{ minWidth: 180 }} value={businessContext}
+                options={contextOptions.map((value) => ({ value, label: value }))}
+                onChange={(value) => { setBusinessContext(value); setSuggestion(null) }} />
+              <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>获取科目建议</Button>
+            </Space>
             {suggestion && <Alert type="info" showIcon message={`候选科目：${suggestion.account_code} ${suggestion.account_name}`}
-              description={`${suggestion.reason}${suggestion.confidence == null ? '' : ` · 模型置信度 ${Math.round(suggestion.confidence * 100)}%`}。请结合业务事实核对后再制证。`} />}
+              description={<Space direction="vertical" size={0}>
+                <span>{suggestion.source === 'rule' ? '内置规则' : suggestion.source === 'model' ? '模型建议' : '科目候选'}：{suggestion.reason}</span>
+                {suggestion.business_event && <span>业务事件：{eventLabels[suggestion.business_event] || suggestion.business_event}</span>}
+                {suggestion.party_role && <span>本账套角色：{roleLabels[suggestion.party_role] || suggestion.party_role}</span>}
+                {suggestion.confidence != null && <span>模型自报置信度：{Math.round(suggestion.confidence * 100)}%（未经本账套样本校准）</span>}
+                {suggestion.warnings?.map((warning) => <span key={warning}>待核对：{warning}</span>)}
+                <span>请结合原件、结算事实和账套政策核对后制证。</span>
+              </Space>} />}
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}
@@ -273,6 +324,9 @@ export default function Intake() {
             <span>{candidate.target_type === 'voucher' ? '凭证' : '报销单'} {candidate.target_id} · {candidate.reasons.join('、')}</span>
             {candidate.target_type === 'voucher' && <Button onClick={() => attachGroup(group, candidate)}>补到凭证</Button>}
           </Space>)}
+          <Button onClick={() => navigate(`/vouchers/new?intakeDocumentIds=${group.document_ids.join(',')}`)}>
+            核对分录并生成草稿
+          </Button>
         </Space>
       </Card>)}
     </Space>

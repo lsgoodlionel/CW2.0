@@ -29,6 +29,7 @@ def test_batch_upload_draft_review_post_http():
         try:
             with Session(engine) as db:
                 db.add_all([
+                    models.CompanyInfo(name="测试账套", tax_number="BUYERTAX123456789"),
                     models.Account(code="6602", name="管理费用", category="profit", direction="debit"),
                     models.Account(code="2202", name="应付账款", category="liability", direction="credit"),
                 ])
@@ -38,13 +39,23 @@ def test_batch_upload_draft_review_post_http():
             batch = client.post("/api/intake/batches", json={"idempotency_key": "http-flow"})
             assert batch.status_code == 201
             batch_id = batch.json()["id"]
-            content = (b'<?xml version="1.0"?><Invoice><Fphm>12345678</Fphm>'
-                       b'<Jshj>800.00</Jshj><Xfmc>Supplier</Xfmc></Invoice>')
+            content = ('''<?xml version="1.0"?><Invoice><Fphm>12345678</Fphm>
+                       <Jshj>800.00</Jshj><Xfmc>Supplier</Xfmc>
+                       <Gfsh>BUYERTAX123456789</Gfsh><Spmc>服务器租赁费</Spmc></Invoice>''').encode()
             uploaded = client.post(f"/api/intake/documents?batch_id={batch_id}",
                                    files={"file": ("invoice.xml", content, "application/xml")})
             assert uploaded.status_code == 201
             document_id = uploaded.json()["id"]
             assert uploaded.json()["batch_id"] == batch_id
+            suggestion = client.post(f"/api/intake/documents/{document_id}/account-suggestion",
+                                     json={"business_context": "尚未付款"})
+            assert suggestion.status_code == 200
+            assert suggestion.json()["source"] == "rule"
+            assert suggestion.json()["account_code"] == "6602"
+            # 识别字段必须通过受控业务场景进入建议接口；非法自由文本被拒绝。
+            invalid_context = client.post(f"/api/intake/documents/{document_id}/account-suggestion",
+                                          json={"business_context": "客户身份证号"})
+            assert invalid_context.status_code == 422
             assert client.get(f"/api/intake/batches/{batch_id}").json()["total"] == 1
             preview = client.post("/api/intake/groups/preview", json={"document_ids": [document_id]})
             assert preview.status_code == 200 and preview.json()[0]["document_ids"] == [document_id]
@@ -58,10 +69,14 @@ def test_batch_upload_draft_review_post_http():
             draft = client.post("/api/intake/groups/draft", json={"document_ids": [document_id], "voucher": voucher})
             assert draft.status_code == 201, draft.text
             voucher_id = draft.json()["voucher_id"]
+            state = client.get(f"/api/intake/vouchers/{voucher_id}/review-state")
+            assert state.status_code == 200 and state.json() == {
+                "is_intake_voucher": True, "reviewed_at": None}
             blocked = client.put(f"/api/vouchers/{voucher_id}", json={**voucher, "status": "posted"})
             assert blocked.status_code == 409
             reviewed = client.post(f"/api/intake/vouchers/{voucher_id}/review")
             assert reviewed.status_code == 200, reviewed.text
+            assert client.get(f"/api/intake/vouchers/{voucher_id}/review-state").json()["reviewed_at"]
             posted = client.put(f"/api/vouchers/{voucher_id}", json={**voucher, "status": "posted"})
             assert posted.status_code == 200 and posted.json()["status"] == "posted", posted.text
         finally:

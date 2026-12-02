@@ -1,4 +1,4 @@
-"""智能收集第一阶段：可信文件检测、判重和可解释字段提取。"""
+"""智能收集：可信文件检测、判重与保留原文的票据字段提取。"""
 import hashlib
 import re
 import zipfile
@@ -6,7 +6,7 @@ import threading
 from io import BytesIO
 from functools import lru_cache
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -62,9 +62,100 @@ def _money(value: str) -> str | None:
         amount = Decimal(value.replace(",", "").strip())
         if not amount.is_finite():
             return None
-        return str(amount.quantize(Decimal("0.01")))
+        return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     except (InvalidOperation, ValueError):
         return None
+
+
+def _rate(value: str) -> str | None:
+    """税率用小数保存；未标百分号的 XML 税率可为 1 或 0.01。"""
+    try:
+        clean = value.strip().replace("％", "%")
+        rate = Decimal(clean.rstrip("%"))
+        if clean.endswith("%") or rate >= 1:
+            rate /= 100
+        if not rate.is_finite() or not 0 <= rate <= 1:
+            return None
+        return format(rate.normalize(), "f")
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _date(value: str) -> str | None:
+    match = re.search(r"(20\d{2})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})", value)
+    if not match:
+        return None
+    try:
+        return date(*(int(part) for part in match.groups())).isoformat()
+    except ValueError:
+        return None
+
+
+def _period(value: str) -> str | None:
+    match = re.search(r"(20\d{2})\s*[-/年.]\s*(\d{1,2})\s*月?", value)
+    if not match or not 1 <= int(match.group(2)) <= 12:
+        return None
+    return f"{int(match.group(1)):04d}-{int(match.group(2)):02d}"
+
+
+def _normalized_xml_value(name: str, raw: str) -> str | None:
+    if name in {"total_amount", "tax_amount", "net_amount"}:
+        return _money(raw)
+    if name == "tax_rate":
+        return _rate(raw)
+    if name == "issued_on":
+        return _date(raw)
+    if name == "service_period":
+        return _period(raw)
+    return raw[:300]
+
+
+def _append_candidate(fields: dict, name: str, value: str, source: str, original: str,
+                      position: dict | None = None) -> None:
+    item = _field(value, source, original[:300])
+    if position is not None:
+        item["position"] = position
+    current = fields.get(name)
+    if current is None:
+        fields[name] = item
+    elif current["value"] != value:
+        current.setdefault("conflicts", []).append(item)
+
+
+def _complete_amounts(fields: dict) -> None:
+    """只用两个明确票面金额反推第三项，不按单一税率编造金额。"""
+    if "net_amount" in fields or not {"total_amount", "tax_amount"} <= fields.keys():
+        return
+    try:
+        total = Decimal(fields["total_amount"]["value"])
+        tax = Decimal(fields["tax_amount"]["value"])
+        net = total - tax
+        if net < 0:
+            return
+        fields["net_amount"] = _field(
+            _money(str(net)), "derived:total-minus-tax",
+            f"{fields['total_amount']['original_text']}；{fields['tax_amount']['original_text']}")
+    except (InvalidOperation, TypeError, KeyError):
+        return
+
+
+def validation_warnings(fields: dict) -> list[str]:
+    warnings = [f"{name} 存在多个不同识别值，请核对原件"
+                for name, item in fields.items() if item.get("conflicts")]
+    try:
+        total = Decimal(fields["total_amount"]["value"]) if "total_amount" in fields else None
+        tax = Decimal(fields["tax_amount"]["value"]) if "tax_amount" in fields else None
+        net = Decimal(fields["net_amount"]["value"]) if "net_amount" in fields else None
+        rate = Decimal(fields["tax_rate"]["value"]) if "tax_rate" in fields else None
+    except (InvalidOperation, TypeError, ValueError):
+        return warnings + ["金额或税率无法校验，请人工核对"]
+    if None not in (total, tax, net) and abs(total - net - tax) > Decimal("0.01"):
+        warnings.append("价税合计与未税金额、税额不一致，请核对原件")
+    if rate is not None and tax is not None and net is not None:
+        # 税额以未税额为基数；40000 元含税价、1% 对应税额为 396.04 元。
+        if abs((net * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) - tax) > Decimal("0.01"):
+            warnings.append("税率与未税金额、税额不一致，可能含多税率或免税项目")
+    return warnings
 
 
 def extract_xml_fields(content: bytes) -> dict:
@@ -77,55 +168,87 @@ def extract_xml_fields(content: bytes) -> dict:
         root = ElementTree.fromstring(content)
     except ElementTree.ParseError:
         return {}
-    values = {}
+    values: dict[str, list[str]] = {}
     for element in root.iter():
         name = element.tag.rsplit("}", 1)[-1].lower()
         value = (element.text or "").strip()
         if value:
-            values.setdefault(name, value)
+            values.setdefault(name, []).append(value)
     names = {
-        "invoice_no": ("fphm", "invoiceno", "invoice_no"),
-        "issued_on": ("kprq", "issuedate", "issue_date"),
-        "total_amount": ("jshj", "totalamount", "total_amount"),
-        "tax_amount": ("se", "taxamount", "tax_amount"),
-        "seller_tax_id": ("xfsh", "sellertaxid", "seller_tax_id"),
-        "buyer_tax_id": ("gfsh", "buyertaxid", "buyer_tax_id"),
+        "invoice_no": ("fphm", "invoiceno", "invoice_no", "invoicenumber"),
+        "invoice_code": ("fpdm", "invoicecode", "invoice_code"),
+        "issued_on": ("kprq", "issuedate", "issue_date", "invoicedate"),
+        "total_amount": ("jshj", "totalamount", "total_amount", "amountwithtax"),
+        "net_amount": ("hjje", "netamount", "amountwithouttax", "amountnotax"),
+        "tax_amount": ("se", "taxamount", "tax_amount", "totaltax"),
+        "tax_rate": ("sl", "taxrate", "tax_rate"),
+        "seller_tax_id": ("xfsh", "xfnsrsbh", "sellertaxid", "seller_tax_id"),
+        "buyer_tax_id": ("gfsh", "gfnsrsbh", "buyertaxid", "buyer_tax_id"),
         "seller_name": ("xfmc", "sellername", "seller_name"),
         "buyer_name": ("gfmc", "buyername", "buyer_name"),
+        "description": ("spmc", "xmmc", "projectname", "itemname", "goodsname"),
+        "service_period": ("fwsq", "serviceperiod", "service_period"),
     }
     fields = {}
     for field_name, aliases in names.items():
+        if field_name == "description":
+            descriptions = list(dict.fromkeys(
+                raw for alias in aliases for raw in values.get(alias, []) if raw))[:5]
+            if descriptions:
+                joined = "；".join(descriptions)[:300]
+                _append_candidate(fields, field_name, joined, "xml:line-items", joined)
+            continue
         for alias in aliases:
-            if alias in values:
-                original = values[alias]
-                value = original
-                if field_name in ("total_amount", "tax_amount"):
-                    value = _money(original)
-                elif field_name == "issued_on":
-                    try:
-                        value = date.fromisoformat(original[:10].replace("/", "-")).isoformat()
-                    except ValueError:
-                        value = None
+            for original in values.get(alias, [])[:20]:
+                value = _normalized_xml_value(field_name, original)
                 if value is not None:
-                    fields[field_name] = _field(value, f"xml:{alias}", original)
-                break
+                    _append_candidate(fields, field_name, value, f"xml:{alias}", original)
+    if "service_period" not in fields and "description" in fields:
+        description = fields["description"]["value"]
+        match = re.search(r"(20\d{2}\s*年\s*\d{1,2}\s*月)(?:份)?.{0,12}?(?:通讯|租赁|服务|油|账户管理)费", description)
+        if match and (period := _period(match.group(1))):
+            _append_candidate(fields, "service_period", period, "xml:description-period", match.group(0))
+    _complete_amounts(fields)
     return fields
 
 
 def extract_text_fields(text: str, source: str) -> dict:
-    """从可定位的文本中提取少量高确定性字段。"""
+    """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
+    text = text[:100_000]
+    money = r"[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)"
     patterns = {
         "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
-        "total_amount": r"(?:价税合计|小写)\s*[:：]?\s*[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)",
-        "tax_amount": r"(?:税额|税款)\s*[:：]?\s*[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+        "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
+        "issued_on": r"(?:开票日期|开具日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
+        "total_amount": rf"(?:价税合计(?:\s*\(小写\))?|小写)\s*[:：]?\s*{money}",
+        "net_amount": rf"(?:不含税金额|金额合计|合计金额)\s*[:：]?\s*{money}",
+        "tax_amount": rf"(?:税额合计|合计税额|税额|税款)\s*[:：]?\s*{money}",
+        "tax_rate": r"(?:税率|征收率)\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9]+)?\s*[%％])",
+        "seller_tax_id": r"(?:销售方|销方)\s*(?:纳税人识别号|税号)\s*[:：]?\s*([A-Z0-9]{15,20})",
+        "buyer_tax_id": r"(?:购买方|购方)\s*(?:纳税人识别号|税号)\s*[:：]?\s*([A-Z0-9]{15,20})",
+        "seller_name": r"(?:销售方|销方)\s*(?:名称)?\s*[:：][ \t]*([^\n\r]{2,100})",
+        "buyer_name": r"(?:购买方|购方)\s*(?:名称)?\s*[:：][ \t]*([^\n\r]{2,100})",
+        "description": r"(?:项目名称|货物或应税劳务、服务名称|服务名称|商品名称)\s*[:：]\s*([^\n\r]{2,200})",
+        "service_period": r"(?:服务期间|费用所属期|所属期间)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*月?)",
     }
     fields = {}
     for name, pattern in patterns.items():
-        match = re.search(pattern, text)
-        if match:
-            value = _money(match.group(1)) if name.endswith("amount") else match.group(1)
+        for match in list(re.finditer(pattern, text, flags=re.I))[:20]:
+            raw = match.group(1).strip()
+            value = (_money(raw) if name.endswith("amount") else
+                     _rate(raw) if name == "tax_rate" else
+                     _date(raw) if name == "issued_on" else
+                     _period(raw) if name == "service_period" else raw)
             if value is not None:
-                fields[name] = _field(value, source, match.group(0))
+                _append_candidate(fields, name, value, source, match.group(0),
+                                  {"start": match.start(), "end": match.end()})
+    if "service_period" not in fields and "description" in fields:
+        description = fields["description"]["value"]
+        match = re.search(r"(20\d{2}\s*年\s*\d{1,2}\s*月)(?:份)?.{0,12}?(?:通讯|租赁|服务|油|账户管理)费", description)
+        if match and (period := _period(match.group(1))):
+            _append_candidate(fields, "service_period", period, source,
+                              match.group(0), fields["description"].get("position"))
+    _complete_amounts(fields)
     return fields
 
 
@@ -166,11 +289,19 @@ def extract_pdf_fields(path: Path) -> dict:
     try:
         from pypdf import PdfReader
         reader = PdfReader(str(path))
-        text = "\n".join((page.extract_text() or "") for page in reader.pages[:5])
+        pages = [(index, page.extract_text() or "") for index, page in enumerate(reader.pages[:5], 1)]
     except Exception:
         return {}
-    if text.strip():
-        return extract_text_fields(text, "pdf:text")
+    if any(text.strip() for _, text in pages):
+        fields = {}
+        for index, text in pages:
+            for name, item in extract_text_fields(text, f"pdf:text:page{index}").items():
+                if name not in fields:
+                    fields[name] = item
+                elif fields[name]["value"] != item["value"]:
+                    fields[name].setdefault("conflicts", []).append(item)
+        _complete_amounts(fields)
+        return fields
     try:
         import pypdfium2 as pdfium
         document = pdfium.PdfDocument(str(path))
@@ -201,8 +332,11 @@ def extract_ofd_fields(content: bytes) -> dict:
                 if item.compress_size == 0 or item.file_size > 100 * item.compress_size:
                     continue
                 data = archive.read(item, pwd=None)
-                fields.update({key: value for key, value in extract_xml_fields(data).items()
-                               if key not in fields})
+                for key, value in extract_xml_fields(data).items():
+                    if key not in fields:
+                        fields[key] = value
+                    elif fields[key]["value"] != value["value"]:
+                        fields[key].setdefault("conflicts", []).append(value)
     except (zipfile.BadZipFile, RuntimeError, ValueError):
         return {}
     return fields
@@ -228,11 +362,14 @@ def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, 
             fields = extract_ofd_fields(content)
         else:
             fields = extract_image_fields(stored)
-        warnings = [] if fields else ["未提取出可确认字段，请人工核对原件"]
+        warnings = validation_warnings(fields) if fields else ["未提取出可确认字段，请人工核对原件"]
+        invoice_markers = {"invoice_no", "invoice_code", "seller_tax_id", "buyer_tax_id"}
+        is_invoice = bool(invoice_markers & fields.keys()) or (
+            "seller_name" in fields and "buyer_name" in fields and "total_amount" in fields)
         document = IntakeDocument(
             tenant_id=tenant_id, sha256=digest, original_name=Path(filename).name[:255],
             stored_path=str(stored), mime_type=FILE_TYPES[file_type], size_bytes=len(content),
-            document_type="invoice" if fields else "unknown", extracted_fields=fields,
+            document_type="invoice" if is_invoice else "unknown", extracted_fields=fields,
             warnings=warnings,
         )
         db.add(document)

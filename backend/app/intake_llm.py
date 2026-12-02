@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .config import is_saas
-from .intake_grouping import field
+from .intake_account_rules import classify, rule_candidate, safe_model_signals
 from .intake_models import IntakeDocument
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
 from .tenant import get_current_tenant
@@ -25,6 +25,10 @@ class AccountSuggestion:
     account_name: str
     reason: str
     confidence: float | None
+    source: str = "model"
+    business_event: str = "invoice_only"
+    party_role: str = "unknown"
+    warnings: tuple[str, ...] = ()
 
 
 def _ask_model(base_url: str, model: str, api_key: str, description: str,
@@ -35,12 +39,14 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": (
-                "你是会计科目候选助手。仅从给定科目中选择一个 account_id。"
+                "你是会计科目候选助手。输入仅包含脱敏业务标签，不含原始凭证。"
+                "仅选择主业务科目，不能推断收付款、借贷方向、税额或自动入账。"
+                "仅根据给定科目编码、类别和方向选择一个 account_id。"
                 "只返回 JSON 对象，包含 account_id、reason、confidence。"
-                "不得生成分录、金额、税额或凭证。资料不足时返回 account_id=null。")},
+                "不得生成分录、金额、税额或凭证。角色或业务事实不足时返回 account_id=null。")},
             {"role": "user", "content": json.dumps({
-                "description": description[:500],
-                "business_context": context[:500],
+                "business_signals": description[:200],
+                "verified_context": context[:100],
                 "allowed_accounts": allowed_accounts,
             }, ensure_ascii=False)},
         ],
@@ -61,9 +67,27 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
     return json.loads(content) if isinstance(content, str) else None
 
 
+def _allowed_model_accounts(accounts: list[models.Account], role: str,
+                            event: str) -> list[models.Account]:
+    """模型只选业务科目；资金、往来和税务科目须由财务依据单据确认。"""
+    if role == "unknown":
+        return []
+    if role == "seller":
+        if event != "service_fulfilled":
+            return []
+        selected = [account for account in accounts
+                    if account.category == "profit" and account.direction == "credit"
+                    and account.code.startswith("6")]
+    else:
+        selected = [account for account in accounts
+                    if account.category in ("profit", "cost") and account.direction == "debit"
+                    and account.code not in {"6403"}]
+    return selected[:24]
+
+
 def suggest_account(db: Session, document_id: int,
                     business_context: str = "") -> AccountSuggestion | None:
-    """返回当前账套的启用科目候选；网络或模型异常交回人工处理。"""
+    """规则优先，模型仅对脱敏业务标签兜底；结果不得用于自动制证。"""
     tenant_id = get_current_tenant()
     if tenant_id is None and is_saas():
         raise HTTPException(status_code=400, detail="请先选择账套")
@@ -74,28 +98,43 @@ def suggest_account(db: Session, document_id: int,
     ))
     if document is None:
         raise HTTPException(status_code=404, detail="收集资料不存在")
-    configuration = db.scalar(select(LlmSettings).where(
-        LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
-    if (not configuration or not configuration.enabled or not configuration.encrypted_api_key
-            or not configuration.model.strip()):
-        return None
-    description = (field(document, "description") or field(document, "item_summary")
-                   or field(document, "seller_name"))
-    if not description:
+    company = db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    evidence = classify(document, company.name if company else "",
+                        company.tax_number if company else "", business_context)
+    if evidence.blocked or not evidence.signals:
         return None
     accounts = db.scalars(select(models.Account).where(
         models.Account.tenant_id == tenant_id,
         models.Account.is_active.is_(True)).order_by(models.Account.code)).all()
     if not accounts:
         return None
-    allowed = [{"account_id": account.id, "code": account.code, "name": account.name}
-               for account in accounts]
+    candidate = rule_candidate(evidence)
+    if candidate is not None:
+        account = next((item for item in accounts if item.code == candidate.account_code), None)
+        if account is not None:
+            return AccountSuggestion(account.id, account.code, account.name,
+                                     candidate.reason, None, "rule", evidence.event,
+                                     evidence.role, evidence.warnings + (
+                                         "内置规则仅供本账套财务核对，不代表当前账套已批准的会计政策",))
+    configuration = db.scalar(select(LlmSettings).where(
+        LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
+    if (not configuration or not configuration.enabled or not configuration.encrypted_api_key
+            or not configuration.model.strip()):
+        return None
+    model_accounts = _allowed_model_accounts(accounts, evidence.role, evidence.event)
+    if not model_accounts:
+        return None
+    allowed = [{"account_id": account.id, "code": account.code,
+                "category": account.category, "direction": account.direction}
+               for account in model_accounts]
+    context = f"role={evidence.role};event={evidence.event}"
     try:
         if not _public_gateway(configuration.base_url):
             return None
         api_key = _fernet().decrypt(configuration.encrypted_api_key.encode()).decode()
         output = _ask_model(configuration.base_url, configuration.model, api_key,
-                            description, business_context, allowed)
+                            safe_model_signals(evidence), context, allowed)
     except (HTTPError, URLError, TimeoutError, ValueError, KeyError, IndexError,
             TypeError, InvalidToken, HTTPException, OSError):
         return None
@@ -104,7 +143,7 @@ def suggest_account(db: Session, document_id: int,
     account_id = output.get("account_id")
     if isinstance(account_id, bool) or not isinstance(account_id, int):
         return None
-    account = next((item for item in accounts if item.id == account_id), None)
+    account = next((item for item in model_accounts if item.id == account_id), None)
     if account is None:
         return None
     reason = output.get("reason")
@@ -116,4 +155,6 @@ def suggest_account(db: Session, document_id: int,
     elif not 0 <= confidence <= 1:
         confidence = None
     return AccountSuggestion(account.id, account.code, account.name,
-                             reason.strip()[:500], confidence)
+                             reason.strip()[:500], confidence, "model", evidence.event,
+                             evidence.role,
+                             evidence.warnings + ("模型给出的置信度未经本账套样本校准，仅供人工核对",))

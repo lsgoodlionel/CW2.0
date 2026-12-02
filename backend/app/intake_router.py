@@ -1,5 +1,6 @@
 """需接入 CW main.py 的受权智能收集路由。"""
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -19,6 +20,8 @@ from .intake_vouchers import attach_to_voucher, create_draft
 from .intake_batch import create_batch, add_document, finish_batch, batch_status, list_batches
 from .intake_llm import suggest_account
 from .intake_guard import review_voucher
+from .intake_guard import IntakePostingReview
+from . import models
 from .schemas import VoucherCreate
 from .tenant import get_current_tenant, tenant_get
 
@@ -39,6 +42,13 @@ class DraftSelection(DocumentSelection):
 
 class BatchCreate(BaseModel):
     idempotency_key: str | None = None
+
+
+class AccountContext(BaseModel):
+    business_context: Literal[
+        "未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成",
+        "仅开票尚未履约", "银行手续费", "银行利息", "退款或红冲",
+    ] = "未说明"
 
 
 def _guard(user, action: str) -> None:
@@ -188,10 +198,12 @@ def confirm_draft(payload: DraftSelection, db: Session = Depends(get_db),
 
 
 @router.post("/documents/{document_id}/account-suggestion")
-def account_suggestion(document_id: int, db: Session = Depends(get_db),
+def account_suggestion(document_id: int, payload: AccountContext | None = None,
+                       db: Session = Depends(get_db),
                        user=Depends(current_user)):
     _guard(user, "view")
-    suggestion = suggest_account(db, document_id)
+    suggestion = suggest_account(db, document_id,
+                                 payload.business_context if payload else "未说明")
     return suggestion.__dict__ if suggestion else {"status": "needs_review"}
 
 
@@ -201,3 +213,17 @@ def confirm_voucher_review(voucher_id: int, db: Session = Depends(get_db),
     _guard(user, "edit")
     review = review_voucher(db, voucher_id, getattr(user, "id", None))
     return {"voucher_id": review.voucher_id, "reviewed_at": review.reviewed_at}
+
+
+@router.get("/vouchers/{voucher_id}/review-state")
+def voucher_review_state(voucher_id: int, db: Session = Depends(get_db),
+                         user=Depends(current_user)):
+    _guard(user, "view")
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if voucher is None or voucher.tenant_id != _tenant_id():
+        raise HTTPException(status_code=404, detail="凭证不存在")
+    marker = db.scalar(select(IntakePostingReview).where(
+        IntakePostingReview.tenant_id == voucher.tenant_id,
+        IntakePostingReview.voucher_id == voucher_id))
+    return {"is_intake_voucher": marker is not None,
+            "reviewed_at": marker.reviewed_at if marker else None}

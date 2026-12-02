@@ -98,3 +98,66 @@ def test_unique_claim_candidate_requires_business_evidence(db):
     candidates = find_target_candidates(db, group_documents(db, [source.id])[0])
     assert candidates[0].recommended
     assert "业务编号一致" in candidates[0].reasons
+
+
+def test_multi_invoice_reimbursement_uses_invoice_sum_without_double_counting_payment(db):
+    fields = {"order_no": "FUEL-202611", "service_period": "2026-11", "seller_name": "中石化"}
+    first = document(1, "g", "invoice", {**fields, "invoice_no": "11111111", "total_amount": "385.33"})
+    second = document(1, "h", "invoice", {**fields, "invoice_no": "22222222", "total_amount": "371.26"})
+    payment = document(1, "i", "payment", {**fields, "amount": "756.59", "occurred_on": "2026-12-01"})
+    claim = models.ExpenseClaim(tenant_id=1, claim_no="报-多票", reason="2026年11月中石化车辆油费",
+                                total_amount=Decimal("756.59"), status="approved")
+    db.add_all([first, second, payment, claim]); db.commit()
+    groups = group_documents(db, [first.id, second.id, payment.id])
+    assert len(groups) == 1
+    assert groups[0].reasons == ("订单号一致",)
+    assert not groups[0].warnings
+    candidates = find_target_candidates(db, groups[0])
+    assert candidates[0].target_type == "expense_claim"
+    assert candidates[0].recommended
+    assert "组内发票合计金额相同" in candidates[0].reasons
+    assert "服务期间一致" in candidates[0].reasons
+
+
+def test_late_invoice_matches_service_month_not_issue_month(db):
+    seller = models.Customer(tenant_id=1, name="联通", short_name="联通", party_type="supplier")
+    late = document(1, "j", "invoice", {"total_amount": "149.20", "issued_on": "2026-07-31",
+                                          "service_period": "2026-06", "seller_name": "联通"})
+    db.add_all([seller, late]); db.flush()
+    june = models.Voucher(tenant_id=1, voucher_no="记-六月", voucher_date=date(2026, 6, 30),
+                          note="补记2026年6月联通通讯费", customer_id=seller.id,
+                          total_debit=Decimal("149.20"), total_credit=Decimal("149.20"))
+    july = models.Voucher(tenant_id=1, voucher_no="记-七月", voucher_date=date(2026, 7, 31),
+                          note="2026年7月联通通讯费", customer_id=seller.id,
+                          total_debit=Decimal("149.20"), total_credit=Decimal("149.20"))
+    db.add_all([june, july]); db.commit()
+    candidates = find_target_candidates(db, group_documents(db, [late.id])[0])
+    assert candidates[0].target_id == june.id and candidates[0].recommended
+    assert "服务期间一致" in candidates[0].reasons
+    assert all("业务日期相差" not in candidate.reasons for candidate in candidates)
+
+
+def test_red_invoice_excludes_positive_voucher_even_with_same_business_number(db):
+    red = document(1, "k", "invoice", {"total_amount": "400.00", "invoice_type": "红字发票",
+                                         "contract_no": "CONTRACT123456"})
+    db.add(red)
+    db.add_all([
+        models.Voucher(tenant_id=1, voucher_no="正", voucher_date=date(2026, 7, 10),
+                       note="CONTRACT123456 服务费", total_debit=Decimal("400"), total_credit=Decimal("400")),
+        models.Voucher(tenant_id=1, voucher_no="红", voucher_date=date(2026, 7, 11),
+                       note="CONTRACT123456 红字冲销", total_debit=Decimal("-400"), total_credit=Decimal("-400")),
+    ]); db.commit()
+    candidates = find_target_candidates(db, group_documents(db, [red.id])[0])
+    assert len(candidates) == 1
+    assert candidates[0].recommended
+    assert db.get(models.Voucher, candidates[0].target_id).voucher_no == "红"
+
+
+def test_duplicate_invoice_identity_warns_each_group(db):
+    fields = {"invoice_no": "12345678", "seller_tax_id": "SELLER123", "buyer_tax_id": "BUYER123"}
+    first = document(1, "l", "invoice", {**fields, "total_amount": "100", "order_no": "ORDER111111"})
+    second = document(1, "m", "invoice", {**fields, "total_amount": "100", "order_no": "ORDER222222"})
+    db.add_all([first, second]); db.commit()
+    groups = group_documents(db, [first.id, second.id])
+    assert len(groups) == 2
+    assert all(any("重复" in warning for warning in group.warnings) for group in groups)

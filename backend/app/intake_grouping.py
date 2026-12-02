@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import combinations
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,7 +29,8 @@ def field(document: IntakeDocument, name: str) -> str:
 def amount(document: IntakeDocument) -> Decimal | None:
     try:
         raw = field(document, "total_amount") or field(document, "amount")
-        return Decimal(raw) if raw else None
+        value = Decimal(raw) if raw else None
+        return value if value is None or value.is_finite() else None
     except InvalidOperation:
         return None
 
@@ -40,6 +42,30 @@ def business_date(document: IntakeDocument) -> date | None:
         return date.fromisoformat(raw) if raw else None
     except ValueError:
         return None
+
+
+def service_period(document: IntakeDocument) -> str:
+    """仅使用明确提取的服务所属期；发票开具日期不推算所属期。"""
+    raw = field(document, "service_period")
+    match = re.fullmatch(r"(20\d{2})[-年/](0?[1-9]|1[0-2])月?", raw)
+    return f"{match.group(1)}-{int(match.group(2)):02d}" if match else ""
+
+
+def is_red(document: IntakeDocument) -> bool:
+    value = amount(document)
+    if value is not None and value < 0:
+        return True
+    indicator = " ".join(field(document, name) for name in
+                         ("is_red", "invoice_type", "description", "item_summary"))
+    return any(word in indicator for word in ("红字", "红票", "冲销", "退款")) or field(document, "is_red").lower() == "true"
+
+
+def invoice_identity(document: IntakeDocument) -> tuple[str, str, str] | None:
+    if document.document_type != "invoice":
+        return None
+    values = tuple("".join(field(document, name).upper().split()) for name in
+                   ("invoice_no", "seller_tax_id", "buyer_tax_id"))
+    return values if all(values) else None
 
 
 def _order(document: IntakeDocument) -> str:
@@ -54,16 +80,22 @@ def _party(document: IntakeDocument) -> set[str]:
 
 
 def _link_reason(left: IntakeDocument, right: IntakeDocument) -> str | None:
-    if left.document_type == right.document_type == "invoice":
+    if is_red(left) != is_red(right):
         return None
     left_order, right_order = _order(left), _order(right)
     if left_order and right_order and left_order != right_order:
         return None
+    if left_order and len(left_order) >= 6 and left_order == right_order:
+        return "订单号一致"
+    if left.document_type == right.document_type == "invoice":
+        return None
     left_amount, right_amount = amount(left), amount(right)
     if left_amount is not None and right_amount is not None and left_amount != right_amount:
         return None
-    if left_order and left_order == right_order:
-        return "订单号一致"
+    left_period, right_period = service_period(left), service_period(right)
+    if (left_amount is not None and left_amount == right_amount
+            and left_period and left_period == right_period and _party(left) & _party(right)):
+        return "金额、服务期间和交易主体一致"
     left_date, right_date = business_date(left), business_date(right)
     if (left_amount is not None and left_amount == right_amount and left_date and right_date
             and abs((left_date - right_date).days) <= 3 and _party(left) & _party(right)):
@@ -83,6 +115,11 @@ def group_documents(db: Session, document_ids: list[int]) -> list[GroupSuggestio
     if any(document.voucher_id for document in documents):
         raise ValueError("已关联凭证的资料不能再次归组")
     by_id = {document.id: document for document in documents}
+    identities: dict[tuple[str, str, str], list[int]] = {}
+    for document in documents:
+        if (identity := invoice_identity(document)) is not None:
+            identities.setdefault(identity, []).append(document.id)
+    repeated = {document_id for ids in identities.values() if len(ids) > 1 for document_id in ids}
     parents = {document_id: document_id for document_id in document_ids}
     edges: dict[tuple[int, int], str] = {}
     for left, right in combinations(sorted(documents, key=lambda item: item.id), 2):
@@ -119,8 +156,17 @@ def group_documents(db: Session, document_ids: list[int]) -> list[GroupSuggestio
         warnings = []
         if len(members) == 1 and links[members[0]]:
             warnings.append("存在多个相近资料，请人工确认归属")
-        invoice_nos = [field(by_id[item_id], "invoice_no") for item_id in members]
-        if len(invoice_nos) != len(set(number for number in invoice_nos if number)) + invoice_nos.count(""):
-            warnings.append("组内发票号码重复，请核查是否重复上传或入账")
+        if member_set & repeated:
+            warnings.append("发票号码及购销方税号重复，请核查是否重复上传或入账")
+        periods = {period for item_id in members if (period := service_period(by_id[item_id]))}
+        if len(periods) > 1:
+            warnings.append("组内服务期间不一致，请核对是否属于同一业务")
+        invoices = [by_id[item_id] for item_id in members if by_id[item_id].document_type == "invoice"]
+        payments = [by_id[item_id] for item_id in members if by_id[item_id].document_type == "payment"]
+        invoice_amounts = [amount(item) for item in invoices]
+        payment_amounts = [amount(item) for item in payments]
+        if (invoices and payments and all(value is not None for value in invoice_amounts + payment_amounts)
+                and sum(invoice_amounts) != sum(payment_amounts)):
+            warnings.append("发票合计与付款合计不一致，可能存在分次支付或其他费用")
         result.append(GroupSuggestion(tuple(members), tuple(reasons), tuple(warnings)))
     return sorted(result, key=lambda group: group.document_ids[0])

@@ -6,7 +6,10 @@ from zipfile import ZipFile
 
 from PIL import Image
 
-from app.intake_service import detect_file_type, extract_image_fields, extract_ofd_fields
+from app.intake_service import (
+    detect_file_type, extract_image_fields, extract_ofd_fields,
+    extract_text_fields, extract_xml_fields, validation_warnings,
+)
 
 
 def test_ofd_xml_invoice_fields_and_archive_detection():
@@ -40,3 +43,46 @@ def test_ofd_rejects_excessive_uncompressed_members():
     content = buffer.getvalue()
     assert detect_file_type(content) is None
     assert extract_ofd_fields(content) == {}
+
+
+def test_structured_invoice_gross_tax_and_explicit_service_period():
+    fields = extract_xml_fields('''<?xml version="1.0" encoding="utf-8"?>
+    <Invoice><Fphm>12345678</Fphm><Kprq>2026-07-10</Kprq>
+    <Jshj>40000.00</Jshj><Se>396.04</Se><Sl>1%</Sl>
+    <Xfsh>913100000000000001</Xfsh><Gfsh>913100000000000002</Gfsh>
+    <Xfmc>Example Seller</Xfmc><Gfmc>Example Buyer</Gfmc>
+    <Spmc>2026年7月服务费</Spmc><Spmc>Additional Service</Spmc>
+    </Invoice>'''.encode())
+    assert fields["total_amount"]["value"] == "40000.00"
+    assert fields["net_amount"]["value"] == "39603.96"
+    assert fields["net_amount"]["source"] == "derived:total-minus-tax"
+    assert fields["tax_amount"]["value"] == "396.04"
+    assert fields["tax_rate"]["value"] == "0.01"
+    assert fields["issued_on"]["value"] == "2026-07-10"
+    assert fields["service_period"]["value"] == "2026-07"
+    assert "Additional Service" in fields["description"]["value"]
+    assert validation_warnings(fields) == []
+
+
+def test_text_fields_keep_positions_and_do_not_infer_business_date():
+    text = ("发票号码：12345678\n开票日期：2026年7月10日\n"
+            "销售方名称：甲方科技有限公司\n销售方税号：913100000000000001\n"
+            "购买方名称：乙方公司\n购买方税号：913100000000000002\n"
+            "项目名称：2026年6月服务器租赁费\n价税合计：￥800.00\n税额：0.00\n税率：0%")
+    fields = extract_text_fields(text, "image:ocr")
+    assert fields["issued_on"]["value"] == "2026-07-10"
+    assert "business_date" not in fields and "occurred_on" not in fields
+    assert fields["service_period"]["value"] == "2026-06"
+    assert fields["seller_name"]["value"] == "甲方科技有限公司"
+    assert fields["buyer_tax_id"]["value"] == "913100000000000002"
+    assert text[fields["total_amount"]["position"]["start"]:
+                fields["total_amount"]["position"]["end"]] == fields["total_amount"]["original_text"]
+
+
+def test_conflicting_structured_amounts_are_exposed_for_review():
+    fields = extract_xml_fields(b'''<?xml version="1.0"?><Invoice>
+    <Jshj>800.00</Jshj><TotalAmount>900.00</TotalAmount><Se>0.00</Se>
+    </Invoice>''')
+    assert fields["total_amount"]["value"] == "800.00"
+    assert fields["total_amount"]["conflicts"][0]["value"] == "900.00"
+    assert any("total_amount" in warning for warning in validation_warnings(fields))

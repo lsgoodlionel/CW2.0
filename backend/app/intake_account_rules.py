@@ -1,0 +1,149 @@
+"""智能收集的保守科目规则：只给出待复核的业务科目，不构造分录。"""
+
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+from .intake_models import IntakeDocument
+
+
+@dataclass(frozen=True)
+class Evidence:
+    role: str
+    event: str
+    signals: tuple[str, ...]
+    warnings: tuple[str, ...]
+    blocked: bool = False
+
+
+@dataclass(frozen=True)
+class RuleCandidate:
+    account_code: str
+    reason: str
+
+
+_SIGNALS = (
+    ("银行账户管理费", ("账户管理费", "账户维护费")),
+    ("银行手续费", ("转账手续费", "汇款手续费", "银行手续费")),
+    ("服务器租赁", ("服务器租赁", "云服务器租赁", "主机租赁")),
+    ("车辆租赁", ("车辆租赁", "汽车租赁")),
+    ("通讯服务", ("通讯费", "通信费", "话费", "手机费", "宽带费")),
+    ("车辆燃油", ("车辆油费", "汽车油费", "加油费", "燃油费")),
+    ("技术服务", ("技术服务", "技术咨询", "咨询服务")),
+    ("办公租赁", ("办公租赁", "办公室租赁", "办公场地租赁")),
+    ("软件服务", ("软件服务", "软件订阅", "软件许可")),
+    ("办公用品", ("办公用品", "文具")),
+)
+
+
+def _field(document: IntakeDocument, name: str) -> str:
+    value = (document.extracted_fields or {}).get(name)
+    if isinstance(value, dict):
+        value = value.get("value")
+    return str(value or "").strip()
+
+
+def _tax_number(value: str) -> str:
+    return "".join(character for character in value.upper() if character.isalnum())
+
+
+def _role(document: IntakeDocument, company_name: str, company_tax_id: str) -> str:
+    seller_tax = _tax_number(_field(document, "seller_tax_id"))
+    buyer_tax = _tax_number(_field(document, "buyer_tax_id"))
+    company_tax = _tax_number(company_tax_id)
+    seller_name = _field(document, "seller_name")
+    buyer_name = _field(document, "buyer_name")
+    seller = bool(company_tax and seller_tax == company_tax)
+    buyer = bool(company_tax and buyer_tax == company_tax)
+    if company_name and ((seller and buyer_name == company_name)
+                         or (buyer and seller_name == company_name)):
+        return "unknown"
+    if not (seller or buyer) and not (seller_tax or buyer_tax) and company_name:
+        seller = bool(seller_name and seller_name == company_name)
+        buyer = bool(buyer_name and buyer_name == company_name)
+    if seller == buyer:
+        return "unknown"
+    return "seller" if seller else "buyer"
+
+
+def _event(context: str) -> str:
+    # 仅接受受控场景；自由文本既不能作为付款证据，也不会送往外部模型。
+    value = context.strip()
+    return {
+        "已付款": "payment_confirmed",
+        "已经付款": "payment_confirmed",
+        "未付款": "unpaid",
+        "尚未付款": "unpaid",
+        "报销": "reimbursement",
+        "费用报销": "reimbursement",
+        "服务已完成": "service_fulfilled",
+        "服务已经完成": "service_fulfilled",
+        "仅开票未履约": "invoice_unfulfilled",
+        "仅开票尚未履约": "invoice_unfulfilled",
+        "红字冲销": "reversal",
+        "退款或红冲": "reversal",
+        "银行手续费": "bank_fee_context",
+        "银行利息": "bank_interest_context",
+        "生产用途": "production_use",
+    }.get(value, "invoice_only")
+
+
+def classify(document: IntakeDocument, company_name: str = "",
+             company_tax_id: str = "", business_context: str = "") -> Evidence:
+    description = " ".join(_field(document, name) for name in (
+        "description", "item_summary", "item_name", "project_name", "product_name"))
+    lowered = description.lower()
+    signals = tuple(label for label, keywords in _SIGNALS
+                    if any(keyword.lower() in lowered for keyword in keywords))
+    role = _role(document, company_name, company_tax_id)
+    event = _event(business_context)
+    if event == "reimbursement" and role == "unknown":
+        role = "buyer"
+    warnings: list[str] = []
+    if role == "unknown":
+        warnings.append("票据中的本公司角色尚未核实")
+    if event == "invoice_only":
+        warnings.append("仅凭发票不能确认付款、履约或业务期间")
+    if event == "payment_confirmed":
+        warnings.append("付款场景由经办人选择，仍须核对本次银行回单")
+    if event == "production_use":
+        warnings.append("生产用途需财务核定成本归属")
+    red = any(term in lowered for term in ("红字", "红冲", "冲销", "退款", "退货"))
+    try:
+        amount = Decimal(_field(document, "total_amount") or "0")
+        red = red or amount < 0
+    except InvalidOperation:
+        pass
+    if _field(document, "invoice_status") in ("red", "红票", "红字"):
+        red = True
+    if red or event == "reversal":
+        return Evidence(role, "reversal", signals,
+                        tuple(warnings + ["红字或退款事项须关联原凭证后人工处理"]), True)
+    if event == "invoice_unfulfilled":
+        return Evidence(role, event, signals,
+                        tuple(warnings + ["仅开票未履约，需核对预收、应收及税务处理"]), True)
+    return Evidence(role, event, signals, tuple(warnings))
+
+
+def rule_candidate(evidence: Evidence) -> RuleCandidate | None:
+    """仅对历史已核对的窄场景给科目候选；付款不改变主业务科目。"""
+    if evidence.blocked or evidence.event == "production_use":
+        return None
+    signals = set(evidence.signals)
+    bank_fee = signals & {"银行账户管理费", "银行手续费"}
+    if bank_fee and evidence.role in {"buyer", "unknown"}:
+        if signals & {"服务器租赁", "车辆租赁", "通讯服务", "车辆燃油"}:
+            return None
+        return RuleCandidate("6603", "内置规则将银行账户管理费或手续费列为财务费用候选；须核对本账套口径、主体与回单")
+    if evidence.role == "buyer":
+        if signals & {"服务器租赁", "车辆租赁", "通讯服务"}:
+            return RuleCandidate("6602", "内置规则将此类租赁或通讯费列为管理费用候选；须核对本账套用途和所属期间")
+        if evidence.event == "reimbursement" and "车辆燃油" in signals:
+            return RuleCandidate("6602", "内置规则将报销车辆燃油列为管理费用候选；须核对本账套口径、审批和发票")
+    if evidence.role == "seller" and evidence.event == "service_fulfilled" and "技术服务" in signals:
+        return RuleCandidate("6001", "已明确技术服务履约，内置规则列主营业务收入为候选；须核对本账套合同和预收核销")
+    return None
+
+
+def safe_model_signals(evidence: Evidence) -> str:
+    """外部模型只看到受控业务标签，不传票据原文、姓名、税号或历史摘要。"""
+    return ",".join(evidence.signals[:6])

@@ -23,12 +23,21 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
+type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null }
 
 export default function VoucherEdit() {
   const { id } = useParams()
   const isEdit = Boolean(id)
   const [searchParams] = useSearchParams()
   const copyFrom = searchParams.get('copyFrom')  // 复制自某条凭证生成新凭证
+  const hasIntakeQuery = searchParams.has('intakeDocumentIds')
+  const intakeParts = (searchParams.get('intakeDocumentIds') || '').split(',')
+  const intakeDocumentIds = intakeParts.map((item) => Number(item))
+  const isIntakeCreate = !isEdit && hasIntakeQuery && intakeDocumentIds.length > 0
+    && intakeDocumentIds.length <= 100 && intakeParts.every((item) => /^\d+$/.test(item))
+    && intakeDocumentIds.every((item) => Number.isSafeInteger(item) && item > 0)
+    && new Set(intakeDocumentIds).size === intakeDocumentIds.length
+  const invalidIntakeQuery = !isEdit && hasIntakeQuery && !isIntakeCreate
   const navigate = useNavigate()
   const [form] = Form.useForm()
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -39,6 +48,10 @@ export default function VoucherEdit() {
   const [relatedAttachments, setRelatedAttachments] = useState<RelatedAttachment[]>([])
   const [links, setLinks] = useState<LinkedVoucher[]>([])
   const [saving, setSaving] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
+  const [voucherStatus, setVoucherStatus] = useState('posted')
+  const [intakeReview, setIntakeReview] = useState<IntakeReviewState | null>(null)
+  const [reviewStateReady, setReviewStateReady] = useState(!isEdit)
   const [uploadKind, setUploadKind] = useState('invoice')
   const [previewing, setPreviewing] = useState<Attachment | null>(null)
   const [mergedAttachmentKindCounts, setMergedAttachmentKindCounts] = useState<Record<string, number>>({})
@@ -62,8 +75,11 @@ export default function VoucherEdit() {
 
   useEffect(() => {
     if (!isEdit) return
+    setReviewStateReady(false)
+    setIntakeReview(null)
     http.get<VoucherDetail>(`/vouchers/${id}`).then((r) => {
       const v = r.data
+      setVoucherStatus(v.status)
       form.setFieldsValue({
         voucher_date: dayjs(v.voucher_date), note: v.note,
         voucher_no: v.voucher_no, customer_id: v.customer_id ?? undefined,
@@ -77,6 +93,10 @@ export default function VoucherEdit() {
       setAttachmentKindSourceCounts(v.attachment_kind_source_counts || {})
       setLinks(v.links)
     })
+    http.get<IntakeReviewState>(`/intake/vouchers/${id}/review-state`)
+      .then((r) => setIntakeReview(r.data))
+      .then(() => setReviewStateReady(true))
+      .catch(() => message.error('凭证来源状态读取失败，请刷新页面后再操作'))
   }, [id, isEdit, form])
 
   const refreshAttachmentContext = () => {
@@ -91,7 +111,7 @@ export default function VoucherEdit() {
 
   // 新建时若带 copyFrom:复制该凭证的摘要/科目/金额,生成一条新凭证(日期取今天、单号留空、不带附件/关联)
   useEffect(() => {
-    if (isEdit || !copyFrom) return
+    if (isEdit || !copyFrom || hasIntakeQuery) return
     http.get<VoucherDetail>(`/vouchers/${copyFrom}`).then((r) => {
       const v = r.data
       form.setFieldsValue({
@@ -106,7 +126,7 @@ export default function VoucherEdit() {
       setEntries(copied.length ? copied : [emptyEntry(), emptyEntry()])
       message.success('已复制凭证内容,请核对后保存生成新凭证')
     })
-  }, [copyFrom, isEdit, form])
+  }, [copyFrom, isEdit, hasIntakeQuery, form])
 
   const accountOptions = useMemo(() => {
     const groups: Record<string, { label: string; options: { label: string; value: number }[] }> = {}
@@ -216,7 +236,9 @@ export default function VoucherEdit() {
     },
   ]
 
-  const save = async () => {
+  const save = async (requestedStatus?: 'draft' | 'posted') => {
+    if (invalidIntakeQuery) return message.error('收集原件编号无效，请从智能收集页重新选择')
+    if (!reviewStateReady) return message.error('尚未取得凭证来源状态，请稍后重试')
     const values = await form.validateFields()
     const valid = entries.filter((e) => e.account_id && (e.debit !== 0 || e.credit !== 0))
     if (valid.length < 1) return message.error('请至少填写一条有效分录')
@@ -227,7 +249,8 @@ export default function VoucherEdit() {
       voucher_date: values.voucher_date.format('YYYY-MM-DD'),
       note: values.note || '',
       customer_id: values.customer_id ?? null,
-      status: 'posted',
+      status: requestedStatus || (isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft')
+        ? 'draft' : 'posted'),
       required_attachment_kinds: requiredKinds,
       entries: valid.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
@@ -237,13 +260,34 @@ export default function VoucherEdit() {
     }
     setSaving(true)
     try {
-      const res = isEdit
-        ? await http.put<VoucherDetail>(`/vouchers/${id}`, payload)
-        : await http.post<VoucherDetail>('/vouchers', payload)
+      const res = isIntakeCreate
+        ? await http.post<{ voucher_id: number }>('/intake/groups/draft', {
+          document_ids: intakeDocumentIds, voucher: payload,
+        })
+        : isEdit
+          ? await http.put<VoucherDetail>(`/vouchers/${id}`, payload)
+          : await http.post<VoucherDetail>('/vouchers', payload)
       message.success('保存成功')
-      if (!isEdit) navigate(`/vouchers/${res.data.id}`, { replace: true })
+      if (isIntakeCreate) navigate(`/vouchers/${(res.data as { voucher_id: number }).voucher_id}`, { replace: true })
+      else if (!isEdit) navigate(`/vouchers/${(res.data as VoucherDetail).id}`, { replace: true })
+      else {
+        setVoucherStatus(payload.status)
+        if (payload.status === 'draft') setIntakeReview((state) => state && ({ ...state, reviewed_at: null }))
+      }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const reviewIntakeVoucher = async () => {
+    if (!id) return
+    setReviewing(true)
+    try {
+      const { data } = await http.post<{ reviewed_at: string }>(`/intake/vouchers/${id}/review`)
+      setIntakeReview({ is_intake_voucher: true, reviewed_at: data.reviewed_at })
+      message.success('已复核当前保存的凭证和原件；修改后须重新复核')
+    } finally {
+      setReviewing(false)
     }
   }
 
@@ -316,8 +360,18 @@ export default function VoucherEdit() {
   }
 
   return (
-    <Card title={isEdit ? '编辑凭证' : (copyFrom ? '复制新建凭证' : '新建凭证')}
+    <Card title={isEdit ? '编辑凭证' : (isIntakeCreate ? '核对原件并生成草稿' : copyFrom ? '复制新建凭证' : '新建凭证')}
       extra={<Button onClick={() => navigate('/vouchers')}>返回列表</Button>}>
+      {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
+        message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
+      {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
+        message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
+      {isIntakeCreate && <Alert type="info" showIcon style={{ marginBottom: 16 }}
+        message={`智能收集原件 ${intakeDocumentIds.length} 份`}
+        description="请核对业务期间、原件、是否已经付款和借贷分录。保存后仅生成草稿，须再次人工复核才能过账。" />}
+      {intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
+        message={intakeReview.reviewed_at ? '当前草稿已复核；修改后须重新复核' : '智能制证草稿待人工复核'}
+        description="先保存修改，再核对关联原件和分录，最后确认过账。" />}
       <Form form={form} layout="inline" initialValues={{ voucher_date: dayjs() }}
         style={{ marginBottom: 16, rowGap: 12 }}>
         <Form.Item name="voucher_date" label="凭证日期" rules={[{ required: true }]}>
@@ -377,9 +431,13 @@ export default function VoucherEdit() {
         <Button icon={<PlusOutlined />} onClick={() => setEntries((p) => [...p, emptyEntry()])}>
           增加分录
         </Button>
-        <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
-          保存凭证
+        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady} onClick={() => void save()}>
+          {isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft') ? '保存草稿' : '保存凭证'}
         </Button>
+        {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>
+          <Button loading={reviewing} onClick={() => void reviewIntakeVoucher()}>复核原件与分录</Button>
+          <Button disabled={!intakeReview.reviewed_at} loading={saving} onClick={() => void save('posted')}>确认过账</Button>
+        </>}
         {isEdit && (
           <Button danger icon={<RollbackOutlined />} onClick={reverse}>
             红字冲销
