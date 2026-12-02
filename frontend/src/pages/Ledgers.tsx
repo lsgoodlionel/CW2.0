@@ -67,6 +67,10 @@ export default function Ledgers() {
     const qs = new URLSearchParams(p as Record<string, string>).toString()
     window.open(withToken(`/api/ledgers/export-excel?${qs}`), '_blank')
   }
+  const exportPdf = (preview: boolean) => {
+    const qs = new URLSearchParams({ ...params, preview: String(preview) } as Record<string, string>).toString()
+    window.open(withToken(`/api/ledgers/export-pdf?${qs}`), '_blank')
+  }
   const archivePayload = () => ({ ...params, ledger_type: archiveLedgerType,
     mode: archiveMode, folder_names: folderNames,
     fonds_no: fondsNo || undefined, catalog_no: catalogNo || undefined })
@@ -169,6 +173,8 @@ export default function Ledgers() {
         <Button icon={<DownloadOutlined />} onClick={() => exportExcel(true)}>
           导出全套账簿
         </Button>
+        <Button onClick={() => exportPdf(true)}>预览盖章账簿 PDF</Button>
+        <Button icon={<DownloadOutlined />} onClick={() => exportPdf(false)}>下载盖章账簿 PDF</Button>
         <Button icon={<DownloadOutlined />} onClick={() => { setArchiveOpen(true); setArchivePreview(null) }}>
           导出账簿及凭证附件
         </Button>

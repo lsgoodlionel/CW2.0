@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 145 个类型。
+ * 共 147 个类型。
  */
 /* eslint-disable */
 
@@ -897,6 +897,16 @@ export interface RoleOut {
   note: string
   is_system: boolean
   perms: string[]
+}
+
+export interface SealMeta {
+  configured: boolean
+  updated_at: string | null
+}
+
+export interface SealUpdateOut {
+  configured: boolean
+  kind: string
 }
 
 export interface SetupIn {

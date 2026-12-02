@@ -3,7 +3,7 @@ from datetime import datetime, date
 from decimal import Decimal
 
 from sqlalchemy import (
-    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, func,
+    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, LargeBinary, func,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -81,6 +81,18 @@ class CompanyInfo(Base, TenantMixin):
     restricted_industry: Mapped[bool] = mapped_column(Boolean, default=False)
     # 大额凭证审批阈值(0=不启用凭证审批;>0 且金额≥该值、无直录权限时需审批)
     large_voucher_threshold: Mapped[Decimal] = mapped_column(MONEY, default=0)
+
+
+class CompanySeal(Base, TenantMixin):
+    """租户专属电子印章；仅存处理后的透明 PNG，不把印章素材放进代码仓库。"""
+    __tablename__ = "company_seals"
+    __table_args__ = (UniqueConstraint("tenant_id", "kind", name="uq_company_seal_tenant_kind"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # finance / company
+    image_data: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class Account(Base, TenantMixin):

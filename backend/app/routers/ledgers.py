@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
 from ..database import get_db
-from .. import ledgers, ledger_excel, ledger_archive, archive_preview as archive_view, reports_cn, auth_svc, models
+from .. import ledgers, ledger_excel, ledger_pdf, ledger_archive, archive_preview as archive_view, reports_cn, auth_svc, models
 from ..attach_svc import upload_root
 from ..tenant import get_current_tenant
 from ..config import DEFAULT_TENANT_ID, is_saas
@@ -117,6 +117,21 @@ def export_excel(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
     )
+
+
+@router.get("/export-pdf")
+def export_pdf(ledger_type: str = Query("general"), report_type: str = Query("month"),
+               year: int = Query(...), month: int | None = None, quarter: int | None = None,
+               account_code: str | None = None, preview: bool = False,
+               db: Session = Depends(get_db)):
+    if ledger_type != "all" and ledger_type not in ledgers.LEDGER_TYPES:
+        raise HTTPException(status_code=400, detail="未知账簿种类")
+    period = _period(report_type, year, month, quarter)
+    content = ledger_pdf.build_ledger_pdf(db, ledger_type, period, account_code)
+    title = "全套账簿" if ledger_type == "all" else ledgers.LEDGER_TYPES[ledger_type]
+    disposition = "inline" if preview else "attachment"
+    return StreamingResponse(iter([content]), media_type="application/pdf",
+        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(f'{title}-{period.label}.pdf')}"})
 
 
 @router.post("/archive-preview")

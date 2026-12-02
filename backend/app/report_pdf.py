@@ -11,7 +11,7 @@ from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, PageBreak
 from sqlalchemy import select
 
-from . import models, reports_cn
+from . import models, reports_cn, seals
 
 FONT = "STSong-Light"
 pdfmetrics.registerFont(UnicodeCIDFont(FONT))
@@ -39,14 +39,25 @@ def build_report_pdf(db, period, orientation="auto") -> bytes:
                             topMargin=10*mm, bottomMargin=10*mm, title=f"财务报表-{period.label}")
     elements = []
 
+    company_seal = seals.pdf_seal(db, "company")
+
     def section(title, headers, rows, widths):
         if elements:
             elements.append(PageBreak())
-        elements.extend([
-            Paragraph(title, head), Spacer(1, 3*mm),
-            Paragraph(f"企业名称：{escape(name)}　期间：{period.cur_start} 至 {period.cur_end}　单位：元", meta),
-            Spacer(1, 3*mm),
-        ])
+        elements.extend([Paragraph(title, head), Spacer(1, 3*mm)])
+        company_name = Paragraph(f"企业名称：{escape(name)}", meta)
+        period_text = Paragraph(f"期间：{period.cur_start} 至 {period.cur_end}　单位：元", meta)
+        if company_seal:
+            # 印章按 38 mm 物理尺寸打印，与企业名称并排，不随表格列宽放大。
+            seal_cell = seals.pdf_seal(db, "company")
+            header = Table([[company_name, seal_cell, period_text]],
+                           colWidths=[60*mm, 42*mm, width - 102*mm])
+            header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                        ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+            elements.extend([header, Spacer(1, 3*mm)])
+        else:
+            elements.extend([company_name, period_text, Spacer(1, 3*mm)])
         data = [[_cell(h, normal) for h in headers]]
         for row in rows:
             data.append([_cell(v, normal) for v in row])

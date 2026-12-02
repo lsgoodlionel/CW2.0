@@ -17,7 +17,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 
-from . import models, ledger_excel
+from . import models, ledger_excel, ledger_pdf
 from .attach_svc import upload_root
 KIND_LABELS = {"invoice": "发票", "receipt": "银行回单", "contract": "合同",
                "tax_payment": "完税证明", "approval": "审批记录", "other": "其他"}
@@ -114,6 +114,8 @@ def make_manifest(db, period, mode: str, account_code=None, folder_names=None):
          "source": "系统生成", "attachment_id": None},
         {"path": "账簿/会计账簿.xlsx", "type": "账簿", "voucher_id": None,
          "voucher_no": "", "date": "", "description": period.label, "source": "系统生成", "attachment_id": None},
+        {"path": "账簿/会计账簿.pdf", "type": "账簿", "voucher_id": None,
+         "voucher_no": "", "date": "", "description": "A4 盖章打印版", "source": "系统生成", "attachment_id": None},
         {"path": "清单/凭证与附件清单.csv", "type": "清单", "voucher_id": None,
          "voucher_no": "", "date": "", "description": "凭证与附件索引", "source": "系统生成", "attachment_id": None},
         {"path": "清单/归档目录.json", "type": "清单", "voucher_id": None,
@@ -193,6 +195,8 @@ def item_content(db, period, ledger_type, vouchers, items, item, account_code=No
     """返回某一清单文件的实际内容;在线预览与 ZIP 取同一来源。"""
     kind = item["type"]
     if kind == "账簿":
+        if item["path"].endswith(".pdf"):
+            return ledger_pdf.build_ledger_pdf(db, ledger_type, period, account_code)
         return ledger_excel.build_ledger_workbook(db, ledger_type, period, account_code, include_cover=True)
     if kind == "清单":
         return (_manifest_csv(items) if item["path"].endswith(".csv") else

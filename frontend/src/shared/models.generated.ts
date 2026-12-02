@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 144 个类型。
+ * 共 147 个类型。
  */
 /* eslint-disable */
 
@@ -108,6 +108,8 @@ export interface ArchiveFileRequest {
   account_code?: string | null
   mode?: string
   folder_names?: Record<string, string>
+  fonds_no?: string | null
+  catalog_no?: string | null
   path: string
 }
 
@@ -120,6 +122,8 @@ export interface ArchiveRequest {
   account_code?: string | null
   mode?: string
   folder_names?: Record<string, string>
+  fonds_no?: string | null
+  catalog_no?: string | null
 }
 
 export interface AttachmentOut {
@@ -581,6 +585,13 @@ export interface ExpenseMetaOut {
   status: Record<string, string>
 }
 
+export interface FilingFromReport {
+  report_type: string
+  year: number
+  quarter?: number | null
+  rate?: number | string | null
+}
+
 /** 财务状况分析(期末时点 + 本期比率)。 */
 export interface FinanceOut {
   assets: number
@@ -891,6 +902,16 @@ export interface RoleOut {
   note: string
   is_system: boolean
   perms: string[]
+}
+
+export interface SealMeta {
+  configured: boolean
+  updated_at: string | null
+}
+
+export interface SealUpdateOut {
+  configured: boolean
+  kind: string
 }
 
 export interface SetupIn {

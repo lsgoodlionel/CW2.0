@@ -126,6 +126,11 @@ def build_backup_zip(db: Session) -> bytes:
             for row in db.scalars(select(financial_rules.FinancialRule)
                                   .order_by(financial_rules.FinancialRule.id)).all()
         ],
+        "company_seals": [
+            {"kind": seal.kind, "sha256": seal.sha256,
+             "file": f"seals/{seal.tenant_id}/{seal.kind}.png", "tenant_id": seal.tenant_id}
+            for seal in db.scalars(select(models.CompanySeal)).all()
+        ],
         "accounts": [
             {"code": a.code, "name": a.name, "category": a.category,
              "direction": a.direction, "is_active": a.is_active}
@@ -427,6 +432,8 @@ def build_backup_zip(db: Session) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("data.json", json.dumps(payload, ensure_ascii=False, indent=2))
+        for seal in db.scalars(select(models.CompanySeal)).all():
+            zf.writestr(f"seals/{seal.tenant_id}/{seal.kind}.png", seal.image_data)
         for arc_name, src in file_map:
             zf.write(src, arc_name)
     buffer.seek(0)
@@ -537,6 +544,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.ExpenseApplication))
     db.execute(delete(models.Voucher))
     db.execute(delete(models.ArchiveExportRecord))
+    db.execute(delete(models.CompanySeal))
     db.execute(delete(models.Contract))
     db.execute(delete(models.TaxFiling))
     db.execute(delete(models.TaxAdjustment))
@@ -578,6 +586,21 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     for key, value in (payload.get("company") or {}).items():
         if hasattr(company, key):
             setattr(company, key, value)
+
+    # 印章随整站/租户备份恢复；校验摘要并强制映射到当前租户，防止跨租户写入。
+    from ..seals import SEAL_KINDS, digest
+    for item in payload.get("company_seals", []):
+        if item.get("kind") not in SEAL_KINDS:
+            raise HTTPException(status_code=400, detail="备份印章类型无效")
+        member = _find_member(zf, item.get("file", ""))
+        if member is None:
+            raise HTTPException(status_code=400, detail="备份缺少印章图片")
+        content = zf.read(member)
+        if digest(content) != item.get("sha256"):
+            raise HTTPException(status_code=400, detail="备份印章校验失败")
+        db.add(models.CompanySeal(kind=item["kind"], image_data=content,
+                                  sha256=item["sha256"],
+                                  tenant_id=scope_tid or item.get("tenant_id") or 1))
 
     # 2b. 租户(保留原 id,使业务数据 tenant_id 与成员关系可对齐)
     from ..config import DEFAULT_TENANT_ID

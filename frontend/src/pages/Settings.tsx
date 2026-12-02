@@ -131,9 +131,91 @@ export default function Settings() {
         </Form>
       </Card>
 
+      <CompanySeals />
+
       <DataBackup />
     </>
   )
+}
+
+type SealKind = 'finance' | 'company'
+type SealState = Record<SealKind, { configured: boolean; updated_at: string | null }>
+
+function CompanySeals() {
+  const [seals, setSeals] = useState<SealState | null>(null)
+  const [crop, setCrop] = useState<Record<SealKind, string>>({ finance: 'top_left', company: 'top_right' })
+  const [busy, setBusy] = useState<SealKind | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [sealUrls, setSealUrls] = useState<Partial<Record<SealKind, string>>>({})
+  const refresh = async () => {
+    const r = await http.get<SealState>('/company/seals')
+    setSeals(r.data)
+    setRevision((value) => value + 1)
+  }
+  useEffect(() => { refresh().catch(() => message.error('印章配置读取失败')) }, [])
+  useEffect(() => {
+    if (!seals) return
+    const urls: Partial<Record<SealKind, string>> = {}
+    let cancelled = false
+    Promise.all((['finance', 'company'] as SealKind[]).filter((kind) => seals[kind].configured)
+      .map(async (kind) => {
+        const r = await http.get<Blob>(`/company/seals/${kind}`, { responseType: 'blob' })
+        urls[kind] = URL.createObjectURL(r.data)
+      })).then(() => {
+        if (!cancelled) setSealUrls(urls)
+        else Object.values(urls).forEach((url) => URL.revokeObjectURL(url))
+      }).catch(() => message.error('印章预览读取失败'))
+    return () => { cancelled = true; Object.values(urls).forEach((url) => URL.revokeObjectURL(url)) }
+  }, [revision])
+
+  const upload = async (kind: SealKind, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('crop', crop[kind])
+    setBusy(kind)
+    try {
+      await http.put(`/company/seals/${kind}`, form)
+      await refresh()
+      message.success(`${kind === 'finance' ? '财务专用章' : '单位公章'}已保存`)
+    } catch (err) {
+      message.error(axios.isAxiosError(err) ? (err.response?.data?.detail || '印章上传失败') : '印章上传失败')
+    } finally { setBusy(null) }
+    return false
+  }
+
+  const clear = async (kind: SealKind) => {
+    setBusy(kind)
+    try {
+      await http.put(`/company/seals/${kind}/clear`)
+      await refresh()
+      message.success('印章已移除')
+    } finally { setBusy(null) }
+  }
+
+  return <Card title="电子印章" style={{ maxWidth: 760, marginTop: 16 }}>
+    <Paragraph type="secondary">上传红色印章照片后，系统自动去除白底；账簿 PDF 使用财务专用章，财务报表 PDF 使用单位公章。预览与下载使用同一份盖章内容，按 A4 实际尺寸约 38 mm 输出。此处仅允许企业设置编辑权限人员维护。</Paragraph>
+    <Row gutter={16}>
+      {(['finance', 'company'] as SealKind[]).map((kind) => <Col xs={24} md={12} key={kind}>
+        <Card size="small" title={kind === 'finance' ? '财务专用章（会计账簿）' : '单位公章（财务报表）'}>
+          {seals?.[kind]?.configured && sealUrls[kind] ? <img alt={kind === 'finance' ? '财务专用章' : '单位公章'}
+            src={sealUrls[kind]}
+            style={{ display: 'block', maxWidth: 150, maxHeight: 150, margin: '0 auto 12px' }} />
+            : <Text type="secondary">尚未上传</Text>}
+          <Space wrap style={{ marginTop: 12 }}>
+            <Select value={crop[kind]} style={{ width: 150 }} onChange={(value) => setCrop({ ...crop, [kind]: value })}
+              options={[{ value: 'full', label: '整张照片' }, { value: 'top_left', label: '左上区域' },
+                { value: 'top_right', label: '右上区域' }, { value: 'bottom_left', label: '左下区域' },
+                { value: 'bottom_right', label: '右下区域' }]} />
+            <Upload accept="image/jpeg,image/png,image/webp" showUploadList={false}
+              beforeUpload={(file) => { upload(kind, file); return false }}>
+              <Button icon={<UploadOutlined />} loading={busy === kind}>上传照片</Button>
+            </Upload>
+            {seals?.[kind]?.configured && <Button danger loading={busy === kind} onClick={() => clear(kind)}>移除</Button>}
+          </Space>
+        </Card>
+      </Col>)}
+    </Row>
+  </Card>
 }
 
 function DataBackup() {
