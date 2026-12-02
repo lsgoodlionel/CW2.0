@@ -12,3 +12,7 @@ xlutils==2.0.0
 reportlab==4.5.1
 cryptography>=45,<47
 pypdf>=6,<7
+pillow>=12,<14
+pypdfium2>=5,<6
+rapidocr>=3,<4
+onnxruntime>=1.20,<2
