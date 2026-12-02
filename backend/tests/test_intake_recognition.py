@@ -128,3 +128,32 @@ def test_invoice_columns_ignore_stream_order_and_ambiguous_id():
     assert fields["buyer_tax_id"]["value"] == "B"*18
     assert fields["buyer_name"]["value"] == "买方公司"
     assert "seller_tax_id" not in fields
+
+
+def test_bank_receipt_requires_title_and_keeps_transaction_evidence():
+    from app.intake_service import _document_type, attachment_kind
+    raw = ("交易日期：2026年09月03日\n交易金额(小写)：CNY1,200.00\n"
+           "收款人：供应商\n付款人：本公司\n交易摘要：采购款\n订单号：AB123456")
+    fields = extract_text_fields("出 账 回 单\n" + raw, "pdf:text")
+    assert _document_type(fields, []) == "payment"
+    assert fields["transaction_amount"]["value"] == "1200.00"
+    assert fields["payee_name"]["value"] == "供应商"
+    assert fields["description"]["value"] == "采购款"
+    assert fields["order_no"]["value"] == "AB123456"
+    for title in ("微信支付", "转账失败", ""):
+        assert attachment_kind(_document_type(extract_text_fields(title+raw, "ocr"), [])) == "other"
+    assert "transaction_amount" not in extract_text_fields("交易金额：1,20.00", "ocr")
+
+
+def test_ticket_order_and_tax_payment_keep_distinct_amount_semantics():
+    from app.intake_service import _document_type
+    for raw, expected, amount in (
+        ("航空运输电子客票行程单\n发票号码：12345678\n票价：CNY 900\n合计：CNY 950", "invoice", "950.00"),
+        ("铁路电子客票\n票价：￥139.50", "ticket", "139.50"),
+        ("订单详情\n订单号：O123456\n实付金额：400", "order", "400.00"),
+        ("税收完税证明\n实缴税额合计：120.00", "tax_payment", "120.00"),
+    ):
+        fields = extract_text_fields(raw, "pdf:text")
+        assert _document_type(fields, []) == expected
+        assert fields["total_amount"]["value"] == amount
+        assert "tax_amount" not in fields

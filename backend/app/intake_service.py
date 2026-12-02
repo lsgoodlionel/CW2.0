@@ -99,11 +99,11 @@ def _period(value: str) -> str | None:
 
 
 def _normalized_xml_value(name: str, raw: str) -> str | None:
-    if name in {"total_amount", "tax_amount", "net_amount"}:
+    if name in {"total_amount", "tax_amount", "net_amount", "transaction_amount"}:
         return _money(raw)
     if name == "tax_rate":
         return _rate(raw)
-    if name == "issued_on":
+    if name in {"issued_on", "transaction_on"}:
         return _date(raw)
     if name == "service_period":
         return _period(raw)
@@ -177,6 +177,13 @@ def extract_xml_fields(content: bytes) -> dict:
     names = {
         "invoice_no": ("fphm", "invoiceno", "invoice_no", "invoicenumber"),
         "invoice_code": ("fpdm", "invoicecode", "invoice_code"),
+        "order_no": ("order_no", "orderno", "ordernumber"),
+        "contract_no": ("contract_no", "contractno"),
+        "transaction_no": ("transaction_no", "transactionno"),
+        "transaction_on": ("transactiondate", "transaction_on"),
+        "transaction_amount": ("transactionamount", "transaction_amount"),
+        "payer_name": ("payername", "payer_name"),
+        "payee_name": ("payeename", "payee_name"),
         "issued_on": ("kprq", "issuedate", "issue_date", "invoicedate"),
         "total_amount": ("jshj", "totalamount", "total_amount", "amountwithtax"),
         "net_amount": ("hjje", "netamount", "amountwithouttax", "amountnotax"),
@@ -215,11 +222,14 @@ def extract_xml_fields(content: bytes) -> dict:
 def extract_text_fields(text: str, source: str) -> dict:
     """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
     text = text[:100_000]
-    money = r"(?:CNY|RMB|[¥￥])?\s*([0-9,]+(?:\.[0-9]{1,2})?)"
+    money = r"(?:CNY|RMB|[¥￥])?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,.])"
+    day = r"(20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)"
+    number = r"\s*[:：]?\s*([a-z0-9][a-z0-9_-]{3,79})(?![a-z0-9_-])"
+    line = r"[ \t]*[:：][ \t]*([^\r\n]{1,100}?)(?=\s+\S{2,12}[:：]|\r|\n|$)"
     patterns = {
         "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
-        "issued_on": r"(?:开票日期|开具日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
+        "issued_on": r"(?:开票日期|开具日期|填开日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
         "total_amount": rf"(?:价税合计\s*(?:[（(]小写[）)])?|[（(]小写[）)]|小写)\s*[:：]?\s*{money}",
         "net_amount": rf"(?:不含税金额|金额合计|合计金额)\s*[:：]?\s*{money}",
         "tax_amount": rf"(?:税额合计|合计税额|税额|税款)\s*[:：]?\s*{money}",
@@ -230,10 +240,58 @@ def extract_text_fields(text: str, source: str) -> dict:
         "buyer_name": r"(?:购买方|购方)\s*(?:名称)?\s*[:：][ \t]*([^\n\r]{2,100})",
         "description": r"(?:项目名称|货物或应税劳务、服务名称|服务名称|商品名称)\s*[:：]\s*([^\n\r]{2,200})",
         "service_period": r"(?:服务期间|费用所属期|所属期间)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*月?)",
+        "order_no": r"订单(?:编号|号码|号)" + number,
+        "contract_no": r"合同(?:编号|号码|号)" + number,
+        "transaction_no": r"(?:交易流水号|交易单号|交易编号|银行流水号)" + number,
+        "ticket_no": r"电子客票号(?:码)?" + number,
+        "payer_name": r"付款(?:人|方|单位)(?:名称|户名)?" + line,
+        "payee_name": r"收款(?:人|方|单位)(?:名称|户名)?" + line,
+        "merchant": r"(?:商户名称|商家名称|酒店名称)" + line,
+        "occurred_on": r"(?:乘车日期|乘机日期|出发日期|入住日期)\s*[:：]?\s*" + day,
         "transaction_amount": rf"交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
         "transaction_on": r"交易日期\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
     }
     fields = {}
+    # 只用标题识别凭据，不用文件名或正文中提及的回单代替银行凭证。
+    heading = text[:300]
+    for label, title in (
+        ("税收缴款凭证", r"税收完税证明|税收缴款书|税收电子缴款书"),
+        ("支付记录", r"微信支付|支付宝|支付详情|账单详情|转账失败|交易失败|处理中"),
+        ("银行回单", r"(?:银行|电子|业务|转账|客户|收款|付款|出账|入账|网银)回单"),
+        ("铁路电子客票", r"铁路电子客票"),
+        ("航空行程单", r"航空运输电子客票行程单"),
+        ("订单", r"订单详情|订单确认单|预订确认单"),
+        ("合同", r"(?:采购|销售|服务|租赁|劳动|买卖)合同"),
+    ):
+        positions = [i for i, ch in enumerate(heading) if not ch.isspace()]
+        match = re.search(title, "".join(heading[i] for i in positions))
+        if match:
+            start, end = positions[match.start()], positions[match.end()-1]+1
+            fragment = heading[start:end]
+            _append_candidate(fields, "attachment_type", label, source, fragment,
+                              {"start": start, "end": end})
+            if label in {"铁路电子客票", "航空行程单"}:
+                patterns["total_amount"] = (r"票价" if label == "铁路电子客票" else
+                                            r"(?m)^\s*合计") + r"\s*[:：]?\s*" + money
+                if label == "铁路电子客票":
+                    patterns["occurred_on"] = day + r"\s*\d{1,2}:\d{2}\s*开"
+                if "购买方名称" in text and text.count("统一社会信用代码") == 1:
+                    patterns["buyer_tax_id"] = r"统一社会信用代码\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])"
+                _append_candidate(fields, "description", label, source, fragment)
+            elif label == "银行回单":
+                patterns["description"] = r"(?:交易摘要|摘要|用途)" + line
+                patterns["transaction_on"] = r"(?:交易日期|交易时间|记账日期)\s*[:：]?\s*" + day
+                patterns["transaction_amount"] = patterns["transaction_amount"].replace(
+                    "交易金额", "(?:交易金额|汇款金额|转账金额|发生金额)")
+                patterns.pop("total_amount")
+            elif label == "税收缴款凭证":
+                patterns["total_amount"] = r"(?:实缴金额合计|实缴税额合计|金额合计|合计金额|小写[）)]?)\s*[:：]?\s*" + money
+                patterns["occurred_on"] = r"(?:缴款日期|入库日期)\s*[:：]?\s*" + day
+                patterns.pop("tax_amount")
+                patterns.pop("net_amount")
+            elif label in {"支付记录", "订单"}:
+                patterns["total_amount"] = r"(?:订单总额|实付金额|支付金额)\s*[:：]?\s*" + money
+            break
     for name, pattern in patterns.items():
         for match in list(re.finditer(pattern, text, flags=re.I))[:20]:
             if name == "total_amount" and "交易金额" in text[text.rfind("\n", 0, match.start()) + 1:match.end()]:
@@ -242,11 +300,14 @@ def extract_text_fields(text: str, source: str) -> dict:
             raw = match.group(1).strip()
             value = (_money(raw) if name.endswith("amount") else
                      _rate(raw) if name == "tax_rate" else
-                     _date(raw) if name in {"issued_on", "transaction_on"} else
+                     _date(raw) if name in {"issued_on", "transaction_on", "occurred_on"} else
                      _period(raw) if name == "service_period" else raw)
             if value is not None:
                 _append_candidate(fields, name, value, source, match.group(0),
                                   {"start": match.start(), "end": match.end()})
+    if fields.get("attachment_type", {}).get("value") == "银行回单" and re.search(
+            r"交易失败|转账失败|处理中|待处理|未成功|已撤销|仅供查询", "".join(text.split())):
+        _append_candidate(fields, "attachment_type", "交易状态待核实", source, "交易状态待核实")
     # 数电票的 PDF/OCR 项目明细常直接以星号开头，不再重复“项目名称：”。
     # 只取带星号的项目行及紧随的一行中文续行，避免将整张票据抬头当成业务摘要。
     if "description" not in fields:
@@ -433,6 +494,51 @@ def extract_ofd_fields(content: bytes) -> dict:
     return fields
 
 
+def attachment_kind(document_type: str) -> str:
+    return {"invoice": "invoice", "payment": "receipt", "contract": "contract",
+            "tax_payment": "tax_payment"}.get(document_type, "other")
+
+
+def _document_type(fields: dict, warnings: list) -> str:
+    title = fields.get("attachment_type", {})
+    label = title.get("value")
+    invoice = bool({"invoice_no", "invoice_code"} & fields.keys())
+    if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录"}):
+        warnings.append("附件类型冲突，请核对或拆分原件")
+        return "unknown"
+    if label == "银行回单":
+        if {"transaction_amount", "transaction_on"} <= fields.keys():
+            return "payment"
+        warnings.append("回单缺少交易日期或金额")
+        return "payment_proof"
+    if invoice:
+        return "invoice"
+    if label:
+        return {"税收缴款凭证": "tax_payment", "订单": "order", "合同": "contract",
+                "支付记录": "payment_proof", "铁路电子客票": "ticket", "航空行程单": "ticket"}[label]
+    if "transaction_amount" in fields:
+        return "payment_proof"
+    if "order_no" in fields:
+        return "order"
+    if {"seller_tax_id", "buyer_tax_id"} & fields.keys() or {
+            "seller_name", "buyer_name", "total_amount"} <= fields.keys():
+        return "invoice"
+    return "unknown"
+
+
+def recognize(path: Path, kind: str) -> tuple[dict, str, list]:
+    if kind == "xml":
+        fields = extract_xml_fields(path.read_bytes())
+    elif kind == "ofd":
+        fields = extract_ofd_fields(path.read_bytes())
+    elif kind == "pdf":
+        fields = extract_pdf_fields(path)
+    else:
+        fields = extract_image_fields(path)
+    warnings = validation_warnings(fields) if fields else ["未提取出可确认字段，请人工核对原件"]
+    return fields, _document_type(fields, warnings), warnings
+
+
 def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, bool]:
     file_type = detect_file_type(content)
     if file_type is None:
@@ -445,24 +551,11 @@ def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, 
         return prior, True
     stored = attach_svc.store_bytes(f"intake/{tenant_id}", filename, content)
     try:
-        if file_type == "xml":
-            fields = extract_xml_fields(content)
-        elif file_type == "pdf":
-            fields = extract_pdf_fields(stored)
-        elif file_type == "ofd":
-            fields = extract_ofd_fields(content)
-        else:
-            fields = extract_image_fields(stored)
-        warnings = validation_warnings(fields) if fields else ["未提取出可确认字段，请人工核对原件"]
-        invoice_markers = {"invoice_no", "invoice_code", "seller_tax_id", "buyer_tax_id"}
-        is_invoice = bool(invoice_markers & fields.keys()) or (
-            "seller_name" in fields and "buyer_name" in fields and "total_amount" in fields)
+        fields, document_type, warnings = recognize(stored, file_type)
         document = IntakeDocument(
             tenant_id=tenant_id, sha256=digest, original_name=Path(filename).name[:255],
             stored_path=str(stored), mime_type=FILE_TYPES[file_type], size_bytes=len(content),
-            document_type=("invoice" if is_invoice else "payment"
-                           if {"transaction_amount", "transaction_on"} <= fields.keys()
-                           else "unknown"), extracted_fields=fields,
+            document_type=document_type, extracted_fields=fields,
             warnings=warnings,
         )
         db.add(document)

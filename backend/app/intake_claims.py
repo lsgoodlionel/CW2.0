@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from . import attach_svc, models
 from .intake_grouping import invoice_identity
+from .intake_service import attachment_kind
 from .intake_models import IntakeDocument
 from .intake_vouchers import _load_documents
 from .tenant import get_current_tenant, tenant_get
@@ -77,7 +78,7 @@ def attach_to_claim(db: Session, document_ids: list[int], claim_id: int) -> mode
             continue
         copied.write_bytes(content)
         attachment = attach_svc.make_attachment(
-            kind="invoice" if document.document_type == "invoice" else "other",
+            kind=attachment_kind(document.document_type),
             original_name=document.original_name, stored_path=copied,
             mime_type=document.mime_type, size_bytes=document.size_bytes,
             expense_claim_id=claim.id, voucher_id=claim.voucher_id,
