@@ -48,6 +48,7 @@ class DraftSelection(DocumentSelection):
 
 
 class ProposalSelection(DocumentSelection):
+    gross_expense_confirmed: bool = Field(default=False, strict=True)
     business_context: str = Field(default="未说明", max_length=40)
 
 
@@ -57,7 +58,7 @@ class BatchCreate(BaseModel):
 
 class AccountContext(BaseModel):
     business_context: Literal[
-        "未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成",
+        "未说明", "已经付款", "尚未付款", "费用报销", "管理差旅报销", "公务用车报销", "业务招待报销", "服务已经完成",
         "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息",
         "银行利息已入账", "材料已验收且已付款", "材料已验收尚未付款",
         "商品已验收且已付款", "商品已验收尚未付款", "退款或红冲",
@@ -174,6 +175,52 @@ def get_document(document_id: int, db: Session = Depends(get_db),
     return _out(document)
 
 
+@router.post("/documents/{document_id}/recognize")
+def recognize_again(document_id: int, db: Session = Depends(get_db),
+                    user=Depends(current_user)):
+    """补识别未归属原件；保留旧证据，差异转冲突，封批快照不可修改。"""
+    import hashlib
+    from copy import deepcopy
+    from .intake_service import detect_file_type, recognize, validation_warnings
+
+    _guard(user, "edit")
+    doc = _document(db, document_id)
+    if doc.batch_id:
+        batch = db.scalar(select(IntakeBatch).where(
+            IntakeBatch.id == doc.batch_id, IntakeBatch.tenant_id == _tenant_id()).with_for_update())
+        if not batch or batch.status != "open":
+            raise HTTPException(409, "批次已结束，不能修改识别快照")
+    db.refresh(doc, with_for_update=True)
+    if doc.voucher_id or doc.expense_claim_id or doc.status == "assigned":
+        raise HTTPException(409, "原件已经归属，不能修改识别快照")
+    path = Path(doc.stored_path)
+    if not path.is_file() or path.stat().st_size > settings.max_upload_bytes:
+        raise HTTPException(409, "原件缺失或超出大小限制")
+    raw = path.read_bytes()
+    kind = detect_file_type(raw)
+    if not kind or hashlib.sha256(raw).hexdigest() != doc.sha256:
+        raise HTTPException(409, "原件校验失败")
+    incoming, doc_type, warnings = recognize(path, kind)
+    if not incoming:
+        raise HTTPException(422, "未识别到新字段，保留原结果")
+    fields = deepcopy(doc.extracted_fields)
+    for key, item in incoming.items():
+        if key not in fields:
+            fields[key] = item
+            continue
+        old = fields[key]
+        for candidate in [item, *item.get("conflicts", [])]:
+            if all(candidate["value"] != x["value"] for x in [old, *old.get("conflicts", [])]):
+                old.setdefault("conflicts", []).append({k: v for k, v in candidate.items() if k != "conflicts"})
+    if doc_type != "unknown":
+        doc.document_type = doc_type
+    doc.extracted_fields = fields
+    doc.warnings = list(dict.fromkeys([*warnings, *validation_warnings(fields)]))
+    doc.status = "needs_review"
+    db.commit()
+    return _out(doc)
+
+
 @router.get("/documents/{document_id}/preview")
 def preview_document(document_id: int, db: Session = Depends(get_db),
                      user=Depends(current_user)):
@@ -246,7 +293,7 @@ def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get
     _guard(user, "view")
     if payload.business_context not in get_args(AccountContext.model_fields["business_context"].annotation):
         raise HTTPException(422, "业务场景不受支持")
-    return draft_proposal(db, payload.document_ids, payload.business_context)
+    return draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed)
 
 
 @router.post("/groups/auto-draft", status_code=201)
@@ -264,7 +311,7 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
             return {"voucher_id": existing.id, "status": "draft", "warnings": ["已存在同一原件草稿"]}
     if any(document.voucher_id or document.expense_claim_id for document in documents):
         raise HTTPException(409, "部分原件已归属其他凭证或报销单")
-    proposal = draft_proposal(db, payload.document_ids, payload.business_context)
+    proposal = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed)
     if not proposal["ready_to_save"]:
         raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
                                   "missing": proposal["missing"]})

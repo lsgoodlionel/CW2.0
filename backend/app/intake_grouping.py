@@ -95,6 +95,25 @@ def _link_reason(left: IntakeDocument, right: IntakeDocument) -> str | None:
     if left_amount is not None and right_amount is not None and left_amount != right_amount:
         return None
     left_period, right_period = service_period(left), service_period(right)
+    if left_period and right_period and left_period != right_period:
+        return None
+    if {left.document_type, right.document_type} == {"invoice", "payment"}:
+        bill, bank = (left, right) if left.document_type == "invoice" else (right, left)
+        parties = [(field(bill, a), field(bank, b)) for a, b in
+                   (("buyer_name", "payer_name"), ("seller_name", "payee_name"))]
+        if any(a and b and a != b for a, b in parties):
+            return None
+        if left_amount and left_amount == right_amount and all(a and a == b for a, b in parties):
+            # 双方和金额完全一致时开票日仅限定候选窗口，入账日仍取回单。
+            day = business_date(bill)
+            if not day:
+                try:
+                    day = date.fromisoformat(field(bill, "issued_on") or "")
+                except ValueError:
+                    pass
+            paid = business_date(bank)
+            if paid and day and abs((paid-day).days) <= 3:
+                return "金额、购销双方与回单方向一致且日期相近"
     if (left_amount is not None and left_amount == right_amount
             and left_period and left_period == right_period and _party(left) & _party(right)):
         return "金额、服务期间和交易主体一致"

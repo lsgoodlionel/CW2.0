@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Card, Form, DatePicker, Input, Button, Table, Select, InputNumber, Space,
   message, Upload, Tag, Popconfirm, Divider, Typography, Modal, AutoComplete,
-  Alert,
+  Alert, Checkbox,
 } from 'antd'
 import {
   DeleteOutlined, PlusOutlined, UploadOutlined, SaveOutlined, EyeOutlined, RollbackOutlined,
@@ -24,12 +24,12 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
 type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null }
-type DraftProposal = { voucher_date: string | null; invoice_date: string | null; note: string;
+type DraftProposal = { can_confirm_gross?: boolean; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
   account_candidate: { account_id: number; account_code: string; account_name: string; reason: string; source: string } | null;
   warnings: string[]; missing: string[]; ready_to_save: boolean }
-const intakeContexts = ['未说明', '已经付款', '尚未付款', '费用报销', '服务已经完成',
+const intakeContexts = ['未说明', '已经付款', '尚未付款', '费用报销', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息', '银行利息已入账',
   '材料已验收且已付款', '材料已验收尚未付款', '商品已验收且已付款',
   '商品已验收尚未付款', '银行回单业务已核实', '退款或红冲']
@@ -73,21 +73,23 @@ export default function VoucherEdit() {
   const [attachmentKindSourceCounts, setAttachmentKindSourceCounts] = useState<Record<string, Record<string, number>>>({})
 
   const intakeKey = intakeDocumentIds.join(',')
-  const analyzeDraft = async (context: string) => {
+  const [grossConfirmed, setGrossConfirmed] = useState(false)
+  const analyzeDraft = async (context: string, confirmGross = false) => {
     if (!isIntakeCreate) return
     const version = ++draftAnalysisVersion.current
     setAnalyzingDraft(true)
     try {
       const { data } = await http.post<DraftProposal>('/intake/groups/draft-proposal', {
-        document_ids: intakeDocumentIds, business_context: context,
+        document_ids: intakeDocumentIds, business_context: context, gross_expense_confirmed: confirmGross,
       })
       if (version !== draftAnalysisVersion.current) return
+      setGrossConfirmed(confirmGross && !!data.can_confirm_gross)
       setDraftProposal(data)
       const existingNote = form.getFieldValue('note')
       const existingCustomer = form.getFieldValue('customer_id')
       const existingDate = form.getFieldValue('voucher_date')
       form.setFieldsValue({
-        note: existingNote || data.note,
+        note: !existingNote || existingNote === draftProposal?.note ? data.note : existingNote,
         customer_id: existingCustomer || data.customer_id || undefined,
         voucher_date: data.voucher_date && (!existingDate || dayjs(existingDate).isSame(dayjs(), 'day'))
           ? dayjs(data.voucher_date) : existingDate,
@@ -97,10 +99,11 @@ export default function VoucherEdit() {
       })) : data.account_candidate ? [
         { ...emptyEntry(), account_id: data.account_candidate.account_id, summary: data.note }, emptyEntry(),
       ] : [emptyEntry(), emptyEntry()]
+      const previousEntries = lastAutoEntries.current
       setEntries((current) => Array.from({ length: Math.max(current.length, incoming.length) }, (_, index) => {
         const entry = current[index] || emptyEntry()
         const next = incoming[index]
-        const previous = lastAutoEntries.current[index]
+        const previous = previousEntries[index]
         if (!next) {
           const unchangedAuto = previous && entry.summary === previous.summary
             && entry.account_id === previous.account_id && entry.sub_account === previous.sub_account
@@ -434,7 +437,9 @@ export default function VoucherEdit() {
         description="请核对业务期间、原件、是否已经付款和借贷分录。保存后仅生成草稿，须再次人工复核才能过账。" />}
       {isIntakeCreate && <Card size="small" title="原件识别与草稿预填" style={{ marginBottom: 16 }}>
         <Space wrap><Select value={businessContext} style={{ width: 220 }} options={intakeContexts.map((value) => ({ value, label: value }))}
-          onChange={setBusinessContext} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext)}>重新分析并补全空白项</Button></Space>
+          onChange={v => { setBusinessContext(v); void analyzeDraft(v) }} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext, grossConfirmed)}>重新分析并补全空白项</Button></Space>
+        {draftProposal?.can_confirm_gross && <p><Checkbox disabled={analyzingDraft} checked={grossConfirmed}
+          onChange={e => void analyzeDraft(businessContext, e.target.checked)}>已核实本票进项税不抵扣，按价税合计计入费用或存货</Checkbox></p>}
         {draftProposal && <Alert style={{ marginTop: 12 }} type={draftProposal.ready_to_save ? 'success' : 'warning'} showIcon
           message={draftProposal.matched_rule ? `已按${draftProposal.matched_rule.source === 'system' ? '系统' : '账套'}规则预填：${draftProposal.matched_rule.name}` : '已预填可确认字段，分录仍需补充'}
           description={<Space direction="vertical" size={0}>

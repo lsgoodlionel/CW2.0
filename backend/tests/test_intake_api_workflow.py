@@ -47,6 +47,9 @@ def test_batch_upload_draft_review_post_http():
             assert uploaded.status_code == 201
             document_id = uploaded.json()["id"]
             assert uploaded.json()["batch_id"] == batch_id
+            again = client.post(f"/api/intake/documents/{document_id}/recognize")
+            assert again.status_code == 200
+            assert again.json()["extracted_fields"] == uploaded.json()["extracted_fields"]
             suggestion = client.post(f"/api/intake/documents/{document_id}/account-suggestion",
                                      json={"business_context": "尚未付款"})
             assert suggestion.status_code == 200
@@ -77,6 +80,7 @@ def test_batch_upload_draft_review_post_http():
             }
             draft = client.post("/api/intake/groups/draft", json={"document_ids": [document_id], "voucher": voucher})
             assert draft.status_code == 201, draft.text
+            assert client.post(f"/api/intake/documents/{document_id}/recognize").status_code == 409
             voucher_id = draft.json()["voucher_id"]
             state = client.get(f"/api/intake/vouchers/{voucher_id}/review-state")
             assert state.status_code == 200 and state.json() == {

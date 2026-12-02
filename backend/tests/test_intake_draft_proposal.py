@@ -54,11 +54,27 @@ def test_proposal_fills_rule_amount_and_party_but_never_uses_invoice_date_as_bus
             taxed = draft_proposal(db, [doc.id], "尚未付款")
             assert all(row["debit"] == "0" and row["credit"] == "0" for row in taxed["entries"])
             assert not taxed["ready_to_save"]
+            confirmed = draft_proposal(db, [doc.id], "尚未付款", True)
+            assert confirmed["entries"][0]["debit"] == "100.00"
+            doc.extracted_fields = {**doc.extracted_fields, "net_amount": _field("100.00")}
+            assert not draft_proposal(db, [doc.id], "尚未付款", True)["can_confirm_gross"]
+            doc.document_type = "payment"
+            doc.extracted_fields = {k: _field(v) for k, v in {
+                "transaction_amount": "100.00", "transaction_on": "2026-11-30",
+                "payer_name": "供应商", "payee_name": "本公司", "description": "客户回款",
+            }.items()}
+            tentative = draft_proposal(db, [doc.id])
+            assert tentative["entries"] and not tentative["ready_to_save"]
+            bank = draft_proposal(db, [doc.id], "银行回单业务已核实")
+            assert bank["ready_to_save"] and bank["entries"][0]["debit"] == "100.00"
+            doc.extracted_fields = {**doc.extracted_fields, "payer_name": _field("本公司"),
+                                    "payee_name": _field("供应商")}
+            assert not draft_proposal(db, [doc.id], "银行回单业务已核实")["entries"]
     finally:
         set_current_tenant(None)
 
 
-def test_matching_invoice_and_receipt_create_reviewable_draft(tmp_path):
+def test_matching_invoice_and_receipt_create_reviewable_draft(tmp_path, monkeypatch):
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     set_current_tenant(1)
@@ -72,27 +88,27 @@ def test_matching_invoice_and_receipt_create_reviewable_draft(tmp_path):
             admin = db.scalar(select(Account).where(Account.tenant_id == 1, Account.code == "6602"))
             db.add(SubAccount(tenant_id=1, account_id=admin.id, code="660201", name="办公费", is_active=True))
             seed_financial_rule_presets(db)
-            invoice_path = tmp_path / "invoice.xml"
-            payment_path = tmp_path / "payment.pdf"
-            invoice_path.write_bytes(b"invoice")
-            payment_path.write_bytes(b"payment")
-            db.add_all([
-                IntakeDocument(tenant_id=1, sha256="a" * 64, original_name="invoice.xml",
-                    stored_path=str(invoice_path), mime_type="application/xml", size_bytes=7,
-                    document_type="invoice", warnings=[], extracted_fields={
-                        "buyer_tax_id": _field("BUYER123"), "seller_tax_id": _field("SELLER123"),
-                        "seller_name": _field("供应商"), "description": _field("办公用品"),
-                        "service_period": _field("2026-11"), "total_amount": _field("100.00"),
-                        "tax_amount": _field("0.00"),
-                    }),
-                IntakeDocument(tenant_id=1, sha256="b" * 64, original_name="payment.pdf",
-                    stored_path=str(payment_path), mime_type="application/pdf", size_bytes=7,
-                    document_type="payment", warnings=[], extracted_fields={
-                        "merchant": _field("供应商"), "service_period": _field("2026-11"),
-                        "transaction_amount": _field("100.00"), "transaction_on": _field("2026-11-30"),
-                    }),
-            ])
-            db.commit()
+            from io import BytesIO
+            from reportlab.pdfgen.canvas import Canvas
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+            from app.config import settings
+            from app.intake_service import ingest
+            monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+            xml = """<?xml version="1.0" encoding="utf-8"?><Invoice>
+            <fphm>12345678</fphm><gfmc>本公司</gfmc><gfsh>BUYER123</gfsh>
+            <xfmc>供应商</xfmc><xfsh>SELLER123</xfsh><spmc>办公用品</spmc>
+            <kprq>2026-11-29</kprq><jshj>100.00</jshj><se>0.00</se></Invoice>"""
+            ingest(db, xml.encode(), "invoice.xml")
+            buf = BytesIO()
+            pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+            page = Canvas(buf)
+            page.setFont("STSong-Light", 12)
+            for i, line in enumerate(["银行电子回单", "付款人：本公司", "收款人：供应商",
+                                      "交易金额：100.00", "交易日期：2026-11-30"]):
+                page.drawString(30, 600-i*20, line)
+            page.save()
+            ingest(db, buf.getvalue(), "payment.pdf")
             ids = [row.id for row in db.scalars(select(IntakeDocument).order_by(IntakeDocument.id))]
             preview = draft_proposal(db, ids)
             assert preview["business_context"] == "已经付款"
@@ -110,3 +126,17 @@ def test_matching_invoice_and_receipt_create_reviewable_draft(tmp_path):
             assert {item.kind for item in voucher.attachments} == {"invoice", "receipt"}
     finally:
         set_current_tenant(None)
+
+
+
+def test_two_party_grouping_without_using_invoice_date_as_business_date():
+    from app.intake_grouping import _link_reason, business_date
+    bill = IntakeDocument(document_type="invoice", extracted_fields={
+        "issued_on": _field("2026-11-30"), "buyer_name": _field("甲"),
+        "seller_name": _field("乙"), "total_amount": _field("123")})
+    bank = IntakeDocument(document_type="payment", extracted_fields={
+        "transaction_on": _field("2026-12-01"), "payer_name": _field("甲"),
+        "payee_name": _field("乙"), "transaction_amount": _field("123")})
+    assert _link_reason(bill, bank) and business_date(bill) is None
+    bank.extracted_fields["payee_name"] = _field("丙")
+    assert not _link_reason(bank, bill)

@@ -10,7 +10,7 @@ from app.models import Account, CompanyInfo, SubAccount
 from app.intake_models import IntakeDocument
 from app.seed_accounts import ACCOUNTS
 from app.seed_subaccounts import SUB_ACCOUNTS
-from app.seed_financial_rules import PRESETS, PACK_PRESETS, seed_financial_rule_presets
+from app.seed_financial_rules import AUTO_LEGACY, PRESETS, PACK_PRESETS, seed_financial_rule_presets
 from app.tenant import set_current_tenant
 from app.init_db import _migrate
 
@@ -48,7 +48,7 @@ def test_seed_presets_are_idempotent_and_never_approved():
             seed_financial_rule_presets(db)
             db.commit()
             rows = db.scalars(select(FinancialRulePreset)).all()
-            assert len(rows) == len(PRESETS) + 2 * len(PACK_PRESETS)
+            assert len(rows) == len(PRESETS) + len(AUTO_LEGACY) + 2 * len(PACK_PRESETS)
             assert all(len(row.code) <= 60 for row in rows)
             assert db.scalar(select(FinancialRule)) is None
             assert all({line["account_code"] for line in row.lines} <= {code for code, *_ in ACCOUNTS} for row in rows)
@@ -96,6 +96,22 @@ def test_seed_presets_are_idempotent_and_never_approved():
             assert bank_event.role == "neutral" and bank_event.signals == ("客户回款",)
             assert match_system_preset(db, bank_event).lines[1]["account_code"] == "1122"
             assert classify(material, "测试企业", "TEST12345678901234", "银行回单业务已核实").blocked
+            payment.extracted_fields = {"description": "网银手续费"}
+            fee = match_system_preset(db, classify(payment, business_context="银行回单业务已核实"))
+            assert fee.lines[0]["sub_account_name"] == "银行手续费"
+            for standard in ("小企业会计准则", "企业会计准则"):
+                company.accounting_standard = standard
+                for item, purpose, detail in (("住宿服务", "管理差旅报销", "差旅费"),
+                                               ("通行费", "公务用车报销", "车辆费用"),
+                                               ("餐饮服务", "业务招待报销", "业务招待费")):
+                    material.extracted_fields = {"description": item}
+                    assert not classify(material, business_context="费用报销").signals
+                    claim = match_system_preset(db, classify(material, business_context=purpose), company)
+                    assert claim.lines[0]["sub_account_name"] == detail
+                    assert claim.lines[1]["account_code"] == "2241"
+                assert classify(material, business_context="管理差旅报销").blocked
+                material.extracted_fields["buyer_tax_id"] = "OTHER"
+                assert classify(material, company_tax_id="TEST", business_context=purpose).blocked
             coverage = account_rule_coverage(db)
             assert coverage["account_count"] == len(ACCOUNTS)
             assert coverage["subaccount_count"] == sum(len(items) for items in SUB_ACCOUNTS.values())

@@ -23,11 +23,11 @@ class RuleCandidate:
 
 _SIGNALS = (
     ("银行账户管理费", ("账户管理费", "账户维护费")),
-    ("银行手续费", ("转账手续费", "汇款手续费", "银行手续费")),
+    ("银行手续费", ("转账手续费", "汇款手续费", "银行手续费", "网银手续费", "跨行手续费")),
     ("银行利息", ("银行利息", "存款利息", "结息")),
     ("服务器租赁", ("服务器租赁", "云服务器租赁", "主机租赁")),
     ("车辆租赁", ("车辆租赁", "汽车租赁")),
-    ("通讯服务", ("通讯费", "通信费", "话费", "手机费", "宽带费")),
+    ("通讯服务", ("通讯费", "通信费", "话费", "手机费", "宽带费", "基础电信服务", "通信服务费")),
     ("车辆燃油", ("车辆油费", "汽车油费", "加油费", "燃油费", "车用汽油", "汽油")),
     ("有形动产经营租赁", ("有形动产经营租赁",)),
     ("技术服务", ("技术服务", "技术咨询", "咨询服务")),
@@ -38,6 +38,10 @@ _SIGNALS = (
     ("办公电费", ("办公电费", "办公用电")),
     ("办公水费", ("办公水费", "办公用水")),
     ("差旅服务", ("差旅费", "出差交通费", "出差住宿费")),
+    ("审计服务", ("年报审计费", "年度审计费", "财务报表审计费")),
+    ("财务代理", ("代理记账费", "代理记账服务")),
+    ("公务用车", ("公务车辆通行费", "公务车辆停车费")),
+    ("业务招待", ("业务招待费",)),
     ("办公维修", ("办公设备维修", "办公室维修", "办公维修费")),
     ("广告推广", ("广告费", "推广服务费", "广告推广费")),
     ("销售运输", ("销售运费", "发货运费", "物流运费")),
@@ -86,9 +90,19 @@ def _role(document: IntakeDocument, company_name: str, company_tax_id: str) -> s
     return "seller" if seller else "buyer"
 
 
+# 通用票面只证明消费种类，需要经办人选择用途才能进入对应报销规则。
+_PURPOSES = {
+    "管理差旅报销": ("差旅服务", ("铁路客票", "铁路旅客运输", "行程单", "机票", "住宿", "出租车", "网约车", "客运")),
+    "公务用车报销": ("公务用车", ("停车费", "通行费", "过路费", "停车服务")),
+    "业务招待报销": ("业务招待", ("餐费", "餐饮", "工作餐")),
+}
+
+
 def _event(context: str) -> str:
     # 仅接受受控场景；自由文本既不能作为付款证据，也不会送往外部模型。
     value = context.strip()
+    if value in _PURPOSES:
+        return "reimbursement"
     return {
         "已付款": "payment_confirmed",
         "已经付款": "payment_confirmed",
@@ -147,7 +161,17 @@ def classify(document: IntakeDocument, company_name: str = "",
                             ("银行往来规则仅接受银行回单",), True)
         role = "neutral"
     if event == "reimbursement" and role == "unknown":
+        if _field(document, "buyer_tax_id") or (company_tax_id and
+                _tax_number(_field(document, "seller_tax_id")) == _tax_number(company_tax_id)):
+            return Evidence(role, event, signals, ("报销票据税号与本企业购方身份不符",), True)
         role = "buyer"
+    purpose = _PURPOSES.get(business_context.strip())
+    if purpose:
+        label, terms = purpose
+        if (role != "buyer" or set(signals) - {label}
+                or not (label in signals or any(term in compacted for term in terms))):
+            return Evidence(role, event, signals, ("报销用途与票面项目不一致",), True)
+        signals = (label,)
     warnings: list[str] = []
     if role == "unknown":
         warnings.append("票据中的本公司角色尚未核实")

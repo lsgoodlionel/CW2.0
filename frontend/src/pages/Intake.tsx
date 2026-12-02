@@ -89,6 +89,11 @@ const claimStatusLabel: Record<string, string> = {
   voucher_draft: '凭证待复核/过账', paid: '凭证已过账', voucher_missing: '关联凭证缺失',
 }
 
+const typeLabels: Record<string, string> = {
+  invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  contract:'合同', ticket:'客票', unknown:'类型待确认',
+}
+
 const fieldLabels: Record<string, string> = {
   invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
   issued_on: '开票日期', total_amount: '价税合计', net_amount: '未税金额',
@@ -96,11 +101,13 @@ const fieldLabels: Record<string, string> = {
   seller_name: '销售方', seller_tax_id: '销售方税号',
   buyer_name: '购买方', buyer_tax_id: '购买方税号',
   amount: '金额', date: '业务日期',
+  payer_name:'付款人', payee_name:'收款人', transaction_amount:'交易金额', transaction_on:'交易日期',
+  occurred_on:'业务日期', transaction_no:'流水号', contract_no:'合同编号', ticket_no:'客票号码', attachment_type:'附件类别',
   merchant: '商家', description: '项目名称', order_no: '订单号',
 }
 
 const contextOptions = [
-  '未说明', '已经付款', '尚未付款', '费用报销', '服务已经完成',
+  '未说明', '已经付款', '尚未付款', '费用报销', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息',
   '银行利息已入账', '退款或红冲',
   '材料已验收且已付款', '材料已验收尚未付款',
@@ -145,6 +152,8 @@ export default function Intake() {
   const navigate = useNavigate()
   const [documents, setDocuments] = useState<CollectedDocument[]>([])
   const [loading, setLoading] = useState(false)
+  const [rescanning, setRescanning] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [uploading, setUploading] = useState(false)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
@@ -395,7 +404,7 @@ export default function Intake() {
         .catch(() => { if (!cancelled) setGroups([]) })
     }, 350)
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [selectedKey])
+  }, [selectedKey, revision])
 
   useEffect(() => {
     const version = ++analysisVersion.current
@@ -404,7 +413,7 @@ export default function Intake() {
       return
     }
     void Promise.allSettled([suggestAccount(selected.id, true, version), previewTemplate(selected.id, version)])
-  }, [selected?.id, businessContext])
+  }, [selected?.id, businessContext, revision])
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
@@ -460,7 +469,7 @@ export default function Intake() {
                       {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证'
                         : item.expense_claim_id ? '已关联报销单' : statusLabel[item.status] || item.status}
                     </Tag>
-                    <span>{item.document_type || '类型待确认'}</span>
+                    <span>{typeLabels[item.document_type] || '类型待确认'}</span>
                   </Space>
                 } />
               </List.Item>
@@ -470,6 +479,16 @@ export default function Intake() {
           {selected ? <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Text strong>{selected.original_name}</Typography.Text>
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
+            {!selected.voucher_id && !selected.expense_claim_id && (!selected.batch_id || batches.some(b => b.id === selected.batch_id && b.status === 'open')) &&
+              <Button loading={rescanning} onClick={async () => {
+                setRescanning(true)
+                try {
+                  await http.post(`/intake/documents/${selected.id}/recognize`, {}, {timeout:120000})
+                  await loadDocuments()
+                  setRevision(v => v+1)
+                  message.success('已重新识别，差异保留供核对')
+                } finally { setRescanning(false) }
+              }}>重新识别原件</Button>}
             <Space wrap><Typography.Text>已核对业务场景：</Typography.Text>
               <Select style={{ minWidth: 180 }} value={businessContext}
                 options={contextOptions.map((value) => ({ value, label: value }))}

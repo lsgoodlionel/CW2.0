@@ -103,7 +103,50 @@ def inspect_backup(raw: bytes) -> tuple[dict, dict[str, int]]:
         return payload, {key: len(payload.get(key, [])) for key in COUNT_KEYS}
 
 
-def rehearse(raw: bytes) -> dict[str, int]:
+def _replay(db, archive, payload):
+    """单账套历史关联仅用于选组。禁止调用模型、保存凭证和输出业务字段。"""
+    from collections import Counter, defaultdict
+    from unittest.mock import patch
+    from app.intake_service import ingest
+    from app.intake_draft_proposal import draft_proposal
+    from app.seed_financial_rules import seed_financial_rule_presets
+    from app.tenant import set_current_tenant
+
+    set_current_tenant(1)
+    seed_financial_rule_presets(db)
+    db.commit()
+    groups = defaultdict(list)
+    counts = Counter()
+    names = set(archive.namelist())
+    for attachment in payload.get("attachments", []):
+        expected = {"receipt": "payment", "invoice": "invoice"}.get(attachment.get("kind"))
+        member = _find_member(names, attachment.get("archive_name") or "")
+        if not expected or not member or archive.getinfo(member).file_size > 20 * 1024 * 1024:
+            continue
+        content = archive.read(member)
+        if not content.startswith(b"%PDF"):
+            continue
+        doc, duplicate = ingest(db, content, "sample.pdf")
+        if duplicate:
+            counts["重复或已有收集记录"] += 1
+            continue
+        counts[expected] += 1
+        counts["分类与历史一致"] += doc.document_type == expected
+        if attachment.get("voucher_ref") is not None:
+            groups[attachment["voucher_ref"]].append(doc.id)
+    with patch("app.intake_draft_proposal.suggest_account", return_value=None):
+        for ids in groups.values():
+            proposal = draft_proposal(db, ids)
+            counts["历史组"] += 1
+            counts["命中历史附件"] += any(w.startswith("相同原件") for w in proposal["warnings"])
+            counts["摘要"] += bool(proposal["note"])
+            counts["匹配往来档案"] += bool(proposal.get("customer_id"))
+            counts["分录候选"] += bool(proposal["entries"])
+            counts["可保存草稿"] += proposal["ready_to_save"]
+    print(json.dumps(counts, ensure_ascii=False))
+
+
+def rehearse(raw: bytes, replay=False) -> dict[str, int]:
     """只向临时路径恢复并回导；原备份及已有数据库保持不变。"""
     _, before = inspect_backup(raw)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -132,6 +175,8 @@ def rehearse(raw: bytes) -> dict[str, int]:
                 with redirect_stdout(io.StringIO()):
                     data_io._restore(db, archive, payload)
                 exported = data_io.build_backup_zip(db)
+                if replay:
+                    _replay(db, archive, payload)
             _, after = inspect_backup(exported)
             if before != after:
                 raise MigrationError("隔离恢复后的对象计数与原备份不一致")
@@ -145,11 +190,12 @@ def rehearse(raw: bytes) -> dict[str, int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backup", type=Path, help="应用导出的 ZIP 备份路径")
+    parser.add_argument("--replay", action="store_true", help="隔离回放单账套发票及回单 PDF")
     args = parser.parse_args()
     try:
         if args.backup.stat().st_size > MAX_ARCHIVE_BYTES:
             raise MigrationError("备份包超过本地演练大小上限")
-        counts = rehearse(args.backup.read_bytes())
+        counts = rehearse(args.backup.read_bytes(), args.replay)
     except (MigrationError, OSError, zipfile.BadZipFile, KeyError) as exc:
         print(f"迁移演练失败：{exc}", file=sys.stderr)
         return 1

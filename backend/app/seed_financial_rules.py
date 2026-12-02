@@ -5,7 +5,7 @@ from .financial_rules import FinancialRulePreset
 
 SOURCE = "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。"
 SOURCE_ENTERPRISE = "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。"
-PACK_VERSION = "2026.12.1"
+PACK_VERSION = "2026.12.2"
 
 
 def _line(side: str, code: str, note: str, sub_account_name: str = "") -> dict:
@@ -62,6 +62,10 @@ PRESETS = (
 _COMMON_EXPENSES = (
     ("software_subscription", "软件订阅", "软件服务", "6602", ("technology", "service", "trade", "manufacturing")),
     ("office_supplies", "办公用品", "办公用品", "6602", ()),
+    ("audit_admin", "年度审计费", "审计服务", "6602", ()),
+    ("accounting_admin", "代理记账费", "财务代理", "6602", ()),
+    ("vehicle_admin", "公务车辆通行停车费", "公务用车", "6602", ()),
+    ("hospitality_admin", "管理业务招待费", "业务招待", "6602", ()),
     ("property_fee", "物业管理费", "物业服务", "6602", ()),
     ("electricity_admin", "办公电费", "办公电费", "6602", ()),
     ("water_admin", "办公水费", "办公水费", "6602", ()),
@@ -72,6 +76,8 @@ _COMMON_EXPENSES = (
     ("bank_loan_interest", "借款利息", "借款利息", "6603", ()),
 )
 _COMMON_SUBACCOUNTS = {
+    "审计服务": "审计费", "财务代理": "咨询费", "公务用车": "车辆费用",
+    "业务招待": "业务招待费", "通讯服务": "邮电通讯费",
     "软件服务": "办公费", "办公用品": "办公费", "办公电费": "水电费",
     "办公水费": "水电费", "差旅服务": "差旅费", "广告推广": "广告宣传费",
     "销售运输": "运输费", "借款利息": "利息支出",
@@ -94,6 +100,19 @@ def _expense_packs():
                    industries)
 
 
+def _claim_packs():
+    for slug, title, signal, account, industries in (
+            *_COMMON_EXPENSES, ("telecom", "通讯费", "通讯服务", "6602", ())):
+        if account != "6602":
+            continue
+        yield (f"pack_claim_{slug}", f"{title}（员工垫付）", signal, "buyer", "reimbursement",
+               [_line("debit", account, "仅限本期管理用途", _COMMON_SUBACCOUNTS.get(signal, "")),
+                _line("credit", "2241", "按员工核对待付余额")],
+               "员工已垫付且尚未获偿的管理费用，付款核销另记。",
+               "核对用途、期间、审批和员工垫付记录；排除已入账报销单，税额和税前扣除另核。",
+               industries)
+
+
 def _inventory_packs():
     for slug, title, signal, account, industries in (
         ("manufacturing_material", "生产原材料采购", "生产材料", "1403", ("manufacturing",)),
@@ -114,6 +133,8 @@ def _inventory_packs():
 
 def _bank_packs():
     for slug, title, signal, debit, credit, sub in (
+        ("account_fee", "银行账户管理扣费", "银行账户管理费", "6603", "1002", "银行手续费"),
+        ("transfer_fee", "银行转账扣费", "银行手续费", "6603", "1002", "银行手续费"),
         ("capital", "股东实缴出资到账", "股东出资", "1002", "4001", ""),
         ("short_loan_in", "短期借款本金到账", "短期借款到账", "1002", "2001", ""),
         ("short_loan_out", "归还短期借款本金", "短期借款归还", "2001", "1002", ""),
@@ -132,7 +153,7 @@ def _bank_packs():
                ())
 
 
-PACK_PRESETS = tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs())
+PACK_PRESETS = tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs())
 AUTO_LEGACY = {
     "bank_account_fee", "bank_transfer_fee", "server_rent_paid", "server_rent_unpaid",
     "telecom_paid", "telecom_unpaid", "office_rent_paid", "office_rent_unpaid",
@@ -151,9 +172,26 @@ def seed_financial_rule_presets(db) -> None:
                                    required_evidence=evidence, source_note=SOURCE,
                                    standard="small", industries=[], pack_version=PACK_VERSION,
                                    auto_apply=code in AUTO_LEGACY))
+    # 企业准则仅复用常规费用、结息等场景，租赁须先确认费用化条件。
+    for code, name, signal, role, event, lines, rationale, evidence in PRESETS:
+        key = "e_" + code
+        if code not in AUTO_LEGACY or key in existing:
+            continue
+        if "租赁" in signal:
+            # 企业租赁可能涉及使用权资产，作为手选模板，禁止自动费用化。
+            evidence += "核实是否符合短期或低价值租赁简化处理及企业政策。"
+        sub = {"通讯服务": "邮电通讯费", "银行手续费": "银行手续费",
+               "银行账户管理费": "银行手续费", "银行利息": "利息收入",
+               "车辆燃油": "车辆费用"}.get(signal, "")
+        mapped = [dict(line, sub_account_name=sub) if line["account_code"] in {"6602", "6603"}
+                  else line for line in lines]
+        db.add(FinancialRulePreset(code=key, name=name, signal=signal, role=role, event=event,
+                                   lines=mapped, rationale=rationale, required_evidence=evidence,
+                                   source_note=SOURCE_ENTERPRISE, standard="enterprise", industries=[],
+                                   pack_version=PACK_VERSION, auto_apply="租赁" not in signal))
     # 旧安装已有历史模板时只补系统元数据，不覆盖展示过的分录文本。
     for code in AUTO_LEGACY:
-        if code in existing and existing[code].pack_version == PACK_VERSION:
+        if code in existing and existing[code].pack_version in {"2026.12.1", PACK_VERSION}:
             existing[code].auto_apply = True
     for code, name, signal, role, event, lines, rationale, evidence, industries in PACK_PRESETS:
         for standard in ("small", "enterprise"):

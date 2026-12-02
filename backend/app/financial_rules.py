@@ -27,10 +27,10 @@ def _compatible(account):
 from .financial_references import references, account_catalog, industry_account_pack, references_for_preset
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
-SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+SIGNALS = {"审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
 ROLES = {"buyer", "seller", "neutral"}
-NEUTRAL_SIGNALS = {"股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+NEUTRAL_SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 
 
 class FinancialRule(Base, TenantMixin):
@@ -248,7 +248,7 @@ def _industry(company: models.CompanyInfo | None) -> str:
 
 # CW 业务明细建议，非强制科目。仅补齐旧报表已支持的父科目。
 DETAIL_PACKS = {
-    "general": {"6602": "办公费 通讯费 差旅费 租赁费", "6603": "手续费 利息支出 利息收入"},
+    "general": {"6602": "办公费 邮电通讯费 差旅费 租赁费 水电费 车辆费用 业务招待费 审计费 咨询费", "6603": "银行手续费 利息支出 利息收入"},
     "manufacturing": {"5001": "直接材料 直接人工 燃料和动力 制造费用",
                       "5101": "车间折旧费 车间水电费 车间管理人员薪酬"},
     "trade": {"1405": "外购商品", "6601": "广告费 展览费 包装费"},
@@ -274,7 +274,7 @@ def _detail_plan(db, lock=False):
                           "已设置" if name in existing else "可补齐")
                 rows.append(dict(parent_id=parent.id if parent else None, code=code,
                                  parent=CW_CHART[code][0], name=name, status=status))
-    return dict(version="2026.12.1", tenant=tenant, industry=industry, standard=_standard(company), rows=rows)
+    return dict(version="2026.12.2", tenant=tenant, industry=industry, standard=_standard(company), rows=rows)
 
 
 @router.get("/detail-pack", dependencies=[Depends(_admin)])
@@ -386,7 +386,7 @@ def list_rule_packs(db: Session = Depends(get_db)):
             (line["account_code"], line["sub_account_name"]) in active_subs)
             for line in row.lines)
     return {"standard": standard, "industry": industry,
-            "pack_version": "2026.12.1", "rules": [
+            "pack_version": "2026.12.2", "rules": [
                 {"code": row.code, "name": row.name, "signal": row.signal,
                  "role": row.role, "event": row.event, "lines": row.lines,
                  "rationale": row.rationale,
@@ -534,7 +534,7 @@ def preview_rule(rule_id: int, db: Session = Depends(get_db)):
 
 class DocumentPreviewIn(BaseModel):
     document_id: int = Field(gt=0)
-    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成", "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "银行利息已入账", "材料已验收且已付款", "材料已验收尚未付款", "商品已验收且已付款", "商品已验收尚未付款", "银行回单业务已核实", "退款或红冲"] = "未说明"
+    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "管理差旅报销", "公务用车报销", "业务招待报销", "服务已经完成", "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "银行利息已入账", "材料已验收且已付款", "材料已验收尚未付款", "商品已验收且已付款", "商品已验收尚未付款", "银行回单业务已核实", "退款或红冲"] = "未说明"
 
 
 @router.post("/document-preview")
