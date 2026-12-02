@@ -1,0 +1,119 @@
+"""可选模型科目建议。模型只返回候选；账务数据始终由 CW 校验和人工确认。"""
+
+import json
+from dataclasses import dataclass
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener
+
+from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import models
+from .config import is_saas
+from .intake_grouping import field
+from .intake_models import IntakeDocument
+from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
+from .tenant import get_current_tenant
+
+
+@dataclass(frozen=True)
+class AccountSuggestion:
+    account_id: int
+    account_code: str
+    account_name: str
+    reason: str
+    confidence: float | None
+
+
+def _ask_model(base_url: str, model: str, api_key: str, description: str,
+               context: str, allowed_accounts: list[dict]) -> dict | None:
+    payload = {
+        "model": model,
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": (
+                "你是会计科目候选助手。仅从给定科目中选择一个 account_id。"
+                "只返回 JSON 对象，包含 account_id、reason、confidence。"
+                "不得生成分录、金额、税额或凭证。资料不足时返回 account_id=null。")},
+            {"role": "user", "content": json.dumps({
+                "description": description[:500],
+                "business_context": context[:500],
+                "allowed_accounts": allowed_accounts,
+            }, ensure_ascii=False)},
+        ],
+    }
+    request = Request(
+        base_url.rstrip("/") + "/v1/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode(),
+        headers={"Authorization": "Bearer " + api_key,
+                 "Content-Type": "application/json"},
+        method="POST",
+    )
+    with build_opener(_NoRedirect()).open(request, timeout=8) as response:
+        raw = response.read(16_385)
+    if len(raw) > 16_384:
+        return None
+    response_data = json.loads(raw)
+    content = response_data["choices"][0]["message"]["content"]
+    return json.loads(content) if isinstance(content, str) else None
+
+
+def suggest_account(db: Session, document_id: int,
+                    business_context: str = "") -> AccountSuggestion | None:
+    """返回当前账套的启用科目候选；网络或模型异常交回人工处理。"""
+    tenant_id = get_current_tenant()
+    if tenant_id is None and is_saas():
+        raise HTTPException(status_code=400, detail="请先选择账套")
+    tenant_id = tenant_id or 1
+    document = db.scalar(select(IntakeDocument).where(
+        IntakeDocument.id == document_id,
+        IntakeDocument.tenant_id == tenant_id,
+    ))
+    if document is None:
+        raise HTTPException(status_code=404, detail="收集资料不存在")
+    configuration = db.scalar(select(LlmSettings).where(
+        LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
+    if (not configuration or not configuration.enabled or not configuration.encrypted_api_key
+            or not configuration.model.strip()):
+        return None
+    description = (field(document, "description") or field(document, "item_summary")
+                   or field(document, "seller_name"))
+    if not description:
+        return None
+    accounts = db.scalars(select(models.Account).where(
+        models.Account.tenant_id == tenant_id,
+        models.Account.is_active.is_(True)).order_by(models.Account.code)).all()
+    if not accounts:
+        return None
+    allowed = [{"account_id": account.id, "code": account.code, "name": account.name}
+               for account in accounts]
+    try:
+        if not _public_gateway(configuration.base_url):
+            return None
+        api_key = _fernet().decrypt(configuration.encrypted_api_key.encode()).decode()
+        output = _ask_model(configuration.base_url, configuration.model, api_key,
+                            description, business_context, allowed)
+    except (HTTPError, URLError, TimeoutError, ValueError, KeyError, IndexError,
+            TypeError, InvalidToken, HTTPException, OSError):
+        return None
+    if not isinstance(output, dict):
+        return None
+    account_id = output.get("account_id")
+    if isinstance(account_id, bool) or not isinstance(account_id, int):
+        return None
+    account = next((item for item in accounts if item.id == account_id), None)
+    if account is None:
+        return None
+    reason = output.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    confidence = output.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (float, int)):
+        confidence = None
+    elif not 0 <= confidence <= 1:
+        confidence = None
+    return AccountSuggestion(account.id, account.code, account.name,
+                             reason.strip()[:500], confidence)

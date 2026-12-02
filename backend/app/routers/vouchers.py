@@ -8,6 +8,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
+from ..intake_guard import ensure_postable
 from .. import models, schemas, subaccounts_svc, auth_svc, workflow_svc
 from ..auth_mw import current_user
 from ..tenant import tenant_get
@@ -342,6 +343,8 @@ def update_voucher(
         raise HTTPException(status_code=404, detail="凭证不存在")
     _validate_accounts(db, payload)
     _validate_customer(db, payload.customer_id)
+    if payload.status == "posted":
+        ensure_postable(db, voucher, payload)
 
     voucher.voucher_no = payload.voucher_no or voucher.voucher_no
     voucher.voucher_date = payload.voucher_date
@@ -369,6 +372,7 @@ def submit_voucher(voucher_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="凭证已过账,无需审批")
     if voucher.workflow_instance_id:
         raise HTTPException(status_code=400, detail="该凭证已提交审批")
+    ensure_postable(db, voucher)
     definition = workflow_svc.active_definition(db, "voucher")
     if definition is None or not definition.steps:
         raise HTTPException(status_code=400, detail="未配置「记账凭证(大额)」审批流程,请先在审批流程页新建并启用")

@@ -32,4 +32,16 @@ class IntakeDocument(Base, TenantMixin):
     extracted_fields: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     warnings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     voucher_id: Mapped[int | None] = mapped_column(ForeignKey("vouchers.id", ondelete="SET NULL"), nullable=True)
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("intake_batches.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+
+
+class IntakeBatch(Base, TenantMixin):
+    __tablename__ = "intake_batches"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_intake_batch_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="open", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -4,6 +4,7 @@ from sqlalchemy import select, or_, func, delete
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
+from ..intake_guard import ensure_postable
 from .. import models, schemas, workflow_svc
 from ..schemas_read import ApproverCheckOut, WorkflowMetaOut
 from ..tenant import tenant_get
@@ -245,6 +246,7 @@ def _on_approved(db: Session, inst: models.WorkflowInstance) -> None:
     elif inst.biz_type == "voucher":
         v = tenant_get(db, models.Voucher, inst.biz_id)
         if v and v.workflow_instance_id == inst.id:
+            ensure_postable(db, v)
             v.status = "posted"     # 过账入账,进入报表与账簿
 
 

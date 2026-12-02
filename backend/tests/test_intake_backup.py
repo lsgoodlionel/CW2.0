@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 from app import models
 from app.config import settings
 from app.database import Base
-from app.intake_models import IntakeDocument
+from app.intake_models import IntakeBatch, IntakeDocument
+from app.intake_guard import IntakePostingReview
 from app.routers import data_io
 from app.tenant import install_tenant_isolation, set_current_tenant
 
@@ -41,12 +42,16 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                                          status="draft")
                 db.add(voucher)
                 db.flush()
+                batch = IntakeBatch(idempotency_key="backup-batch", status="finished")
+                db.add(batch)
+                db.flush()
                 db.add(IntakeDocument(
                     sha256=sha256(original).hexdigest(), original_name="original.xml",
                     stored_path=str(source_path), mime_type="application/xml",
                     size_bytes=len(original), status="assigned", document_type="invoice",
                     extracted_fields={"invoice_no": {"value": "12345678"}},
-                    warnings=[], voucher_id=voucher.id))
+                    warnings=[], voucher_id=voucher.id, batch_id=batch.id))
+                db.add(IntakePostingReview(voucher_id=voucher.id, fingerprint="a" * 64))
                 db.commit()
                 set_current_tenant(2)
                 other = IntakeDocument(
@@ -61,6 +66,8 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
                     assert len(payload["intake_documents"]) == 1
+                    assert len(payload["intake_batches"]) == 1
+                    assert len(payload["intake_posting_reviews"]) == 1
                     assert zf.read(payload["intake_documents"][0]["archive_name"]) == original
                     data_io._restore(db, zf, payload)
                 restored = db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 1))
@@ -69,6 +76,26 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 assert restored.extracted_fields["invoice_no"]["value"] == "12345678"
                 assert restored.voucher_id is not None
                 assert db.get(models.Voucher, restored.voucher_id).voucher_no == "记-202612-001"
+                assert db.get(IntakeBatch, restored.batch_id).idempotency_key == "backup-batch"
+                review = db.scalar(select(IntakePostingReview))
+                assert review is not None
+                assert review.voucher_id == restored.voucher_id
+                assert review.fingerprint == ""
+                assert review.reviewer_id is None
+                assert review.reviewed_at is None
+                # 旧版备份没有批次和智能制证复核记录，旧文件仍可恢复。
+                legacy_payload = dict(payload)
+                legacy_payload["version"] = 25
+                legacy_payload.pop("intake_batches", None)
+                legacy_payload.pop("intake_posting_reviews", None)
+                legacy_payload["intake_documents"] = [
+                    {key: value for key, value in entry.items() if key != "batch_ref"}
+                    for entry in payload["intake_documents"]
+                ]
+                with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
+                    data_io._restore(db, zf, legacy_payload)
+                legacy_document = db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 1))
+                assert legacy_document is not None and legacy_document.batch_id is None
                 set_current_tenant(2)
                 assert db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 2)).id == other.id
         finally:

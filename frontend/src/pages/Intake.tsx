@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Col, Empty, List, Modal, Row, Space, Tag, Typography, Upload, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Col, Empty, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { http } from '../api'
 
@@ -12,6 +12,15 @@ interface CollectedDocument {
   warnings: string[]
   duplicate: boolean
   voucher_id: number | null
+  batch_id: number | null
+}
+
+interface AccountSuggestion {
+  account_id: number
+  account_code: string
+  account_name: string
+  reason: string
+  confidence: number | null
 }
 
 interface Candidate {
@@ -27,6 +36,17 @@ interface GroupPreview {
   reasons: string[]
   warnings: string[]
   candidates: Candidate[]
+}
+
+interface IntakeBatch {
+  id: number
+  status: 'open' | 'finished'
+  created_at: string
+  finished_at: string | null
+  document_ids: number[]
+  total: number
+  assigned: number
+  needs_review: number
 }
 
 const statusLabel: Record<string, string> = {
@@ -55,12 +75,23 @@ export default function Intake() {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [groups, setGroups] = useState<GroupPreview[]>([])
+  const [batches, setBatches] = useState<IntakeBatch[]>([])
+  const [batchId, setBatchId] = useState<number | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
+  const [suggestion, setSuggestion] = useState<AccountSuggestion | null>(null)
 
   const loadDocuments = useCallback(async () => {
     setLoading(true)
     try {
-      const { data } = await http.get<CollectedDocument[] | { items: CollectedDocument[] }>('/intake/documents')
+      const [{ data }, { data: batchData }] = await Promise.all([
+        http.get<CollectedDocument[] | { items: CollectedDocument[] }>('/intake/documents'),
+        http.get<IntakeBatch[]>('/intake/batches'),
+      ])
       setDocuments(Array.isArray(data) ? data : data.items)
+      setBatches(batchData)
+      setBatchId((current) => current !== null && batchData.some((batch) => batch.id === current)
+        ? current : null)
     } finally {
       setLoading(false)
     }
@@ -73,17 +104,61 @@ export default function Intake() {
     try {
       const body = new FormData()
       body.append('file', file)
-      const { data } = await http.post<CollectedDocument>('/intake/documents', body, { timeout: 120000 })
-      message.success(data.duplicate ? `${file.name} 已存在` : `${file.name} 已收集`)
+      const { data } = await http.post<CollectedDocument>('/intake/documents', body, {
+        timeout: 120000,
+        params: batchId === null ? undefined : { batch_id: batchId },
+      })
+      const duplicateInAnotherScope = data.duplicate && batchId !== null && !activeBatch?.document_ids.includes(data.id)
+      if (duplicateInAnotherScope) {
+        message.info(`${file.name} 已存在，未重复加入当前批次；可在全部文件中查看`)
+      } else {
+        message.success(data.duplicate ? `${file.name} 已存在` : `${file.name} 已收集`)
+      }
       await loadDocuments()
-      setSelectedId(data.id)
-      setSelectedIds((ids) => ids.includes(data.id) ? ids : [...ids, data.id])
+      if (!duplicateInAnotherScope) {
+        setSelectedId(data.id)
+        setSelectedIds((ids) => ids.includes(data.id) ? ids : [...ids, data.id])
+      }
     } finally {
       setUploading(false)
     }
   }
 
-  const selected = documents.find((item) => item.id === selectedId) || documents[0]
+  const activeBatch = batches.find((batch) => batch.id === batchId)
+  const visibleDocuments = activeBatch
+    ? documents.filter((document) => activeBatch.document_ids.includes(document.id))
+    : documents
+  const selected = visibleDocuments.find((item) => item.id === selectedId) || visibleDocuments[0]
+
+  const createNewBatch = async () => {
+    setBatchBusy(true)
+    try {
+      const { data } = await http.post<IntakeBatch>('/intake/batches', {
+        idempotency_key: crypto.randomUUID(),
+      })
+      await loadDocuments()
+      setBatchId(data.id)
+      setSelectedId(null)
+      setSelectedIds([])
+      setGroups([])
+      setSuggestion(null)
+      message.success('收集批次已创建')
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
+  const closeBatch = async () => {
+    if (!activeBatch) return
+    setBatchBusy(true)
+    try {
+      await http.post(`/intake/batches/${activeBatch.id}/finish`)
+      await loadDocuments()
+      message.success('收集批次已结束，可继续查看处理进度')
+    } finally {
+      setBatchBusy(false)
+    }
+  }
 
   const previewDocument = async (id: number) => {
     const response = await http.get(`/intake/documents/${id}/preview`, { responseType: 'blob' })
@@ -95,6 +170,18 @@ export default function Intake() {
   const previewGroups = async () => {
     const { data } = await http.post<GroupPreview[]>('/intake/groups/preview', { document_ids: selectedIds })
     setGroups(data)
+  }
+
+  const suggestAccount = async (documentId: number) => {
+    setSuggesting(true)
+    setSuggestion(null)
+    try {
+      const { data } = await http.post<AccountSuggestion | { status: string }>(`/intake/documents/${documentId}/account-suggestion`)
+      if ('account_id' in data) setSuggestion(data)
+      else message.info('当前没有可靠的科目候选，请人工核对或检查管理员模型配置')
+    } finally {
+      setSuggesting(false)
+    }
   }
 
   const attachGroup = (group: GroupPreview, candidate: Candidate) => {
@@ -118,22 +205,37 @@ export default function Intake() {
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
         <Typography.Paragraph type="secondary">上传发票、订单或付款材料，识别后核对票面信息与归属。文件和识别结果会保留在当前账套。</Typography.Paragraph>
+        <Space wrap style={{ marginBottom: 16 }}>
+          <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
+            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null) }}
+            options={[{ value: 'all', label: '全部文件（含旧资料）' }, ...batches.map((batch) => ({
+              value: batch.id,
+              label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
+            }))]} />
+          <Button onClick={() => void createNewBatch()} loading={batchBusy}>新建收集批次</Button>
+          {activeBatch?.status === 'open' && <Button onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
+        </Space>
+        {activeBatch && <div style={{ maxWidth: 520, marginBottom: 16 }}>
+          <Typography.Text>批次 #{activeBatch.id}：已归属 {activeBatch.assigned} / {activeBatch.total}，待核对 {activeBatch.needs_review}</Typography.Text>
+          <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
+        </div>}
         <Space>
           <Upload multiple showUploadList={false} accept=".pdf,.ofd,.xml,.png,.jpg,.jpeg"
             customRequest={({ file, onSuccess, onError }) => {
               void uploadFile(file as File).then(() => onSuccess?.({})).catch((error) => onError?.(error))
             }}>
-            <Button type="primary" icon={<InboxOutlined />} loading={uploading}>收集文件</Button>
+            <Button type="primary" icon={<InboxOutlined />} loading={uploading}
+              disabled={activeBatch?.status === 'finished'}>收集文件</Button>
           </Upload>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>查看归组建议（{selectedIds.length}）</Button>
         </Space>
       </Card>
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={10}><Card title={`已收集文件（${documents.length}）`} loading={loading}>
-          <List dataSource={documents} locale={{ emptyText: <Empty description="上传文件后在这里核对" /> }}
+        <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
+          <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
             renderItem={(item) => (
-              <List.Item onClick={() => setSelectedId(item.id)} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
+              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null) }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
                 {!item.voucher_id && <Checkbox checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
                 <List.Item.Meta title={item.original_name} description={
@@ -151,6 +253,9 @@ export default function Intake() {
           {selected ? <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Text strong>{selected.original_name}</Typography.Text>
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
+            <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>请求模型科目候选</Button>
+            {suggestion && <Alert type="info" showIcon message={`候选科目：${suggestion.account_code} ${suggestion.account_name}`}
+              description={`${suggestion.reason}${suggestion.confidence == null ? '' : ` · 模型置信度 ${Math.round(suggestion.confidence * 100)}%`}。请结合业务事实核对后再制证。`} />}
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}

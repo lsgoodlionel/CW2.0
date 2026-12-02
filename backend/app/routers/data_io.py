@@ -21,17 +21,18 @@ from ..database import get_db
 from ..config import settings
 from .. import models
 from .. import llm_settings
-from ..intake_models import IntakeDocument
+from ..intake_models import IntakeBatch, IntakeDocument
+from ..intake_guard import IntakePostingReview
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 25
+EXPORT_VERSION = 26
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25}
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}
 
 
 def _json_safe(v):
@@ -361,6 +362,13 @@ def build_backup_zip(db: Session) -> bytes:
         if src.exists():
             file_map.append((arc_name, src))
 
+    payload["intake_batches"] = [
+        {"id": batch.id, "tenant_ref": batch.tenant_id,
+         "idempotency_key": batch.idempotency_key, "status": batch.status,
+         "created_at": _json_safe(batch.created_at),
+         "finished_at": _json_safe(batch.finished_at)}
+        for batch in db.scalars(select(IntakeBatch).order_by(IntakeBatch.id)).all()
+    ]
     payload["intake_documents"] = []
     for document in db.scalars(select(IntakeDocument).order_by(IntakeDocument.id)).all():
         src = Path(document.stored_path)
@@ -373,9 +381,18 @@ def build_backup_zip(db: Session) -> bytes:
             "mime_type": document.mime_type, "size_bytes": document.size_bytes,
             "status": document.status, "document_type": document.document_type,
             "extracted_fields": document.extracted_fields, "warnings": document.warnings,
-            "voucher_ref": document.voucher_id, "created_at": _json_safe(document.created_at),
+            "voucher_ref": document.voucher_id, "batch_ref": document.batch_id,
+            "created_at": _json_safe(document.created_at),
         })
         file_map.append((arc_name, src))
+
+    # 留存智能制证来源标记；恢复时主键与原件路径可能变化，旧指纹不得重新授权过账。
+    payload["intake_posting_reviews"] = [
+        {"tenant_ref": review.tenant_id, "voucher_ref": review.voucher_id,
+         "fingerprint": review.fingerprint, "reviewer_id": review.reviewer_id,
+         "reviewed_at": _json_safe(review.reviewed_at)}
+        for review in db.scalars(select(IntakePostingReview).order_by(IntakePostingReview.id)).all()
+    ]
 
     payload["archive_exports"] = []
     for record in db.scalars(select(models.ArchiveExportRecord).order_by(models.ArchiveExportRecord.id)).all():
@@ -498,7 +515,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.VoucherLink))
     db.execute(delete(models.VoucherEntry))
     db.execute(delete(models.Attachment))
+    db.execute(delete(IntakePostingReview))
     db.execute(delete(IntakeDocument))
+    db.execute(delete(IntakeBatch))
     db.execute(delete(models.ContractVoucherLink))
     db.execute(delete(models.ExpenseItem))
     db.execute(delete(models.ExpenseApplicationItem))
@@ -1087,6 +1106,20 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             size_bytes=att.get("size_bytes", 0)))
         attachment_count += 1
 
+    ref_to_intake_batch: dict[int, IntakeBatch] = {}
+    for entry in payload.get("intake_batches", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        if target_tid is None:
+            raise ValueError("收集批次所属账套不存在")
+        batch = IntakeBatch(
+            tenant_id=target_tid, idempotency_key=entry["idempotency_key"],
+            status=entry.get("status", "open"),
+            created_at=_dt(entry.get("created_at")),
+            finished_at=_dt(entry.get("finished_at")) if entry.get("finished_at") else None)
+        db.add(batch)
+        db.flush()
+        ref_to_intake_batch[entry["id"]] = batch
+
     for entry, content in intake_files:
         target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
         if target_tid is None:
@@ -1095,6 +1128,10 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         voucher = ref_to_voucher.get(voucher_ref) if voucher_ref is not None else None
         if voucher_ref is not None and voucher is None:
             raise ValueError("收集原件关联凭证不存在")
+        batch_ref = entry.get("batch_ref")
+        batch = ref_to_intake_batch.get(batch_ref) if batch_ref is not None else None
+        if batch_ref is not None and batch is None:
+            raise ValueError("收集原件关联批次不存在")
         target_dir = upload_root / "intake" / str(target_tid)
         target_dir.mkdir(parents=True, exist_ok=True)
         suffix = Path(entry.get("original_name", "")).suffix
@@ -1109,7 +1146,19 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             extracted_fields=entry.get("extracted_fields") or {},
             warnings=entry.get("warnings") or [],
             voucher_id=voucher.id if voucher else None,
+            batch_id=batch.id if batch else None,
             created_at=_dt(entry.get("created_at"))))
+
+    # 智能制证的来源标记必须保留，否则恢复后的凭证会绕过人工复核。
+    # 原件和凭证 ID 已重映射，旧 fingerprint/reviewer/timestamp 一律作废。
+    for entry in payload.get("intake_posting_reviews", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        voucher = ref_to_voucher.get(entry.get("voucher_ref"))
+        if target_tid is None or voucher is None or voucher.tenant_id != target_tid:
+            raise ValueError("智能制证复核记录关联账套或凭证不存在")
+        db.add(IntakePostingReview(
+            tenant_id=target_tid, voucher_id=voucher.id,
+            fingerprint="", reviewer_id=None, reviewed_at=None))
 
     # 归档包与编号须一并恢复，确保档案编号可反查原始导出内容。
     import hashlib

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from . import attach_svc, models, schemas
 from .intake_models import IntakeDocument
+from .intake_guard import IntakePostingReview
 from .tenant import get_current_tenant, tenant_get
 from .voucher_attachments import dump_required_attachment_kinds
 from .routers.vouchers import _build_entries, _next_voucher_no, _validate_accounts, _validate_customer
@@ -109,6 +110,8 @@ def create_draft(db: Session, document_ids: list[int],
     _build_entries(db, voucher, payload)
     db.add(voucher)
     db.flush()
+    db.add(IntakePostingReview(tenant_id=get_current_tenant() or 1,
+                               voucher_id=voucher.id, fingerprint=""))
     _attach(db, documents, voucher)
     db.commit()
     db.refresh(voucher)

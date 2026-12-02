@@ -9,15 +9,18 @@ from sqlalchemy.orm import Session
 
 from . import auth_svc
 from .auth_mw import current_user
-from .config import settings
+from .config import is_saas, settings
 from .database import get_db
-from .intake_models import IntakeDocument
+from .intake_models import IntakeBatch, IntakeDocument
 from .intake_service import ingest
 from .intake_grouping import group_documents
 from .intake_matching import find_target_candidates
 from .intake_vouchers import attach_to_voucher, create_draft
+from .intake_batch import create_batch, add_document, finish_batch, batch_status, list_batches
+from .intake_llm import suggest_account
+from .intake_guard import review_voucher
 from .schemas import VoucherCreate
-from .tenant import tenant_get
+from .tenant import get_current_tenant, tenant_get
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 
@@ -34,11 +37,29 @@ class DraftSelection(DocumentSelection):
     voucher: VoucherCreate
 
 
+class BatchCreate(BaseModel):
+    idempotency_key: str | None = None
+
+
 def _guard(user, action: str) -> None:
     if user is None or getattr(user, "is_super_admin", False):
         return
     if not auth_svc.user_has(user, "voucher", action):
         raise HTTPException(status_code=403, detail="无权操作智能收集资料")
+
+
+def _tenant_id() -> int:
+    tenant_id = get_current_tenant()
+    if tenant_id is None and is_saas():
+        raise HTTPException(status_code=400, detail="请先选择账套")
+    return tenant_id or 1
+
+
+def _document(db: Session, document_id: int) -> IntakeDocument:
+    document = tenant_get(db, IntakeDocument, document_id)
+    if document is None or document.tenant_id != _tenant_id():
+        raise HTTPException(status_code=404, detail="收集资料不存在")
+    return document
 
 
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
@@ -47,13 +68,21 @@ def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
         "document_type": document.document_type, "original_name": document.original_name,
         "extracted_fields": document.extracted_fields, "warnings": document.warnings,
         "duplicate": duplicate, "voucher_id": document.voucher_id,
+        "batch_id": document.batch_id,
     }
 
 
 @router.post("/documents", status_code=201)
-async def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db),
+async def upload_document(file: UploadFile = File(...), batch_id: int | None = None,
+                          db: Session = Depends(get_db),
                           user=Depends(current_user)):
     _guard(user, "create")
+    if batch_id is not None:
+        batch = tenant_get(db, IntakeBatch, batch_id)
+        if batch is None or batch.tenant_id != _tenant_id():
+            raise HTTPException(status_code=404, detail="收集批次不存在")
+        if batch.status != "open":
+            raise HTTPException(status_code=409, detail="收集批次已结束")
     content = await file.read(settings.max_upload_bytes + 1)
     if len(content) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="文件超过大小上限")
@@ -63,16 +92,45 @@ async def upload_document(file: UploadFile = File(...), db: Session = Depends(ge
         document, duplicate = ingest(db, content, file.filename or "document")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if batch_id is not None and not duplicate:
+        add_document(db, batch_id, document.id)
     return _out(document, duplicate)
+
+
+@router.post("/batches", status_code=201)
+def new_batch(payload: BatchCreate, db: Session = Depends(get_db),
+              user=Depends(current_user)):
+    _guard(user, "create")
+    batch = create_batch(db, payload.idempotency_key)
+    return batch_status(db, batch.id)
+
+
+@router.get("/batches")
+def get_batches(db: Session = Depends(get_db), user=Depends(current_user)):
+    _guard(user, "view")
+    return list_batches(db)
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(batch_id: int, db: Session = Depends(get_db),
+              user=Depends(current_user)):
+    _guard(user, "view")
+    return batch_status(db, batch_id)
+
+
+@router.post("/batches/{batch_id}/finish")
+def close_batch(batch_id: int, db: Session = Depends(get_db),
+                user=Depends(current_user)):
+    _guard(user, "create")
+    finish_batch(db, batch_id)
+    return batch_status(db, batch_id)
 
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: int, db: Session = Depends(get_db),
                  user=Depends(current_user)):
     _guard(user, "view")
-    document = tenant_get(db, IntakeDocument, document_id)
-    if document is None:
-        raise HTTPException(status_code=404, detail="收集资料不存在")
+    document = _document(db, document_id)
     return _out(document)
 
 
@@ -80,9 +138,7 @@ def get_document(document_id: int, db: Session = Depends(get_db),
 def preview_document(document_id: int, db: Session = Depends(get_db),
                      user=Depends(current_user)):
     _guard(user, "view")
-    document = tenant_get(db, IntakeDocument, document_id)
-    if document is None:
-        raise HTTPException(status_code=404, detail="收集资料不存在")
+    document = _document(db, document_id)
     path = Path(document.stored_path)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="原件不存在")
@@ -93,7 +149,8 @@ def preview_document(document_id: int, db: Session = Depends(get_db),
 @router.get("/documents")
 def list_documents(db: Session = Depends(get_db), user=Depends(current_user)):
     _guard(user, "view")
-    documents = db.scalars(select(IntakeDocument).order_by(
+    documents = db.scalars(select(IntakeDocument).where(
+        IntakeDocument.tenant_id == _tenant_id()).order_by(
         IntakeDocument.created_at.desc(), IntakeDocument.id.desc()).limit(100)).all()
     return [_out(document) for document in documents]
 
@@ -128,3 +185,19 @@ def confirm_draft(payload: DraftSelection, db: Session = Depends(get_db),
     _guard(user, "create")
     voucher = create_draft(db, payload.document_ids, payload.voucher)
     return {"voucher_id": voucher.id, "status": voucher.status}
+
+
+@router.post("/documents/{document_id}/account-suggestion")
+def account_suggestion(document_id: int, db: Session = Depends(get_db),
+                       user=Depends(current_user)):
+    _guard(user, "view")
+    suggestion = suggest_account(db, document_id)
+    return suggestion.__dict__ if suggestion else {"status": "needs_review"}
+
+
+@router.post("/vouchers/{voucher_id}/review")
+def confirm_voucher_review(voucher_id: int, db: Session = Depends(get_db),
+                           user=Depends(current_user)):
+    _guard(user, "edit")
+    review = review_voucher(db, voucher_id, getattr(user, "id", None))
+    return {"voucher_id": review.voucher_id, "reviewed_at": review.reviewed_at}
