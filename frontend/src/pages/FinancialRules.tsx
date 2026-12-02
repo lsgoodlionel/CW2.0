@@ -5,8 +5,8 @@ import { http, Account } from '../api'
 type Line = { side: 'debit' | 'credit'; account_code: string; amount_basis: 'manual' | 'net' | 'tax' | 'gross'; note?: string }
 type Rule = { id: number; name: string; version: number; status: string; signal: string; role: string; event: string; lines: Line[]; rationale: string }
 type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string }
-const signals = ['银行账户管理费', '银行手续费', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品']
-const events = [{ value: 'invoice_only', label: '仅取得发票' }, { value: 'payment_confirmed', label: '已核实付款' }, { value: 'unpaid', label: '尚未付款' }, { value: 'reimbursement', label: '费用报销' }, { value: 'service_fulfilled', label: '服务已履约' }]
+const signals = ['银行账户管理费', '银行手续费', '银行利息', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品']
+const events = [{ value: 'invoice_only', label: '仅取得发票' }, { value: 'payment_confirmed', label: '已核实付款' }, { value: 'unpaid', label: '尚未付款' }, { value: 'reimbursement', label: '费用报销' }, { value: 'service_fulfilled', label: '服务已履约' }, { value: 'advance_fulfilled', label: '预收服务已履约' }, { value: 'bank_interest_received', label: '银行利息已入账' }]
 const statusLabel: Record<string, string> = { draft: '待审批', approved: '已批准', retired: '已停用' }
 
 export default function FinancialRules() {
@@ -38,8 +38,16 @@ export default function FinancialRules() {
     })
   }
   const retire = async (rule: Rule) => { await http.post(`/financial-rules/${rule.id}/retire`); message.success('已停用，历史版本仍保留'); await refresh() }
+  const downloadFeedback = async () => {
+    const { data } = await http.get('/financial-rules/model-feedback/export')
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a'); link.href = url; link.download = 'cw2-model-feedback-aggregate.json'; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+    message.success('已下载当前账套脱敏汇总；发布为规则前仍须财务审批')
+  }
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
     <Alert type="warning" showIcon message="模板仅供逐行核对" description="批准后才参与当前账套科目建议；金额、税务和结算仍须核对原件，模板不会自动记账。科目编码使用当前账套配置，不能直接视为某套会计准则的官方编码。" />
+    <Card title="模型建议人工反馈"><Space direction="vertical"><span>智能收集页可记录采纳、修正或拒绝。此处导出受控标签与科目计数，供开发者总结；不含原始票据、姓名或税号，也不会自动发布财务规则。</span><Button onClick={() => void downloadFeedback()}>下载当前账套脱敏反馈包</Button></Space></Card>
     <Card title="新增财务规则版本">
       <Space direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
         <Select allowClear placeholder="从初始模板填入（仍需修改并审批）" style={{ width: 380 }} options={presets.map((p) => ({ value: p.code, label: p.name }))} onChange={(code?: string) => {
@@ -53,7 +61,7 @@ export default function FinancialRules() {
         <Space wrap>
           <Form.Item name="name" label="规则名称" rules={[{ required: true }]}><Input maxLength={100} placeholder="同名递增版本" /></Form.Item>
           <Form.Item name="signal" label="业务标签" rules={[{ required: true }]}><Select style={{ width: 170 }} options={signals.map((v) => ({ value: v, label: v }))} /></Form.Item>
-          <Form.Item name="role" label="本公司角色" rules={[{ required: true }]}><Select style={{ width: 120 }} options={[{ value: 'buyer', label: '购方' }, { value: 'seller', label: '销方' }]} /></Form.Item>
+          <Form.Item name="role" label="本公司角色" rules={[{ required: true }]}><Select style={{ width: 140 }} options={[{ value: 'buyer', label: '购方' }, { value: 'seller', label: '销方' }, { value: 'neutral', label: '银行收息' }]} /></Form.Item>
           <Form.Item name="event" label="业务事件" rules={[{ required: true }]}><Select style={{ width: 160 }} options={events} /></Form.Item>
         </Space>
         <Form.Item name="rationale" label="财务批准依据" rules={[{ required: true }]}><Input.TextArea rows={2} maxLength={500} /></Form.Item>
@@ -72,7 +80,7 @@ export default function FinancialRules() {
     </Card>
     <Card title="当前账套规则版本"><Table rowKey="id" dataSource={rules} pagination={{ pageSize: 10 }} columns={[
       { title: '名称', dataIndex: 'name' }, { title: '版本', dataIndex: 'version', render: (v: number) => `v${v}` },
-      { title: '标签', dataIndex: 'signal' }, { title: '角色', dataIndex: 'role', render: (v: string) => v === 'buyer' ? '购方' : '销方' },
+      { title: '标签', dataIndex: 'signal' }, { title: '角色', dataIndex: 'role', render: (v: string) => v === 'buyer' ? '购方' : v === 'seller' ? '销方' : '银行收息' },
       { title: '事件', dataIndex: 'event', render: (v: string) => events.find((e) => e.value === v)?.label || v },
       { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{statusLabel[v] || v}</Tag> },
       { title: '操作', render: (_: unknown, rule: Rule) => <Space><Button onClick={() => setPreview(rule)}>预览</Button>{rule.status === 'draft' && <Button onClick={() => confirmApproval(rule)}>批准</Button>}{rule.status === 'approved' && <Button danger onClick={() => Modal.confirm({ title: `停用 ${rule.name} v${rule.version}？`, content: '停用后不再参与科目建议；已保存的历史版本仍会保留。', onOk: () => retire(rule) })}>停用</Button>}</Space> },

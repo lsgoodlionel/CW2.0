@@ -11,13 +11,14 @@ from . import models, auth_svc
 from .database import Base, get_db
 from .intake_account_rules import Evidence, classify
 from .intake_models import IntakeDocument
+from .intake_feedback import feedback_bundle
 from .tenant import TenantMixin, get_current_tenant, tenant_get
 from .config import is_saas
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
-SIGNALS = {"银行账户管理费", "银行手续费", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品"}
-EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled"}
-ROLES = {"buyer", "seller"}
+SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品"}
+EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received"}
+ROLES = {"buyer", "seller", "neutral"}
 
 
 class FinancialRule(Base, TenantMixin):
@@ -67,7 +68,7 @@ class ApprovalIn(BaseModel):
 class RuleIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     signal: str
-    role: Literal["buyer", "seller"]
+    role: Literal["buyer", "seller", "neutral"]
     event: str
     lines: list[TemplateLine] = Field(min_length=2, max_length=8)
     rationale: str = Field(min_length=1, max_length=500)
@@ -95,8 +96,10 @@ def _out(rule: FinancialRule) -> dict:
 def _validate(db: Session, payload: RuleIn) -> None:
     if payload.signal not in SIGNALS or payload.event not in EVENTS:
         raise HTTPException(422, "业务标签或事件不受支持")
-    if payload.role == "seller" and payload.event != "service_fulfilled":
+    if payload.role == "seller" and payload.event not in {"service_fulfilled", "advance_fulfilled"}:
         raise HTTPException(422, "销售方仅可在已履约场景设模板")
+    if payload.role == "neutral" and (payload.signal, payload.event) != ("银行利息", "bank_interest_received"):
+        raise HTTPException(422, "中性角色仅可用于已核实的银行利息")
     if {line.side for line in payload.lines} != {"debit", "credit"}:
         raise HTTPException(422, "模板须同时有借方和贷方")
     codes = {line.account_code for line in payload.lines}
@@ -117,6 +120,12 @@ def list_presets(db: Session = Depends(get_db)):
         "code", "name", "signal", "role", "event", "lines", "rationale",
         "required_evidence", "source_note")}
         for row in db.scalars(select(FinancialRulePreset).order_by(FinancialRulePreset.code)).all()]
+
+
+@router.get("/model-feedback/export", dependencies=[Depends(_admin)])
+def export_model_feedback(db: Session = Depends(get_db)):
+    """管理员下载汇总反馈，供开发者改进内置规则；不含原件、原文和个人信息。"""
+    return feedback_bundle(db, _tenant())
 
 
 @router.post("", status_code=201, dependencies=[Depends(_admin)])
@@ -199,7 +208,7 @@ def preview_rule(rule_id: int, db: Session = Depends(get_db)):
 
 class DocumentPreviewIn(BaseModel):
     document_id: int = Field(gt=0)
-    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "退款或红冲"] = "未说明"
+    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成", "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "银行利息已入账", "退款或红冲"] = "未说明"
 
 
 @router.post("/document-preview")

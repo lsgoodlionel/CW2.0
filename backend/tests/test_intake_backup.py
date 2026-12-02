@@ -15,6 +15,7 @@ from app.config import settings
 from app.database import Base
 from app.intake_models import IntakeBatch, IntakeDocument
 from app.intake_guard import IntakePostingReview
+from app.intake_feedback import AccountSuggestionFeedback
 from app.financial_rules import FinancialRule
 from app.intake_group_models import IntakeBatchGroup
 from app.routers import data_io
@@ -138,6 +139,10 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                     extracted_fields={}, warnings=[], expense_claim_id=claim.id, batch_id=batch.id)
                 db.add(document)
                 db.flush()
+                db.add(AccountSuggestionFeedback(tenant_id=1, document_id=document.id,
+                    model_name="test-model", signals=["服务器租赁"], role="buyer", event="unpaid",
+                    suggested_account_code="6602", final_account_code="6602",
+                    status="accepted", review_note="财务核对过用途"))
                 db.add(IntakeBatchGroup(tenant_id=1, batch_id=batch.id,
                     member_key="test-member", document_ids=[document.id],
                     reasons=["测试关联"], warnings=[], status="needs_review", version=2))
@@ -151,11 +156,12 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 snapshot = data_io.build_backup_zip(db)
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
-                    assert payload["version"] == 27
+                    assert payload["version"] == 28
                     assert payload["intake_documents"][0]["claim_ref"] == claim.id
                     assert payload["intake_batch_groups"][0]["document_refs"] == [document.id]
                     assert payload["intake_batches"][0]["grouping_status"] == "completed"
                     assert len(payload["financial_rules"]) == 1
+                    assert len(payload["account_suggestion_feedback"]) == 1
                     data_io._restore(db, zf, payload)
                 restored_doc = db.scalar(select(IntakeDocument))
                 restored_rule = db.scalar(select(FinancialRule))
@@ -171,10 +177,13 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 restored_batch = db.scalar(select(IntakeBatch))
                 assert restored_batch.grouping_status == "completed"
                 assert restored_batch.grouping_attempts == 1
+                feedback = db.scalar(select(AccountSuggestionFeedback))
+                assert feedback.document_id == restored_doc.id and feedback.status == "accepted"
                 legacy = dict(payload)
                 legacy["version"] = 26
                 legacy.pop("financial_rules")
                 legacy.pop("intake_batch_groups")
+                legacy.pop("account_suggestion_feedback")
                 legacy["intake_batches"] = [{key: value for key, value in entry.items()
                     if not key.startswith("grouping_")} for entry in payload["intake_batches"]]
                 legacy["intake_documents"] = [{key: value for key, value in entry.items()
@@ -182,6 +191,7 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     data_io._restore(db, zf, legacy)
                 assert db.scalar(select(FinancialRule)) is None
+                assert db.scalar(select(AccountSuggestionFeedback)) is None
                 assert db.scalar(select(IntakeBatchGroup)) is None
                 assert db.scalar(select(IntakeBatch)).grouping_status == "queued"
                 assert db.scalar(select(IntakeDocument)).expense_claim_id is None

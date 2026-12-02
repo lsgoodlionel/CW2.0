@@ -10,6 +10,7 @@ from app.database import Base
 from app.intake_llm import suggest_account
 from app.intake_account_rules import classify, model_eligible
 from app.intake_models import IntakeDocument
+from app.intake_feedback import AccountSuggestionFeedback
 from app.llm_settings import LlmSettings
 from app.models import Account, CompanyInfo
 from app.tenant import set_current_tenant
@@ -57,6 +58,10 @@ def test_model_account_validation_and_fallback():
                 assert suggestion.account_id == active.id
                 assert suggestion.reason == "办公"
                 assert suggestion.source == "model"
+                assert suggestion.feedback_id is not None and suggestion.feedback_status == "pending"
+                logged = db.get(AccountSuggestionFeedback, suggestion.feedback_id)
+                assert logged.signals == ["办公租赁"] and logged.suggested_account_code == "6602"
+                assert "办公" not in logged.review_note
                 assert not hasattr(suggestion, "amount")
                 sent_signals = ask.call_args.args[3]
                 assert sent_signals == "办公租赁"

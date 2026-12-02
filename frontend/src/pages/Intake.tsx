@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Col, Empty, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
-import { http } from '../api'
+import { http, Account } from '../api'
 
 interface CollectedDocument {
   id: number
@@ -27,6 +27,8 @@ interface AccountSuggestion {
   business_event?: string
   party_role?: string
   warnings?: string[]
+  feedback_id?: number | null
+  feedback_status?: string | null
 }
 
 interface TemplatePreview {
@@ -94,17 +96,19 @@ const fieldLabels: Record<string, string> = {
 
 const contextOptions = [
   '未说明', '已经付款', '尚未付款', '费用报销', '服务已经完成',
-  '仅开票尚未履约', '银行手续费', '银行利息', '退款或红冲',
+  '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息',
+  '银行利息已入账', '退款或红冲',
 ]
 
 const eventLabels: Record<string, string> = {
   invoice_only: '票面资料，业务事实待核对', payment_confirmed: '经办人选择已付款',
   unpaid: '经办人选择尚未付款', reimbursement: '费用报销',
   service_fulfilled: '服务已完成', invoice_unfulfilled: '仅开票未履约',
+  advance_fulfilled: '预收服务已完成', bank_interest_received: '银行利息已入账',
   reversal: '退款或红冲', production_use: '生产用途',
 }
 
-const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', unknown: '待确认' }
+const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', neutral: '银行收息', unknown: '待确认' }
 
 function fieldText(value: unknown) {
   if (value == null || value === '') return <Typography.Text type="secondary">—</Typography.Text>
@@ -139,6 +143,12 @@ export default function Intake() {
   const [batchBusy, setBatchBusy] = useState(false)
   const [suggesting, setSuggesting] = useState(false)
   const [suggestion, setSuggestion] = useState<AccountSuggestion | null>(null)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [feedbackDecision, setFeedbackDecision] = useState<'accepted' | 'corrected' | 'rejected'>('accepted')
+  const [feedbackAccount, setFeedbackAccount] = useState<string | undefined>()
+  const [feedbackNote, setFeedbackNote] = useState('')
+  const [feedbackAccounts, setFeedbackAccounts] = useState<Account[]>([])
+  const [feedbackDone, setFeedbackDone] = useState(false)
   const [templatePreview, setTemplatePreview] = useState<TemplatePreview | null>(null)
   const [previewingTemplate, setPreviewingTemplate] = useState(false)
   const [businessContext, setBusinessContext] = useState('未说明')
@@ -247,6 +257,7 @@ export default function Intake() {
   const suggestAccount = async (documentId: number) => {
     setSuggesting(true)
     setSuggestion(null)
+    setFeedbackDone(false)
     try {
       const { data } = await http.post<AccountSuggestion | { status: string }>(
         `/intake/documents/${documentId}/account-suggestion`, { business_context: businessContext })
@@ -255,6 +266,29 @@ export default function Intake() {
     } finally {
       setSuggesting(false)
     }
+  }
+
+  const openFeedback = async () => {
+    const { data } = await http.get<Account[]>('/accounts')
+    setFeedbackAccounts(data.filter((account) => account.is_active))
+    setFeedbackDecision('accepted'); setFeedbackAccount(undefined); setFeedbackNote('')
+    setFeedbackOpen(true)
+  }
+
+  const saveFeedback = async () => {
+    if (!suggestion?.feedback_id || feedbackNote.trim().length < 3) {
+      message.error('请填写至少 3 字的审核依据'); return
+    }
+    if (feedbackDecision === 'corrected' && !feedbackAccount) {
+      message.error('请选择修正后的科目'); return
+    }
+    await http.post(`/intake/account-suggestions/${suggestion.feedback_id}/review`, {
+      decision: feedbackDecision,
+      final_account_code: feedbackDecision === 'corrected' ? feedbackAccount : undefined,
+      note: feedbackNote.trim(),
+    })
+    setFeedbackOpen(false); setFeedbackDone(true)
+    message.success('人工判断已记录；不会自动生成财务规则或凭证')
   }
 
   const previewTemplate = async (documentId: number) => {
@@ -392,6 +426,9 @@ export default function Intake() {
                 {suggestion.confidence != null && <span>模型自报置信度：{Math.round(suggestion.confidence * 100)}%（未经本账套样本校准）</span>}
                 {suggestion.warnings?.map((warning) => <span key={warning}>待核对：{warning}</span>)}
                 <span>请结合原件、结算事实和账套政策核对后制证。</span>
+                {suggestion.source === 'model' && suggestion.feedback_id &&
+                  (feedbackDone || suggestion.feedback_status !== 'pending' ? <Tag color="green">该模型建议已记录人工判断</Tag> :
+                    <Button size="small" onClick={() => void openFeedback()}>记录模型建议的人工判断</Button>)}
               </Space>} />}
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
@@ -433,6 +470,24 @@ export default function Intake() {
             value: claim.id,
             label: `${claim.claim_no} · ${claim.reason || '无事由'} · ${claim.total_amount} 元 · ${claimStatusLabel[claim.status] || claim.status}`,
           }))} />
+      </Modal>
+      <Modal title="审核模型科目建议" open={feedbackOpen} onCancel={() => setFeedbackOpen(false)}
+        onOk={() => void saveFeedback()} okText="保存人工判断">
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Alert type="warning" showIcon message="此判断只形成账套内反馈记录；生成财务规则仍须管理员核定完整借贷、税务和结算口径。" />
+          <Select value={feedbackDecision} onChange={setFeedbackDecision} options={[
+            { value: 'accepted', label: '采纳建议科目' },
+            { value: 'corrected', label: '改为其他科目' },
+            { value: 'rejected', label: '证据不足，拒绝建议' },
+          ]} />
+          {feedbackDecision === 'corrected' && <Select showSearch optionFilterProp="label"
+            placeholder="选择本账套启用科目" style={{ width: '100%' }} value={feedbackAccount}
+            onChange={setFeedbackAccount} options={feedbackAccounts.map((a) => ({
+              value: a.code, label: `${a.code} ${a.name}`,
+            }))} />}
+          <Input.TextArea rows={3} maxLength={300} value={feedbackNote} onChange={(e) => setFeedbackNote(e.target.value)}
+            placeholder="说明核对过的原件、业务用途或拒绝原因（请勿粘贴税号、姓名和票据原文）" />
+        </Space>
       </Modal>
     </Space>
   )

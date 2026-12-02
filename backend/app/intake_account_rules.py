@@ -24,6 +24,7 @@ class RuleCandidate:
 _SIGNALS = (
     ("银行账户管理费", ("账户管理费", "账户维护费")),
     ("银行手续费", ("转账手续费", "汇款手续费", "银行手续费")),
+    ("银行利息", ("银行利息", "存款利息", "结息")),
     ("服务器租赁", ("服务器租赁", "云服务器租赁", "主机租赁")),
     ("车辆租赁", ("车辆租赁", "汽车租赁")),
     ("通讯服务", ("通讯费", "通信费", "话费", "手机费", "宽带费")),
@@ -78,12 +79,14 @@ def _event(context: str) -> str:
         "费用报销": "reimbursement",
         "服务已完成": "service_fulfilled",
         "服务已经完成": "service_fulfilled",
+        "预收服务已经完成": "advance_fulfilled",
         "仅开票未履约": "invoice_unfulfilled",
         "仅开票尚未履约": "invoice_unfulfilled",
         "红字冲销": "reversal",
         "退款或红冲": "reversal",
         "银行手续费": "bank_fee_context",
         "银行利息": "bank_interest_context",
+        "银行利息已入账": "bank_interest_received",
         "生产用途": "production_use",
     }.get(value, "invoice_only")
 
@@ -98,6 +101,14 @@ def classify(document: IntakeDocument, company_name: str = "",
                     if any("".join(keyword.lower().split()) in compacted for keyword in keywords))
     role = _role(document, company_name, company_tax_id)
     event = _event(business_context)
+    if event == "bank_interest_received":
+        # 银行回单与人工确认的业务事实须同时具备；不从票面或利息字样自动认定收入。
+        if document.document_type != "payment":
+            return Evidence("unknown", event, signals,
+                            ("银行利息模板仅接受银行回单并要求人工核对入账事实",), True)
+        role = "neutral"
+        if "银行利息" not in signals:
+            signals = (*signals, "银行利息")
     if event == "reimbursement" and role == "unknown":
         role = "buyer"
     warnings: list[str] = []
@@ -105,6 +116,10 @@ def classify(document: IntakeDocument, company_name: str = "",
         warnings.append("票据中的本公司角色尚未核实")
     if event == "invoice_only":
         warnings.append("仅凭发票不能确认付款、履约或业务期间")
+    if event == "advance_fulfilled":
+        warnings.append("须核对原预收账款余额、合同履约证据及已计税额")
+    if event == "bank_interest_received":
+        warnings.append("须核对本次银行回单和利息收入明细")
     if event == "payment_confirmed":
         warnings.append("付款场景由经办人选择，仍须核对本次银行回单")
     if event == "production_use":

@@ -15,6 +15,7 @@ from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
 from .financial_rules import match_approved
 from .intake_models import IntakeDocument
+from .intake_feedback import record_model_suggestion
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
 from .tenant import get_current_tenant
 
@@ -30,6 +31,8 @@ class AccountSuggestion:
     business_event: str = "invoice_only"
     party_role: str = "unknown"
     warnings: tuple[str, ...] = ()
+    feedback_id: int | None = None
+    feedback_status: str | None = None
 
 
 def _ask_model(base_url: str, model: str, api_key: str, description: str,
@@ -167,7 +170,11 @@ def suggest_account(db: Session, document_id: int,
         confidence = None
     elif not 0 <= confidence <= 1:
         confidence = None
+    feedback = record_model_suggestion(db, tenant_id, document_id,
+                                       configuration.model.strip(), evidence.signals,
+                                       evidence.role, evidence.event, account.code)
     return AccountSuggestion(account.id, account.code, account.name,
                              reason.strip()[:500], confidence, "model", evidence.event,
                              evidence.role,
-                             evidence.warnings + ("模型给出的置信度未经本账套样本校准，仅供人工核对",))
+                             evidence.warnings + ("模型给出的置信度未经本账套样本校准，仅供人工核对",),
+                             feedback.id, feedback.status)

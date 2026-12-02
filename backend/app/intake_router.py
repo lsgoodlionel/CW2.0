@@ -20,6 +20,7 @@ from .intake_vouchers import attach_to_voucher, create_draft
 from .intake_claims import attach_to_claim
 from .intake_batch import create_batch, add_document, finish_batch, run_grouping_task, batch_status, list_batches
 from .intake_llm import suggest_account
+from .intake_feedback import FeedbackReviewIn, review_model_suggestion
 from .intake_guard import review_voucher
 from .intake_guard import IntakePostingReview
 from . import models
@@ -52,7 +53,8 @@ class BatchCreate(BaseModel):
 class AccountContext(BaseModel):
     business_context: Literal[
         "未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成",
-        "仅开票尚未履约", "银行手续费", "银行利息", "退款或红冲",
+        "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息",
+        "银行利息已入账", "退款或红冲",
     ] = "未说明"
 
 
@@ -239,6 +241,14 @@ def account_suggestion(document_id: int, payload: AccountContext | None = None,
     suggestion = suggest_account(db, document_id,
                                  payload.business_context if payload else "未说明")
     return suggestion.__dict__ if suggestion else {"status": "needs_review"}
+
+
+@router.post("/account-suggestions/{feedback_id}/review")
+def review_account_suggestion(feedback_id: int, payload: FeedbackReviewIn,
+                              db: Session = Depends(get_db), user=Depends(current_user)):
+    _guard(user, "edit")
+    return review_model_suggestion(db, _tenant_id(), feedback_id, payload,
+                                   getattr(user, "id", None))
 
 
 @router.post("/vouchers/{voucher_id}/review")

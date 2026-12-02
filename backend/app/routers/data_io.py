@@ -25,16 +25,17 @@ from .. import financial_rules
 from ..intake_models import IntakeBatch, IntakeDocument
 from ..intake_group_models import IntakeBatchGroup
 from ..intake_guard import IntakePostingReview
+from ..intake_feedback import AccountSuggestionFeedback
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 27
+EXPORT_VERSION = 28
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
 
 
 def _json_safe(v):
@@ -426,6 +427,19 @@ def build_backup_zip(db: Session) -> bytes:
         for review in db.scalars(select(IntakePostingReview).order_by(IntakePostingReview.id)).all()
     ]
 
+    payload["account_suggestion_feedback"] = [
+        {"tenant_ref": row.tenant_id, "document_ref": row.document_id,
+         "model_name": row.model_name, "signals": row.signals,
+         "role": row.role, "event": row.event,
+         "suggested_account_code": row.suggested_account_code,
+         "final_account_code": row.final_account_code, "status": row.status,
+         "review_note": row.review_note,
+         "created_at": _json_safe(row.created_at),
+         "reviewed_at": _json_safe(row.reviewed_at)}
+        for row in db.scalars(select(AccountSuggestionFeedback)
+                              .order_by(AccountSuggestionFeedback.id)).all()
+    ]
+
     payload["archive_exports"] = []
     for record in db.scalars(select(models.ArchiveExportRecord).order_by(models.ArchiveExportRecord.id)).all():
         src = Path(record.stored_path)
@@ -550,6 +564,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.VoucherEntry))
     db.execute(delete(models.Attachment))
     db.execute(delete(IntakePostingReview))
+    db.execute(delete(AccountSuggestionFeedback))
     db.execute(delete(IntakeBatchGroup))
     db.execute(delete(IntakeDocument))
     db.execute(delete(IntakeBatch))
@@ -1275,6 +1290,29 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         db.add(IntakePostingReview(
             tenant_id=target_tid, voucher_id=voucher.id,
             fingerprint="", reviewer_id=None, reviewed_at=None))
+
+    for entry in payload.get("account_suggestion_feedback", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        document = ref_to_intake_document.get(entry.get("document_ref"))
+        if (target_tid is None or document is None or document.tenant_id != target_tid
+                or entry.get("status") not in {"pending", "accepted", "corrected", "rejected"}
+                or not isinstance(entry.get("signals"), list)
+                or not set(entry["signals"]) <= financial_rules.SIGNALS
+                or entry.get("role") not in financial_rules.ROLES
+                or entry.get("event") not in financial_rules.EVENTS
+                or entry.get("suggested_account_code") not in code_to_account
+                or (entry.get("final_account_code") and entry["final_account_code"] not in code_to_account)):
+            raise ValueError("模型反馈关联或内容无效")
+        db.add(AccountSuggestionFeedback(
+            tenant_id=target_tid, document_id=document.id,
+            model_name=entry.get("model_name", ""), signals=entry["signals"],
+            role=entry["role"], event=entry["event"],
+            suggested_account_code=entry["suggested_account_code"],
+            final_account_code=entry.get("final_account_code", ""),
+            status=entry["status"], reviewer_id=None,
+            review_note=entry.get("review_note", ""),
+            created_at=_dt(entry.get("created_at")),
+            reviewed_at=_dt(entry.get("reviewed_at"))))
 
     # 归档包与编号须一并恢复，确保档案编号可反查原始导出内容。
     import hashlib
