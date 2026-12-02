@@ -23,6 +23,7 @@ from .. import models
 from .. import llm_settings
 from .. import financial_rules
 from ..intake_models import IntakeBatch, IntakeDocument
+from ..intake_group_models import IntakeBatchGroup
 from ..intake_guard import IntakePostingReview
 from ..schemas_read import DataImportOut
 
@@ -122,7 +123,9 @@ def build_backup_zip(db: Session) -> bytes:
              "status": row.status, "signal": row.signal, "role": row.role,
              "event": row.event, "lines": row.lines, "rationale": row.rationale,
              "created_at": _json_safe(row.created_at),
-             "approved_at": _json_safe(row.approved_at)}
+             "approved_at": _json_safe(row.approved_at),
+             "company_tax_id": row.company_tax_id,
+             "approval_note": row.approval_note}
             for row in db.scalars(select(financial_rules.FinancialRule)
                                   .order_by(financial_rules.FinancialRule.id)).all()
         ],
@@ -380,9 +383,21 @@ def build_backup_zip(db: Session) -> bytes:
     payload["intake_batches"] = [
         {"id": batch.id, "tenant_ref": batch.tenant_id,
          "idempotency_key": batch.idempotency_key, "status": batch.status,
+         "grouping_status": batch.grouping_status,
+         "grouping_attempts": batch.grouping_attempts,
+         "grouping_started_at": _json_safe(batch.grouping_started_at),
+         "grouping_completed_at": _json_safe(batch.grouping_completed_at),
+         "grouping_error": batch.grouping_error,
          "created_at": _json_safe(batch.created_at),
          "finished_at": _json_safe(batch.finished_at)}
         for batch in db.scalars(select(IntakeBatch).order_by(IntakeBatch.id)).all()
+    ]
+    payload["intake_batch_groups"] = [
+        {"tenant_ref": group.tenant_id, "batch_ref": group.batch_id,
+         "document_refs": group.document_ids, "reasons": group.reasons,
+         "warnings": group.warnings, "status": group.status,
+         "version": group.version, "created_at": _json_safe(group.created_at)}
+        for group in db.scalars(select(IntakeBatchGroup).order_by(IntakeBatchGroup.id)).all()
     ]
     payload["intake_documents"] = []
     for document in db.scalars(select(IntakeDocument).order_by(IntakeDocument.id)).all():
@@ -391,7 +406,7 @@ def build_backup_zip(db: Session) -> bytes:
             raise FileNotFoundError(f"收集原件缺失：{document.id}")
         arc_name = f"intake/{document.id}_{src.name}"
         payload["intake_documents"].append({
-            "tenant_ref": document.tenant_id, "sha256": document.sha256,
+            "id": document.id, "tenant_ref": document.tenant_id, "sha256": document.sha256,
             "original_name": document.original_name, "archive_name": arc_name,
             "mime_type": document.mime_type, "size_bytes": document.size_bytes,
             "status": document.status, "document_type": document.document_type,
@@ -535,6 +550,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.VoucherEntry))
     db.execute(delete(models.Attachment))
     db.execute(delete(IntakePostingReview))
+    db.execute(delete(IntakeBatchGroup))
     db.execute(delete(IntakeDocument))
     db.execute(delete(IntakeBatch))
     db.execute(delete(models.ContractVoucherLink))
@@ -679,6 +695,8 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             tenant_id=target_tid, name=entry["name"], version=entry["version"],
             status=entry["status"], signal=entry["signal"], role=entry["role"],
             event=entry["event"], lines=lines, rationale=entry["rationale"],
+            company_tax_id=entry.get("company_tax_id", ""),
+            approval_note=entry.get("approval_note", ""),
             created_at=_dt(entry.get("created_at")),
             approved_at=_dt(entry.get("approved_at"))))
 
@@ -1174,12 +1192,18 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         batch = IntakeBatch(
             tenant_id=target_tid, idempotency_key=entry["idempotency_key"],
             status=entry.get("status", "open"),
+            grouping_status=entry.get("grouping_status", "queued"),
+            grouping_attempts=entry.get("grouping_attempts", 0),
+            grouping_started_at=_dt(entry.get("grouping_started_at")),
+            grouping_completed_at=_dt(entry.get("grouping_completed_at")),
+            grouping_error=entry.get("grouping_error", ""),
             created_at=_dt(entry.get("created_at")),
             finished_at=_dt(entry.get("finished_at")) if entry.get("finished_at") else None)
         db.add(batch)
         db.flush()
         ref_to_intake_batch[entry["id"]] = batch
 
+    ref_to_intake_document: dict[int, IntakeDocument] = {}
     for entry, content in intake_files:
         target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
         if target_tid is None:
@@ -1203,7 +1227,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         suffix = Path(entry.get("original_name", "")).suffix
         stored = target_dir / f"{uuid.uuid4().hex}{suffix}"
         stored.write_bytes(content)
-        db.add(IntakeDocument(
+        document = IntakeDocument(
             tenant_id=target_tid, sha256=entry["sha256"],
             original_name=entry["original_name"], stored_path=str(stored),
             mime_type=entry["mime_type"], size_bytes=len(content),
@@ -1214,6 +1238,31 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             voucher_id=voucher.id if voucher else None,
             expense_claim_id=claim.id if claim else None,
             batch_id=batch.id if batch else None,
+            created_at=_dt(entry.get("created_at")))
+        db.add(document)
+        db.flush()
+        if entry.get("id") is not None:
+            ref_to_intake_document[entry["id"]] = document
+
+    for entry in payload.get("intake_batch_groups", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        batch = ref_to_intake_batch.get(entry.get("batch_ref"))
+        refs = entry.get("document_refs")
+        if (target_tid is None or batch is None or batch.tenant_id != target_tid
+                or not isinstance(refs, list) or not refs or len(refs) != len(set(refs))):
+            raise ValueError("收集归组快照关联无效")
+        documents = [ref_to_intake_document.get(ref) for ref in refs]
+        if any(document is None or document.tenant_id != target_tid
+               or document.batch_id != batch.id for document in documents):
+            raise ValueError("收集归组快照关联资料不存在或跨账套")
+        new_ids = sorted(document.id for document in documents)
+        db.add(IntakeBatchGroup(
+            tenant_id=target_tid, batch_id=batch.id,
+            member_key=hashlib.sha256(",".join(map(str, new_ids)).encode()).hexdigest(),
+            document_ids=new_ids, reasons=entry.get("reasons") or [],
+            warnings=entry.get("warnings") or [],
+            status=entry.get("status", "needs_review"),
+            version=entry.get("version", 1),
             created_at=_dt(entry.get("created_at"))))
 
     # 智能制证的来源标记必须保留，否则恢复后的凭证会绕过人工复核。

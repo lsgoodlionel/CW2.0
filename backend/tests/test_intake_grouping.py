@@ -161,3 +161,15 @@ def test_duplicate_invoice_identity_warns_each_group(db):
     groups = group_documents(db, [first.id, second.id])
     assert len(groups) == 2
     assert all(any("重复" in warning for warning in group.warnings) for group in groups)
+
+
+def test_bank_transaction_fields_are_used_for_grouping(db):
+    invoice = document(1, "x", "invoice", {"total_amount": "500", "business_date": "2026-12-01",
+                                               "seller_name": "乙公司"})
+    bank = document(1, "y", "payment", {"transaction_amount": "500",
+                                            "transaction_on": "2026-12-01", "merchant": "乙公司"})
+    db.add_all([invoice, bank])
+    db.commit()
+    groups = group_documents(db, [invoice.id, bank.id])
+    assert len(groups) == 1
+    assert groups[0].reasons == ("金额、业务日期和交易主体一致",)

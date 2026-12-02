@@ -18,7 +18,7 @@ from .intake_grouping import group_documents
 from .intake_matching import find_target_candidates
 from .intake_vouchers import attach_to_voucher, create_draft
 from .intake_claims import attach_to_claim
-from .intake_batch import create_batch, add_document, finish_batch, batch_status, list_batches
+from .intake_batch import create_batch, add_document, finish_batch, run_grouping_task, batch_status, list_batches
 from .intake_llm import suggest_account
 from .intake_guard import review_voucher
 from .intake_guard import IntakePostingReview
@@ -134,11 +134,26 @@ def get_batch(batch_id: int, db: Session = Depends(get_db),
     return batch_status(db, batch_id)
 
 
+@router.get("/batches/{batch_id}/groups")
+def get_batch_groups(batch_id: int, db: Session = Depends(get_db),
+                     user=Depends(current_user)):
+    _guard(user, "view")
+    return batch_status(db, batch_id)["groups"]
+
+
 @router.post("/batches/{batch_id}/finish")
 def close_batch(batch_id: int, db: Session = Depends(get_db),
                 user=Depends(current_user)):
     _guard(user, "create")
     finish_batch(db, batch_id)
+    return batch_status(db, batch_id)
+
+
+@router.post("/batches/{batch_id}/retry-grouping")
+def retry_batch_grouping(batch_id: int, db: Session = Depends(get_db),
+                         user=Depends(current_user)):
+    _guard(user, "create")
+    run_grouping_task(db, batch_id)
     return batch_status(db, batch_id)
 
 

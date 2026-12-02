@@ -28,7 +28,8 @@ def field(document: IntakeDocument, name: str) -> str:
 
 def amount(document: IntakeDocument) -> Decimal | None:
     try:
-        raw = field(document, "total_amount") or field(document, "amount")
+        raw = (field(document, "transaction_amount") or field(document, "total_amount")
+               or field(document, "amount"))
         value = Decimal(raw) if raw else None
         return value if value is None or value.is_finite() else None
     except InvalidOperation:
@@ -37,7 +38,8 @@ def amount(document: IntakeDocument) -> Decimal | None:
 
 def business_date(document: IntakeDocument) -> date | None:
     # 开票日只用于票面核对，不作为交易发生日或跨单据自动归属条件。
-    raw = field(document, "occurred_on") or field(document, "business_date")
+    raw = (field(document, "transaction_on") or field(document, "occurred_on")
+           or field(document, "business_date"))
     try:
         return date.fromisoformat(raw) if raw else None
     except ValueError:

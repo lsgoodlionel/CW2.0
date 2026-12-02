@@ -3,7 +3,7 @@ from sqlalchemy import inspect, text, select
 
 from .database import Base, engine, SessionLocal
 from . import models
-from . import intake_models, intake_guard, llm_settings, financial_rules  # Register CW2.0 tables before create_all.
+from . import intake_models, intake_group_models, intake_guard, llm_settings, financial_rules  # Register CW2.0 tables before create_all.
 from .seed_accounts import ACCOUNTS
 from .seed_subaccounts import SUB_ACCOUNTS
 from . import subaccounts_svc
@@ -74,6 +74,17 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    "intake_batches": [
+        ("grouping_status", "VARCHAR(20) NOT NULL DEFAULT 'queued'"),
+        ("grouping_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("grouping_started_at", "TIMESTAMP"),
+        ("grouping_completed_at", "TIMESTAMP"),
+        ("grouping_error", "VARCHAR(200) NOT NULL DEFAULT ''"),
+    ],
+    "financial_rules": [
+        ("company_tax_id", "VARCHAR(40) DEFAULT ''"),
+        ("approval_note", "VARCHAR(500) DEFAULT ''"),
+    ],
     "intake_documents": [
         ("batch_id", "INTEGER"),
         ("expense_claim_id", "INTEGER"),

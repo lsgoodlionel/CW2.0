@@ -16,6 +16,7 @@ from app.database import Base
 from app.intake_models import IntakeBatch, IntakeDocument
 from app.intake_guard import IntakePostingReview
 from app.financial_rules import FinancialRule
+from app.intake_group_models import IntakeBatchGroup
 from app.routers import data_io
 from app.tenant import install_tenant_isolation, set_current_tenant
 
@@ -127,21 +128,33 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 content = b'<?xml version="1.0"?><Invoice><Fphm>12345678</Fphm></Invoice>'
                 source = Path(root) / "claim.xml"
                 source.write_bytes(content)
-                db.add(IntakeDocument(tenant_id=1, sha256=sha256(content).hexdigest(),
+                batch = IntakeBatch(tenant_id=1, idempotency_key="claim-batch", status="finished",
+                                    grouping_status="completed", grouping_attempts=1)
+                db.add(batch)
+                db.flush()
+                document = IntakeDocument(tenant_id=1, sha256=sha256(content).hexdigest(),
                     original_name="claim.xml", stored_path=str(source), mime_type="application/xml",
                     size_bytes=len(content), status="assigned", document_type="invoice",
-                    extracted_fields={}, warnings=[], expense_claim_id=claim.id))
+                    extracted_fields={}, warnings=[], expense_claim_id=claim.id, batch_id=batch.id)
+                db.add(document)
+                db.flush()
+                db.add(IntakeBatchGroup(tenant_id=1, batch_id=batch.id,
+                    member_key="test-member", document_ids=[document.id],
+                    reasons=["测试关联"], warnings=[], status="needs_review", version=2))
                 db.add(FinancialRule(tenant_id=1, name="租赁未付款", version=1,
                     status="approved", signal="服务器租赁", role="buyer", event="unpaid",
                     lines=[{"side": "debit", "account_code": "6602", "amount_basis": "manual"},
                            {"side": "credit", "account_code": "2202", "amount_basis": "manual"}],
-                    rationale="已批准的测试规则"))
+                    rationale="已批准的测试规则", company_tax_id="TESTTAX12345678901",
+                    approval_note="财务确认本账套测试场景使用此模板"))
                 db.commit()
                 snapshot = data_io.build_backup_zip(db)
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
                     assert payload["version"] == 27
                     assert payload["intake_documents"][0]["claim_ref"] == claim.id
+                    assert payload["intake_batch_groups"][0]["document_refs"] == [document.id]
+                    assert payload["intake_batches"][0]["grouping_status"] == "completed"
                     assert len(payload["financial_rules"]) == 1
                     data_io._restore(db, zf, payload)
                 restored_doc = db.scalar(select(IntakeDocument))
@@ -150,14 +163,27 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 assert db.get(models.ExpenseClaim, restored_doc.expense_claim_id).claim_no == "TEST-1"
                 assert restored_rule.status == "approved" and restored_rule.version == 1
                 assert restored_rule.lines[0]["account_code"] == "6602"
+                assert restored_rule.company_tax_id == "TESTTAX12345678901"
+                assert restored_rule.approval_note == "财务确认本账套测试场景使用此模板"
+                restored_group = db.scalar(select(IntakeBatchGroup))
+                assert restored_group.document_ids == [restored_doc.id]
+                assert restored_group.version == 2 and restored_group.reasons == ["测试关联"]
+                restored_batch = db.scalar(select(IntakeBatch))
+                assert restored_batch.grouping_status == "completed"
+                assert restored_batch.grouping_attempts == 1
                 legacy = dict(payload)
                 legacy["version"] = 26
                 legacy.pop("financial_rules")
+                legacy.pop("intake_batch_groups")
+                legacy["intake_batches"] = [{key: value for key, value in entry.items()
+                    if not key.startswith("grouping_")} for entry in payload["intake_batches"]]
                 legacy["intake_documents"] = [{key: value for key, value in entry.items()
                     if key != "claim_ref"} for entry in payload["intake_documents"]]
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     data_io._restore(db, zf, legacy)
                 assert db.scalar(select(FinancialRule)) is None
+                assert db.scalar(select(IntakeBatchGroup)) is None
+                assert db.scalar(select(IntakeBatch)).grouping_status == "queued"
                 assert db.scalar(select(IntakeDocument)).expense_claim_id is None
         finally:
             set_current_tenant(None)

@@ -1,14 +1,17 @@
 """持久收集批次。旧资料可保持 batch_id 为空，并继续通过原入口访问。"""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import is_saas
 from .intake_models import IntakeBatch, IntakeDocument
+from .intake_group_models import IntakeBatchGroup
+from .intake_grouping import group_documents
 from .tenant import get_current_tenant, tenant_get
 
 
@@ -63,10 +66,68 @@ def finish_batch(db: Session, batch_id: int) -> IntakeBatch:
     if batch is None or batch.tenant_id != _tenant_id():
         raise HTTPException(404, "收集批次不存在")
     if batch.status == "open":
-        batch.status = "finished"
-        batch.finished_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.execute(update(IntakeBatch).where(
+            IntakeBatch.id == batch_id,
+            IntakeBatch.tenant_id == _tenant_id(),
+            IntakeBatch.status == "open",
+        ).values(status="finished", grouping_status="queued",
+                 finished_at=datetime.now(timezone.utc).replace(tzinfo=None)))
         db.commit()
-        db.refresh(batch)
+    return run_grouping_task(db, batch_id)
+
+
+def run_grouping_task(db: Session, batch_id: int) -> IntakeBatch:
+    """按需执行持久任务；运行中可在租约到期后显式重试。"""
+    batch = tenant_get(db, IntakeBatch, batch_id)
+    if batch is None or batch.tenant_id != _tenant_id():
+        raise HTTPException(404, "收集批次不存在")
+    if batch.status != "finished":
+        raise HTTPException(409, "请先结束收集批次")
+    if batch.grouping_status == "completed":
+        return batch
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)
+    claimed = db.execute(update(IntakeBatch).where(
+        IntakeBatch.id == batch_id,
+        IntakeBatch.tenant_id == _tenant_id(),
+        or_(IntakeBatch.grouping_status.in_(("queued", "failed")),
+            (IntakeBatch.grouping_status == "running") &
+            (IntakeBatch.grouping_started_at < cutoff)),
+    ).values(grouping_status="running",
+             grouping_attempts=IntakeBatch.grouping_attempts + 1,
+             grouping_started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+             grouping_error=""))
+    db.commit()
+    if claimed.rowcount == 0:
+        raise HTTPException(409, "分组任务正在运行，请稍后再试")
+    try:
+        document_ids = list(db.scalars(select(IntakeDocument.id).where(
+            IntakeDocument.tenant_id == _tenant_id(),
+            IntakeDocument.batch_id == batch_id,
+            IntakeDocument.voucher_id.is_(None),
+            IntakeDocument.expense_claim_id.is_(None),
+        ).order_by(IntakeDocument.id)).all())
+        groups = group_documents(db, document_ids) if document_ids else []
+        db.execute(delete(IntakeBatchGroup).where(
+            IntakeBatchGroup.tenant_id == _tenant_id(),
+            IntakeBatchGroup.batch_id == batch_id))
+        for group in groups:
+            member_key = sha256(",".join(map(str, group.document_ids)).encode()).hexdigest()
+            db.add(IntakeBatchGroup(
+                tenant_id=_tenant_id(), batch_id=batch_id, member_key=member_key,
+                document_ids=list(group.document_ids), reasons=list(group.reasons),
+                warnings=list(group.warnings),
+            ))
+        batch = tenant_get(db, IntakeBatch, batch_id)
+        batch.grouping_status = "completed"
+        batch.grouping_completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+    except Exception:
+        db.rollback()
+        batch = tenant_get(db, IntakeBatch, batch_id)
+        batch.grouping_status = "failed"
+        batch.grouping_error = "分组处理失败，请重试或联系管理员"
+        db.commit()
+    db.refresh(batch)
     return batch
 
 
@@ -77,9 +138,19 @@ def batch_status(db: Session, batch_id: int) -> dict:
     documents = db.scalars(select(IntakeDocument).where(
         IntakeDocument.tenant_id == _tenant_id(),
         IntakeDocument.batch_id == batch.id).order_by(IntakeDocument.id)).all()
+    groups = db.scalars(select(IntakeBatchGroup).where(
+        IntakeBatchGroup.tenant_id == _tenant_id(),
+        IntakeBatchGroup.batch_id == batch.id).order_by(IntakeBatchGroup.id)).all()
+    assigned_ids = {document.id for document in documents
+                    if document.voucher_id is not None or document.expense_claim_id is not None}
     return {
         "id": batch.id,
         "status": batch.status,
+        "grouping_status": batch.grouping_status,
+        "grouping_attempts": batch.grouping_attempts,
+        "grouping_started_at": batch.grouping_started_at,
+        "grouping_completed_at": batch.grouping_completed_at,
+        "grouping_error": batch.grouping_error,
         "created_at": batch.created_at,
         "finished_at": batch.finished_at,
         "document_ids": [document.id for document in documents],
@@ -88,6 +159,15 @@ def batch_status(db: Session, batch_id: int) -> dict:
                         for document in documents),
         "needs_review": sum(document.voucher_id is None and document.expense_claim_id is None
                             for document in documents),
+        "groups": [{
+            "id": group.id,
+            "document_ids": group.document_ids,
+            "reasons": group.reasons,
+            "warnings": group.warnings,
+            "status": ("assigned" if set(group.document_ids) <= assigned_ids else
+                       "partial" if set(group.document_ids) & assigned_ids else group.status),
+            "version": group.version,
+        } for group in groups],
     }
 
 

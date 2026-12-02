@@ -22,7 +22,8 @@ MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_MEMBERS = 50_000
 COUNT_KEYS = ("accounts", "customers", "vouchers", "attachments",
-              "expense_claims", "intake_documents", "financial_rules", "archive_exports")
+              "expense_claims", "intake_documents", "intake_batch_groups",
+              "financial_rules", "archive_exports")
 
 
 class MigrationError(ValueError):
@@ -108,7 +109,7 @@ def rehearse(raw: bytes) -> dict[str, int]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from app import models, intake_models, intake_guard, llm_settings, financial_rules  # noqa: F401
+    from app import models, intake_models, intake_group_models, intake_guard, llm_settings, financial_rules  # noqa: F401
     from app.config import settings
     from app.database import Base
     from app.routers import data_io
