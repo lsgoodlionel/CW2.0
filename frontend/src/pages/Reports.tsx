@@ -20,6 +20,7 @@ export default function Reports() {
   const [month, setMonth] = useState(now.month() + 1)
   const [quarter, setQuarter] = useState(Math.floor(now.month() / 3) + 1)
   const [data, setData] = useState<OfficialReports | null>(null)
+  const [worksheet, setWorksheet] = useState<{item:string; accounts:string[]; current:number; previous:number}[]>([])
   const [reportBlocked, setReportBlocked] = useState(false)
   const [reportError, setReportError] = useState('')
   const [trial, setTrial] = useState<TrialBalance | null>(null)
@@ -53,6 +54,13 @@ export default function Reports() {
     const e = dayjs(`${year}-${String(eMonth).padStart(2, '0')}-01`).endOf('month').format('YYYY-MM-DD')
     http.get<TrialBalance>('/reports/trial-balance', { params: { start: s, end: e } }).then((r) => setTrial(r.data))
   }, [reportType, year, month, quarter])
+
+  useEffect(() => {
+    let active = true
+    setWorksheet([])
+    if (reportBlocked) http.get('/reports/enterprise-worksheet', {params}).then(r => { if (active) setWorksheet(r.data) })
+    return () => { active = false }
+  }, [params, reportBlocked])
 
   const exportExcel = () => {
     const qs = new URLSearchParams(params as Record<string, string>).toString()
@@ -91,6 +99,15 @@ export default function Reports() {
       </Space>
 
       {reportError && <Alert type="warning" showIcon message="当前报表模板不可用" description={reportError} />}
+      {reportBlocked && <Tabs items={[
+        {key:'worksheet', label:'一般企业归集底稿', children:<>
+          <p>参考财会〔2019〕6号附件2，仅供非金融企业核对。借正贷负，余额比较上年末，损益比较上年同期。含结转分录，未作重分类或减值分摊，不能直接报送。</p>
+          <Table rowKey="item" dataSource={worksheet} columns={[
+            {title:'项目', dataIndex:'item'}, {title:'来源', dataIndex:'accounts', render:(v:string[]) => v.join('、')},
+            {title:'期末 / 本期', dataIndex:'current', render:yuan}, {title:'比较期', dataIndex:'previous', render:yuan},
+          ]}/>
+        </>}, {key:'trial', label:'科目汇总', children:<TrialView data={trial}/>},
+      ]} />}
       {data && (
         <Tabs
           items={[

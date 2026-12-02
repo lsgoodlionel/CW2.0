@@ -475,3 +475,54 @@ def _ops_summary(db: Session) -> dict:
         "tax_pending": _count(models.TaxFiling, models.TaxFiling.status == "pending"),
         "vouchers_total": _count(models.Voucher),
     }
+
+
+
+# 财会〔2019〕6号附件2，非金融企业单体账面归集。重分类与结转需另核。
+_ITEMS = {
+    "asset": {"货币资金": "库存现金 库存资金 银行存款 其他货币资金",
+              "固定资产": "固定资产 累计折旧 固定资产减值准备 固定资产清理",
+              "在建工程": "在建工程 工程物资 在建工程减值准备 工程物资减值准备",
+              "无形资产": "无形资产 无形资产减值准备 累计摊销",
+              "存货": "原材料 库存商品 发出商品 周转材料 在途物资 存货跌价准备 委托加工物资",
+              "使用权资产": "使用权资产 使用权资产累计折旧 使用权资产减值准备"},
+    "liability": {"其他应付款": "其他应付款 应付利息 应付股利",
+                  "长期应付款": "长期应付款 未确认融资费用 专项应付款"},
+    "equity": {"实收资本（或股本）": "实收资本 股本"},
+    "profit": {"营业收入": "主营业务收入 其他业务收入",
+               "营业成本": "主营业务成本 其他业务成本 其他业务支出",
+               "税金及附加": "营业税金及附加 税金及附加"},
+}
+for _category, _names in {
+    "asset": "应收账款 应收票据 合同资产 债权投资 其他债权投资 其他权益工具投资 长期待摊费用 商誉",
+    "liability": "短期借款 长期借款 应付账款 应付票据 应交税费 应付职工薪酬 合同负债 租赁负债 递延收益 预计负债",
+    "equity": "资本公积 盈余公积 专项储备 其他综合收益",
+    "profit": "销售费用 管理费用 财务费用 研发费用 其他收益 投资收益 信用减值损失 资产减值损失 营业外收入 营业外支出 所得税费用",
+}.items():
+    _ITEMS[_category].update({name: name for name in _names.split()})
+
+
+@router.get("/enterprise-worksheet")
+def enterprise_worksheet(year: int, report_type: str = "year", month: int | None = None,
+                         quarter: int | None = None, db: Session = Depends(get_db)):
+    period = _resolve_period(report_type, year, month, quarter)
+    balances = [_sum_by_account(db, None, end) for end in
+                (period.cur_end, period.year_begin - timedelta(days=1))]
+    movements = [_sum_by_account(db, start, end) for start, end in
+                 ((period.cur_start, period.cur_end), (period.prev_start, period.prev_end))]
+    rows = {}
+    for account in db.scalars(select(models.Account).where(
+            models.Account.tenant_id == (get_current_tenant() or 1)).order_by(models.Account.code)):
+        profit = account.category == "profit"
+        series = movements if profit else balances
+        if not any(account.id in values for values in series):
+            continue
+        item = next((label for label, names in _ITEMS.get(account.category, {}).items()
+                     if account.name in names.split()), "待分配 " + account.code)
+        key = ("损益" if profit else "余额") + " · " + item
+        row = rows.setdefault(key, dict(item=key, accounts=[], current=ZERO, previous=ZERO))
+        row["accounts"].append(account.code+" "+account.name)
+        for column, values in zip(("current", "previous"), series):
+            debit, credit = values.get(account.id, (ZERO, ZERO))
+            row[column] += debit-credit
+    return list(rows.values())

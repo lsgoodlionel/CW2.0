@@ -14,6 +14,16 @@ from .intake_models import IntakeDocument
 from .intake_feedback import feedback_bundle
 from .tenant import TenantMixin, get_current_tenant, tenant_get
 from .config import is_saas
+from .seed_accounts import ACCOUNTS
+from .subaccounts_svc import get_or_create
+
+CW_CHART = {code: (name, category, direction) for code, name, category, direction in ACCOUNTS}
+
+
+def _compatible(account):
+    return account.is_active and CW_CHART.get(account.code) == (
+        account.name, account.category, account.direction)
+
 from .financial_references import references, account_catalog, industry_account_pack, references_for_preset
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
@@ -236,6 +246,54 @@ def _industry(company: models.CompanyInfo | None) -> str:
     return "general"
 
 
+# CW 业务明细建议，非强制科目。仅补齐旧报表已支持的父科目。
+DETAIL_PACKS = {
+    "general": {"6602": "办公费 通讯费 差旅费 租赁费", "6603": "手续费 利息支出 利息收入"},
+    "manufacturing": {"5001": "直接材料 直接人工 燃料和动力 制造费用",
+                      "5101": "车间折旧费 车间水电费 车间管理人员薪酬"},
+    "trade": {"1405": "外购商品", "6601": "广告费 展览费 包装费"},
+    "technology": {"5301": "费用化支出 资本化支出", "6602": "软件服务费"},
+    "service": {"5201": "直接人工 外包服务费", "6001": "服务收入"},
+}
+
+
+def _detail_plan(db, lock=False):
+    tenant = _tenant()
+    query = select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant)
+    company = db.scalar(query.with_for_update() if lock else query)
+    industry = _industry(company)
+    rows = []
+    for group in dict.fromkeys(("general", industry)):
+        for code, names in DETAIL_PACKS.get(group, {}).items():
+            query = select(models.Account).where(models.Account.tenant_id == tenant, models.Account.code == code)
+            parent = db.scalar(query.with_for_update() if lock else query)
+            existing = set(db.scalars(select(models.SubAccount.name).where(
+                models.SubAccount.tenant_id == tenant, models.SubAccount.account_id == parent.id))) if parent else set()
+            for name in names.split():
+                status = ("父科目不兼容" if not parent or not _compatible(parent) else
+                          "已设置" if name in existing else "可补齐")
+                rows.append(dict(parent_id=parent.id if parent else None, code=code,
+                                 parent=CW_CHART[code][0], name=name, status=status))
+    return dict(version="2026.12.1", tenant=tenant, industry=industry, standard=_standard(company), rows=rows)
+
+
+@router.get("/detail-pack", dependencies=[Depends(_admin)])
+def detail_preview(db: Session = Depends(get_db)):
+    return _detail_plan(db)
+
+
+@router.post("/detail-pack", dependencies=[Depends(_admin)])
+def install_details(preview: dict, db: Session = Depends(get_db)):
+    plan = _detail_plan(db, lock=True)
+    if not plan["standard"] or plan != preview:
+        raise HTTPException(409, "企业资料或科目已变化，请核对执行准则并重新预览")
+    for row in plan["rows"]:
+        if row["status"] == "可补齐":
+            get_or_create(db, row["parent_id"], row["name"])
+    db.commit()
+    return _detail_plan(db)
+
+
 def match_system_preset(db: Session, evidence: Evidence,
                         company: models.CompanyInfo | None = None) -> FinancialRulePreset | None:
     """只有条件唯一、科目可用的适配包才形成建议；账套规则始终优先。"""
@@ -268,9 +326,8 @@ def match_system_preset(db: Session, evidence: Evidence,
     if len(rows) != 1:
         return None
     codes = {line["account_code"] for line in rows[0].lines}
-    active = set(db.scalars(select(models.Account.code).where(
-        models.Account.tenant_id == tenant_id, models.Account.is_active.is_(True),
-        models.Account.code.in_(codes))).all())
+    active = {a.code for a in db.scalars(select(models.Account).where(
+        models.Account.tenant_id == tenant_id, models.Account.code.in_(codes))) if _compatible(a)}
     if active != codes:
         return None
     for line in rows[0].lines:
@@ -315,7 +372,7 @@ def list_rule_packs(db: Session = Depends(get_db)):
         FinancialRulePreset.standard == standard).order_by(FinancialRulePreset.code)).all() if standard else []
     accounts = db.scalars(select(models.Account).where(
         models.Account.tenant_id == _tenant(), models.Account.is_active.is_(True))).all()
-    active_codes = {account.code for account in accounts}
+    active_codes = {account.code for account in accounts if _compatible(account)}
     active_ids = {account.id for account in accounts}
     code_by_id = {account.id: account.code for account in accounts}
     subs = db.scalars(select(models.SubAccount).where(

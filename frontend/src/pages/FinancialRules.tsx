@@ -34,6 +34,7 @@ export default function FinancialRules() {
   const [references, setReferences] = useState<ReferenceDocument[]>([])
   const [accountComparison, setAccountComparison] = useState<AccountComparison | null>(null)
   const [accountStandard, setAccountStandard] = useState<'small' | 'enterprise'>('small')
+  const [filtered, setFiltered] = useState(false)
   const [packIndustry, setPackIndustry] = useState('general')
   const [accountPack, setAccountPack] = useState<AccountPack | null>(null)
   const [referenceFilter, setReferenceFilter] = useState('全部')
@@ -135,11 +136,11 @@ export default function FinancialRules() {
         <Alert type="warning" showIcon message={accountComparison?.catalog_status || '加载中'} description={`预览不修改历史账务。当前账套已有 ${accountComparison?.migration.voucher_entry_count ?? '—'} 条凭证分录；其中 ${accountComparison?.migration.blocking_code_collisions ?? '—'} 个同码异名科目已被使用，不能直接覆盖。${accountComparison?.migration.report_status || ''}`} style={{ marginBottom: 12 }} />
         <p>{accountComparison?.source_title} · <a href={accountComparison?.source_url} target="_blank" rel="noreferrer">查看原文来源</a></p>
         <p>现有账套中不在该目录的科目：{accountComparison?.migration.unmapped_legacy_accounts.length ?? '—'} 个；须按业务逐项判断保留、对应或停用。</p>
-        <Space style={{ marginBottom: 12 }}><span>行业建议：</span><Select value={packIndustry} onChange={setPackIndustry} style={{ width: 190 }} options={[
+        <Space style={{ marginBottom: 12 }}><Button onClick={() => setFiltered(!filtered)}>{filtered ? "显示全部" : "仅行业建议"}</Button><Select value={packIndustry} onChange={v => { setPackIndustry(v); setFiltered(true) }} style={{ width: 190 }} options={[
           ['general', '一般'], ['technology', '科技'], ['manufacturing', '制造'], ['trade', '商贸'], ['service', '服务'],
           ['finance', '金融'], ['insurance', '保险'], ['construction', '建筑'], ['agriculture', '农业'], ['energy', '能源'], ['leasing', '租赁'],
         ].map(([value, label]) => ({ value, label }))} /><span>建议目录 {accountPack?.accounts.length ?? '—'} 项；仅供筛选，不自动增设科目。</span></Space>
-        <Table rowKey="code" size="small" dataSource={accountComparison?.accounts || []} pagination={{ pageSize: 15 }} columns={[
+        <Table rowKey="code" size="small" dataSource={accountComparison?.accounts.filter(a => !filtered || accountPack?.accounts.some(b => b.code === a.code)) || []} pagination={{ pageSize: 15 }} columns={[
           { title: '类别', dataIndex: 'category' }, { title: '官方编号', dataIndex: 'code' }, { title: '官方科目', dataIndex: 'name' },
           { title: '当前同码科目', render: (_: unknown, item: StandardAccount) => item.current_name || '—' },
           { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.migration_blocker ? 'red' : item.status === '一致' ? 'green' : 'orange'}>{item.status}{item.migration_blocker ? ` · 已用 ${item.voucher_entry_count} 笔` : ''}</Tag> },
@@ -154,13 +155,21 @@ export default function FinancialRules() {
       <Table rowKey="code" size="small" dataSource={pack?.rules || []} pagination={{ pageSize: 12 }} columns={[
         { title: '业务', dataIndex: 'name' }, { title: '条件', render: (_: unknown, item: PackRule) => `${item.signal} · ${events.find((e) => e.value === item.event)?.label || item.event}` },
         { title: '分录', render: (_: unknown, item: PackRule) => item.lines.map((line) => `${line.side === 'debit' ? '借' : '贷'} ${line.account_code}`).join(' / ') },
-        { title: '状态', render: (_: unknown, item: PackRule) => <Tag color={item.disabled || !item.usable ? 'default' : 'green'}>{item.disabled ? '已停用' : item.usable ? '自动候选' : '科目或明细缺失'}</Tag> },
+        { title: '状态', render: (_: unknown, item: PackRule) => <Tag color={item.disabled || !item.usable ? 'default' : 'green'}>{item.disabled ? '已停用' : item.usable ? '自动候选' : '科目不兼容或明细缺失'}</Tag> },
         { title: '依据', render: (_: unknown, item: PackRule) => item.references?.length ? <Space wrap>{item.references.map((link, index) => <Button key={`${link.document_id}-${link.page}-${index}`} size="small" onClick={() => openReference(link)}>{link.label}</Button>)}</Space> : '待补原文定位' },
         { title: '调整', render: (_: unknown, item: PackRule) => <Space><Button size="small" onClick={() => fillPreset(item)}>新建账套覆盖版本</Button><Button size="small" onClick={() => void switchPack(item)}>{item.disabled ? '启用' : '停用'}</Button></Space> },
       ]} />
     </Card>
     </>}
     {activeTab === 'coverage' && <Card title="当前账套科目与规则覆盖">
+      <Button onClick={async () => {
+        const { data } = await http.get('/financial-rules/detail-pack')
+        Modal.confirm({ title: '按当前企业行业补齐明细', width: 550, okText: '补齐可用项',
+          content: <div style={{maxHeight:'55vh', overflow:'auto'}}><p>CW 建议明细，已有和停用项均保留。资本化、用途和成本归属仍须核实。<a target="_blank" rel="noreferrer" href="https://www.mof.gov.cn/gkml/caizhengwengao/wg2013/wg201309/201403/t20140319_1056828.htm">成本核算参考</a></p>
+            {data.rows.map((r: {code:string; parent:string; name:string; status:string}) => <p key={r.code+r.name}>{r.code} {r.parent} / {r.name} · {r.status}</p>)}</div>,
+          onOk: async () => { await http.post('/financial-rules/detail-pack', data); await refreshCoverage(); await refreshPack() },
+        })
+      }}>预览并补齐行业明细</Button>
       <p>一级科目 {coverage?.account_count ?? '—'} 个，二级科目 {coverage?.subaccount_count ?? '—'} 个；当前适配包直接涉及一级科目 {coverage?.auto_account_count ?? '—'} 个。其余科目保留手工建规则入口，不能由票面关键词推断资本化、减值或税务口径。</p>
       <Table rowKey="code" size="small" dataSource={coverage?.accounts || []} pagination={{ pageSize: 12 }} columns={[
         { title: '科目', render: (_: unknown, item: Coverage['accounts'][number]) => `${item.code} ${item.name}` },
