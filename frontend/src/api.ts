@@ -64,7 +64,9 @@ http.interceptors.response.use(
         ? detail
         : Array.isArray(detail)
           ? detail.map((d: { msg: string }) => d.msg).join('; ')
-          : err.message || '请求失败'
+          : status === 413
+            ? '文件超过服务器允许的上传大小；备份恢复请联系管理员检查代理上传上限'
+            : err.message || '请求失败'
     message.error(text)
     return Promise.reject(err)
   },

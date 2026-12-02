@@ -264,6 +264,7 @@ function CompanySeals() {
 
 function DataBackup() {
   const [importing, setImporting] = useState(false)
+  const maxBackupBytes = 1024 * 1024 * 1024
 
   const exportData = () => {
     // 直接以浏览器下载方式导出 zip 备份
@@ -271,17 +272,21 @@ function DataBackup() {
   }
 
   const doImport = (file: File) => {
+    if (file.size > maxBackupBytes) {
+      message.error('备份文件超过 1 GiB 网页恢复上限，请联系管理员制定离线恢复方案')
+      return false
+    }
     Modal.confirm({
       title: '确认导入备份?',
       icon: <ExclamationCircleFilled />,
-      content: '导入将【整体替换】当前所有数据(凭证、附件、科目、企业信息),此操作不可撤销。',
+      content: `将导入 ${(file.size / 1024 / 1024).toFixed(1)} MB 备份并【整体替换】当前数据（凭证、附件、科目、企业信息）。请确认已另存当前备份。`,
       okText: '确认导入', okButtonProps: { danger: true }, cancelText: '取消',
       onOk: async () => {
         setImporting(true)
         const fd = new FormData()
         fd.append('file', file)
         try {
-          const r = await http.post('/data/import', fd)
+          const r = await http.post('/data/import', fd, { timeout: 10 * 60 * 1000 })
           message.success(
             `导入成功:科目 ${r.data.accounts}、凭证 ${r.data.vouchers}、附件 ${r.data.attachments}`,
           )
@@ -317,6 +322,7 @@ function DataBackup() {
         </Upload>
       </Space>
       <Divider style={{ margin: '16px 0' }} />
+      <Paragraph type="secondary">网页恢复支持不超过 1 GB 的原始备份 ZIP；若前置反向代理仍返回 413，需同步调整该代理的请求体限制。</Paragraph>
       <Text type="warning">注意:导入为整体替换,请先导出当前数据做好备份。</Text>
     </Card>
   )

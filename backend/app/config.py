@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     # 单个附件大小上限(字节),默认 20MB
     max_upload_bytes: int = 20 * 1024 * 1024
+    # 整站备份 ZIP 的单文件上限；与单个附件限制分开。
+    max_backup_upload_bytes: int = 1024 * 1024 * 1024
 
     # 允许跨域来源(逗号分隔)
     cors_origins: str = "*"

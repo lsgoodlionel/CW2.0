@@ -492,29 +492,33 @@ def _find_member(zf: zipfile.ZipFile, target: str) -> str | None:
 @router.post("/import", response_model=DataImportOut)
 async def import_data(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """从 zip 备份恢复整站数据(整体替换现有数据)。"""
-    raw = await file.read()
+    # UploadFile 已落入可回退磁盘的临时文件；不要再把整个备份读入内存。
+    await file.seek(0)
+    file.file.seek(0, io.SEEK_END)
+    size = file.file.tell()
+    if size > settings.max_backup_upload_bytes:
+        raise HTTPException(status_code=413, detail="备份文件超过 1 GiB 网页恢复上限，请联系管理员制定离线恢复方案")
+    await file.seek(0)
     try:
-        zf = zipfile.ZipFile(io.BytesIO(raw))
+        zf = zipfile.ZipFile(file.file)
     except zipfile.BadZipFile:
         raise HTTPException(status_code=400, detail="不是有效的 zip 备份文件,请直接上传导出的 zip,勿先解压再压缩")
-
-    data_member = _find_member(zf, "data.json")
-    if data_member is None:
-        raise HTTPException(
-            status_code=400,
-            detail="备份缺少 data.json。请上传导出得到的原始 zip(若被系统自动解压成文件夹,"
-                   "请把文件夹里的文件直接打包,或重新导出)。",
-        )
-    try:
-        payload = json.loads(zf.read(data_member).decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="data.json 解析失败")
-
-    if payload.get("version") not in SUPPORTED_VERSIONS:
-        raise HTTPException(status_code=400, detail="备份版本不兼容")
-
-    counts = _restore(db, zf, payload)
-    return {"success": True, **counts}
+    with zf:
+        data_member = _find_member(zf, "data.json")
+        if data_member is None:
+            raise HTTPException(
+                status_code=400,
+                detail="备份缺少 data.json。请上传导出得到的原始 zip(若被系统自动解压成文件夹,"
+                       "请把文件夹里的文件直接打包,或重新导出)。",
+            )
+        try:
+            payload = json.loads(zf.read(data_member).decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise HTTPException(status_code=400, detail="data.json 解析失败")
+        if payload.get("version") not in SUPPORTED_VERSIONS:
+            raise HTTPException(status_code=400, detail="备份版本不兼容")
+        counts = _restore(db, zf, payload)
+        return {"success": True, **counts}
 
 
 def _dt(v):
