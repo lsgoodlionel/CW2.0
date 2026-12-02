@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
+  Alert, Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
   Select, Switch, InputNumber, Tabs,
 } from 'antd'
 import { DownloadOutlined, UploadOutlined, ExclamationCircleFilled } from '@ant-design/icons'
@@ -25,7 +25,6 @@ const WORKINDUSTRY: FieldDef[] = [
 const FINANCE: FieldDef[] = [
   { name: 'bank_name', label: '开户银行' },
   { name: 'bank_account', label: '银行账号' },
-  { name: 'accounting_standard', label: '执行会计准则', placeholder: '小企业会计准则' },
   { name: 'currency', label: '记账本位币', placeholder: '人民币' },
   { name: 'start_period', label: '启用会计期间', placeholder: '如 2025-01' },
 ]
@@ -47,7 +46,7 @@ const SECTION_TABS: { key: SettingsSection; label: string }[] = [
 ]
 const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Company)[]> = {
   registration: WORKINDUSTRY.map((field) => field.name),
-  finance: [...FINANCE.map((field) => field.name), 'taxpayer_kind', 'is_small_micro',
+  finance: [...FINANCE.map((field) => field.name), 'accounting_standard', 'taxpayer_kind', 'is_small_micro',
     'small_micro_auto', 'restricted_industry'],
   personnel: [...STAFF.map((field) => field.name), 'large_voucher_threshold'],
 }
@@ -98,7 +97,10 @@ export default function Settings() {
         <Col xs={24} md={12} key={f.name}>
           <Form.Item name={f.name} label={f.label}
             rules={f.required ? [{ required: true, message: `请填写${f.label}` }] : []}>
-            <Input placeholder={f.placeholder} />
+            {f.name === 'industry' ? <Select showSearch placeholder="选择主营行业" options={[
+              '软件和信息技术服务业', '科技和技术服务业', '商务服务业', '批发和零售业',
+              '制造业', '其他行业',
+            ].map((value) => ({ value, label: value }))} /> : <Input placeholder={f.placeholder} />}
           </Form.Item>
         </Col>
       ))}
@@ -115,6 +117,13 @@ export default function Settings() {
           {section === 'registration' && renderFields(WORKINDUSTRY)}
           {section === 'finance' && <>
             {renderFields(FINANCE)}
+            <Form.Item name="accounting_standard" label="执行会计准则" rules={[{ required: true }]}>
+              <Select options={[
+                { value: '小企业会计准则', label: '小企业会计准则' },
+                { value: '企业会计准则', label: '企业会计准则' },
+              ]} />
+            </Form.Item>
+            <Alert type="warning" showIcon message="切换准则只影响规则候选" description="现有科目表和财务报表主要沿用 CW 小企业口径。切换为企业会计准则不会自动转换科目、历史凭证或报表，启用前须核对账套与报表适用性。" />
             <Divider orientation="left" plain>税务身份</Divider>
             <Row gutter={16}>
               <Col xs={24} md={12}>

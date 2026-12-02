@@ -33,10 +33,15 @@ interface AccountSuggestion {
 
 interface TemplatePreview {
   matched: boolean
+  source?: 'tenant' | 'system'
+  preset_code?: string | null
+  signal?: string | null
+  role?: string
+  event?: string
   name?: string
   version?: number
   rationale?: string
-  lines?: { side: 'debit' | 'credit'; account_code: string; account_name: string; amount_basis: string }[]
+  lines?: { side: 'debit' | 'credit'; account_code: string; account_name: string; sub_account_name?: string; amount_basis: string }[]
   warnings: string[]
 }
 
@@ -98,6 +103,9 @@ const contextOptions = [
   '未说明', '已经付款', '尚未付款', '费用报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息',
   '银行利息已入账', '退款或红冲',
+  '材料已验收且已付款', '材料已验收尚未付款',
+  '商品已验收且已付款', '商品已验收尚未付款',
+  '银行回单业务已核实',
 ]
 
 const eventLabels: Record<string, string> = {
@@ -105,10 +113,13 @@ const eventLabels: Record<string, string> = {
   unpaid: '经办人选择尚未付款', reimbursement: '费用报销',
   service_fulfilled: '服务已完成', invoice_unfulfilled: '仅开票未履约',
   advance_fulfilled: '预收服务已完成', bank_interest_received: '银行利息已入账',
+  inventory_received_paid: '存货验收入库且已付款',
+  inventory_received_unpaid: '存货验收入库尚未付款',
+  bank_transaction_confirmed: '银行回单业务已核实',
   reversal: '退款或红冲', production_use: '生产用途',
 }
 
-const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', neutral: '银行收息', unknown: '待确认' }
+const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', neutral: '银行往来', unknown: '待确认' }
 
 function fieldText(value: unknown) {
   if (value == null || value === '') return <Typography.Text type="secondary">—</Typography.Text>
@@ -407,20 +418,26 @@ export default function Intake() {
                 options={contextOptions.map((value) => ({ value, label: value }))}
                 onChange={(value) => { setBusinessContext(value); setSuggestion(null); setTemplatePreview(null) }} />
               <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>获取科目建议</Button>
-              <Button loading={previewingTemplate} onClick={() => void previewTemplate(selected.id)}>查看已批准分录模板</Button>
+              <Button loading={previewingTemplate} onClick={() => void previewTemplate(selected.id)}>查看适配分录规则</Button>
             </Space>
             {templatePreview && <Alert type={templatePreview.matched ? 'info' : 'warning'} showIcon
-              message={templatePreview.matched ? `${templatePreview.name} v${templatePreview.version} · 待人工填金额` : '当前没有唯一匹配的已批准模板'}
+              message={templatePreview.matched ? `${templatePreview.source === 'system' ? '系统规则包' : '本账套规则'}：${templatePreview.name} v${templatePreview.version} · 待人工填金额` : '当前没有唯一适配规则'}
               description={<Space direction="vertical" size={0}>
                 {templatePreview.rationale && <span>批准依据：{templatePreview.rationale}</span>}
                 {templatePreview.lines?.map((line, index) => <span key={`${line.account_code}-${index}`}>
-                  {line.side === 'debit' ? '借' : '贷'}：{line.account_code} {line.account_name} · 金额人工核对（{line.amount_basis}）
+                  {line.side === 'debit' ? '借' : '贷'}：{line.account_code} {line.account_name}{line.sub_account_name ? ` / ${line.sub_account_name}` : ''} · 金额人工核对（{line.amount_basis}）
                 </span>)}
                 {templatePreview.warnings.map((warning) => <span key={warning}>{warning}</span>)}
+                <Button size="small" onClick={() => navigate(`/financial-rules?${new URLSearchParams({
+                  ...(templatePreview.preset_code ? { preset: templatePreview.preset_code } : {}),
+                  ...(templatePreview.signal ? { signal: templatePreview.signal } : {}),
+                  ...(templatePreview.role ? { role: templatePreview.role } : {}),
+                  ...(templatePreview.event ? { event: templatePreview.event } : {}),
+                }).toString()}`)}>结果不符？调整或新建对应规则</Button>
               </Space>} />}
             {suggestion && <Alert type="info" showIcon message={`候选科目：${suggestion.account_code} ${suggestion.account_name}`}
               description={<Space direction="vertical" size={0}>
-                <span>{suggestion.source === 'approved_rule' ? '本账套已批准模板' : suggestion.source === 'rule' ? '内置规则' : suggestion.source === 'model' ? '模型建议' : '科目候选'}：{suggestion.reason}</span>
+                <span>{suggestion.source === 'approved_rule' ? '本账套已批准模板' : suggestion.source === 'system_pack' ? '适配系统规则包' : suggestion.source === 'rule' ? '内置规则' : suggestion.source === 'model' ? '模型建议' : '科目候选'}：{suggestion.reason}</span>
                 {suggestion.business_event && <span>业务事件：{eventLabels[suggestion.business_event] || suggestion.business_event}</span>}
                 {suggestion.party_role && <span>本账套角色：{roleLabels[suggestion.party_role] || suggestion.party_role}</span>}
                 {suggestion.confidence != null && <span>模型自报置信度：{Math.round(suggestion.confidence * 100)}%（未经本账套样本校准）</span>}

@@ -30,12 +30,12 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 28
+EXPORT_VERSION = 29
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
+SUPPORTED_VERSIONS = set(range(1, 30))
 
 
 def _json_safe(v):
@@ -129,6 +129,11 @@ def build_backup_zip(db: Session) -> bytes:
              "approval_note": row.approval_note}
             for row in db.scalars(select(financial_rules.FinancialRule)
                                   .order_by(financial_rules.FinancialRule.id)).all()
+        ],
+        "financial_rule_preset_overrides": [
+            {"tenant_ref": row.tenant_id, "preset_code": row.preset_code,
+             "disabled": row.disabled}
+            for row in db.scalars(select(financial_rules.FinancialRulePresetOverride)).all()
         ],
         "company_seals": [
             {"kind": seal.kind, "sha256": seal.sha256,
@@ -600,6 +605,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.AuthPreset))
     db.execute(delete(llm_settings.LlmSettings))
     db.execute(delete(financial_rules.FinancialRule))
+    db.execute(delete(financial_rules.FinancialRulePresetOverride))
     db.execute(delete(models.UserRole))
     db.execute(delete(models.RolePermission))
     if scope_tid is None:
@@ -714,6 +720,16 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             approval_note=entry.get("approval_note", ""),
             created_at=_dt(entry.get("created_at")),
             approved_at=_dt(entry.get("approved_at"))))
+
+    for entry in payload.get("financial_rule_preset_overrides", []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
+        code = entry.get("preset_code")
+        if (target_tid is None or not isinstance(code, str) or not 1 <= len(code) <= 60
+                or not isinstance(entry.get("disabled"), bool)):
+            raise ValueError("系统规则停用配置无效")
+        db.add(financial_rules.FinancialRulePresetOverride(
+            tenant_id=target_tid, preset_code=code,
+            disabled=entry["disabled"]))
 
     # 3b. 客户(记录旧 ref → 新对象映射)
     ref_to_customer: dict[int, models.Customer] = {}

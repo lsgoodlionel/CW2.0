@@ -34,6 +34,25 @@ _SIGNALS = (
     ("办公租赁", ("办公租赁", "办公室租赁", "办公场地租赁")),
     ("软件服务", ("软件服务", "软件订阅", "软件许可")),
     ("办公用品", ("办公用品", "文具")),
+    ("物业服务", ("物业管理费", "物业服务费")),
+    ("办公电费", ("办公电费", "办公用电")),
+    ("办公水费", ("办公水费", "办公用水")),
+    ("差旅服务", ("差旅费", "出差交通费", "出差住宿费")),
+    ("办公维修", ("办公设备维修", "办公室维修", "办公维修费")),
+    ("广告推广", ("广告费", "推广服务费", "广告推广费")),
+    ("销售运输", ("销售运费", "发货运费", "物流运费")),
+    ("借款利息", ("借款利息", "贷款利息")),
+    ("生产材料", ("生产用原材料", "原材料采购", "生产材料")),
+    ("库存商品采购", ("库存商品采购", "商品采购", "外购商品")),
+    ("股东出资", ("股东出资", "实缴出资", "股东投资款")),
+    ("短期借款到账", ("短期借款到账", "短期贷款发放")),
+    ("短期借款归还", ("短期借款本金归还", "短期贷款本金还款")),
+    ("客户回款", ("客户回款", "应收货款到账", "应收账款收回")),
+    ("供应商付款", ("供应商货款支付", "应付账款支付")),
+    ("工资发放", ("工资发放", "工资代发")),
+    ("税费缴纳", ("缴纳税款", "税费缴纳")),
+    ("备用金借支", ("员工备用金借支", "备用金发放")),
+    ("报销款支付", ("员工报销款支付", "费用报销款支付")),
 )
 
 
@@ -88,6 +107,11 @@ def _event(context: str) -> str:
         "银行利息": "bank_interest_context",
         "银行利息已入账": "bank_interest_received",
         "生产用途": "production_use",
+        "材料已验收且已付款": "inventory_received_paid",
+        "材料已验收尚未付款": "inventory_received_unpaid",
+        "商品已验收且已付款": "inventory_received_paid",
+        "商品已验收尚未付款": "inventory_received_unpaid",
+        "银行回单业务已核实": "bank_transaction_confirmed",
     }.get(value, "invoice_only")
 
 
@@ -109,6 +133,19 @@ def classify(document: IntakeDocument, company_name: str = "",
         role = "neutral"
         if "银行利息" not in signals:
             signals = (*signals, "银行利息")
+    if event.startswith("inventory_received") and document.document_type != "invoice":
+        return Evidence("unknown", event, signals,
+                        ("采购入库规则需要购方发票与验收事实",), True)
+    if event.startswith("inventory_received"):
+        expected = "生产材料" if business_context.startswith("材料") else "库存商品采购"
+        if expected not in signals or role != "buyer":
+            return Evidence(role, event, signals,
+                            ("入库类型、业务标签或本公司购方身份不一致",), True)
+    if event == "bank_transaction_confirmed":
+        if document.document_type != "payment":
+            return Evidence("unknown", event, signals,
+                            ("银行往来规则仅接受银行回单",), True)
+        role = "neutral"
     if event == "reimbursement" and role == "unknown":
         role = "buyer"
     warnings: list[str] = []
@@ -120,6 +157,8 @@ def classify(document: IntakeDocument, company_name: str = "",
         warnings.append("须核对原预收账款余额、合同履约证据及已计税额")
     if event == "bank_interest_received":
         warnings.append("须核对本次银行回单和利息收入明细")
+    if event == "bank_transaction_confirmed":
+        warnings.append("须核对回单用途、既有往来余额和银行流水；摘要不能单独证明业务性质")
     if event == "payment_confirmed":
         warnings.append("付款场景由经办人选择，仍须核对本次银行回单")
     if event == "production_use":

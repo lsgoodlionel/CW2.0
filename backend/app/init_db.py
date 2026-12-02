@@ -87,6 +87,12 @@ _ADDED_COLUMNS = {
         ("company_tax_id", "VARCHAR(40) DEFAULT ''"),
         ("approval_note", "VARCHAR(500) DEFAULT ''"),
     ],
+    "financial_rule_presets": [
+        ("standard", "VARCHAR(30) NOT NULL DEFAULT 'small'"),
+        ("industries", "JSON NOT NULL DEFAULT '[]'"),
+        ("pack_version", "VARCHAR(30) NOT NULL DEFAULT '2026.12.1'"),
+        ("auto_apply", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ],
     "intake_documents": [
         ("batch_id", "INTEGER"),
         ("expense_claim_id", "INTEGER"),

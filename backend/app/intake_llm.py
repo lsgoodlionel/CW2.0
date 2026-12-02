@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
-from .financial_rules import match_approved
+from .financial_rules import match_approved, match_system_preset, system_pack_disabled
 from .intake_models import IntakeDocument
 from .intake_feedback import record_model_suggestion
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
@@ -123,6 +123,20 @@ def suggest_account(db: Session, document_id: int,
                                          f"已批准模板 {approved.name} v{approved.version}；各行金额与结算仍须人工核对", None,
                                          "approved_rule", evidence.event, evidence.role,
                                          evidence.warnings + ("模板分录需人工逐行审核，不会自动入账",))
+    preset = match_system_preset(db, evidence, company)
+    if preset is not None:
+        business = ([line for line in preset.lines if line["account_code"] != "1002"]
+                    if evidence.role == "neutral" else
+                    [line for line in preset.lines if line["account_code"].startswith("6")])
+        if len(business) == 1:
+            account = next((item for item in accounts if item.code == business[0]["account_code"]), None)
+            if account is not None:
+                return AccountSuggestion(account.id, account.code, account.name,
+                                         f"系统规则包 {preset.name}（{preset.pack_version}）；请核对用途、金额和结算", None,
+                                         "system_pack", evidence.event, evidence.role,
+                                         evidence.warnings + ("可在财务规则页停用或建立账套覆盖版本",))
+    if system_pack_disabled(db, evidence):
+        return None
     candidate = rule_candidate(evidence)
     if candidate is not None:
         account = next((item for item in accounts if item.code == candidate.account_code), None)

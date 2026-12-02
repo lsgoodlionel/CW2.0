@@ -16,7 +16,7 @@ from app.database import Base
 from app.intake_models import IntakeBatch, IntakeDocument
 from app.intake_guard import IntakePostingReview
 from app.intake_feedback import AccountSuggestionFeedback
-from app.financial_rules import FinancialRule
+from app.financial_rules import FinancialRule, FinancialRulePreset, FinancialRulePresetOverride
 from app.intake_group_models import IntakeBatchGroup
 from app.routers import data_io
 from app.tenant import install_tenant_isolation, set_current_tenant
@@ -152,16 +152,25 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                            {"side": "credit", "account_code": "2202", "amount_basis": "manual"}],
                     rationale="已批准的测试规则", company_tax_id="TESTTAX12345678901",
                     approval_note="财务确认本账套测试场景使用此模板"))
+                db.add(FinancialRulePreset(code="test_pack", name="测试规则包", signal="服务器租赁",
+                    role="buyer", event="unpaid", lines=[
+                        {"side": "debit", "account_code": "6602", "amount_basis": "manual"},
+                        {"side": "credit", "account_code": "2202", "amount_basis": "manual"}],
+                    rationale="测试", required_evidence="测试", source_note="测试",
+                    standard="small", industries=[], pack_version="2026.12.1", auto_apply=True))
+                db.add(FinancialRulePresetOverride(tenant_id=1, preset_code="test_pack", disabled=True))
                 db.commit()
                 snapshot = data_io.build_backup_zip(db)
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
-                    assert payload["version"] == 28
+                    assert payload["version"] == 29
                     assert payload["intake_documents"][0]["claim_ref"] == claim.id
                     assert payload["intake_batch_groups"][0]["document_refs"] == [document.id]
                     assert payload["intake_batches"][0]["grouping_status"] == "completed"
                     assert len(payload["financial_rules"]) == 1
                     assert len(payload["account_suggestion_feedback"]) == 1
+                    assert payload["financial_rule_preset_overrides"] == [
+                        {"tenant_ref": 1, "preset_code": "test_pack", "disabled": True}]
                     data_io._restore(db, zf, payload)
                 restored_doc = db.scalar(select(IntakeDocument))
                 restored_rule = db.scalar(select(FinancialRule))
@@ -171,6 +180,7 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 assert restored_rule.lines[0]["account_code"] == "6602"
                 assert restored_rule.company_tax_id == "TESTTAX12345678901"
                 assert restored_rule.approval_note == "财务确认本账套测试场景使用此模板"
+                assert db.scalar(select(FinancialRulePresetOverride)).disabled
                 restored_group = db.scalar(select(IntakeBatchGroup))
                 assert restored_group.document_ids == [restored_doc.id]
                 assert restored_group.version == 2 and restored_group.reasons == ["测试关联"]
@@ -179,11 +189,18 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 assert restored_batch.grouping_attempts == 1
                 feedback = db.scalar(select(AccountSuggestionFeedback))
                 assert feedback.document_id == restored_doc.id and feedback.status == "accepted"
+                previous = dict(payload)
+                previous["version"] = 28
+                previous.pop("financial_rule_preset_overrides")
+                with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
+                    data_io._restore(db, zf, previous)
+                assert db.scalar(select(FinancialRulePresetOverride)) is None
                 legacy = dict(payload)
                 legacy["version"] = 26
                 legacy.pop("financial_rules")
                 legacy.pop("intake_batch_groups")
                 legacy.pop("account_suggestion_feedback")
+                legacy.pop("financial_rule_preset_overrides")
                 legacy["intake_batches"] = [{key: value for key, value in entry.items()
                     if not key.startswith("grouping_")} for entry in payload["intake_batches"]]
                 legacy["intake_documents"] = [{key: value for key, value in entry.items()
@@ -192,6 +209,7 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                     data_io._restore(db, zf, legacy)
                 assert db.scalar(select(FinancialRule)) is None
                 assert db.scalar(select(AccountSuggestionFeedback)) is None
+                assert db.scalar(select(FinancialRulePresetOverride)) is None
                 assert db.scalar(select(IntakeBatchGroup)) is None
                 assert db.scalar(select(IntakeBatch)).grouping_status == "queued"
                 assert db.scalar(select(IntakeDocument)).expense_claim_id is None

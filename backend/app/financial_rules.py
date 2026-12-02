@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, Integer, JSON, String, UniqueConstraint, func, select
+from sqlalchemy import Boolean, DateTime, Integer, JSON, String, UniqueConstraint, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import models, auth_svc
@@ -16,9 +16,10 @@ from .tenant import TenantMixin, get_current_tenant, tenant_get
 from .config import is_saas
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
-SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品"}
-EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received"}
+SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
 ROLES = {"buyer", "seller", "neutral"}
+NEUTRAL_SIGNALS = {"股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 
 
 class FinancialRule(Base, TenantMixin):
@@ -40,7 +41,7 @@ class FinancialRule(Base, TenantMixin):
 
 
 class FinancialRulePreset(Base):
-    """系统级示例目录。预置内容不能直接参与账套匹配。"""
+    """系统级版本化规则目录；只有 auto_apply 且条件唯一的规则参与建议。"""
     __tablename__ = "financial_rule_presets"
     code: Mapped[str] = mapped_column(String(60), primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -51,12 +52,26 @@ class FinancialRulePreset(Base):
     rationale: Mapped[str] = mapped_column(String(500), nullable=False)
     required_evidence: Mapped[str] = mapped_column(String(500), nullable=False)
     source_note: Mapped[str] = mapped_column(String(500), nullable=False)
+    standard: Mapped[str] = mapped_column(String(30), default="small", nullable=False)
+    industries: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    pack_version: Mapped[str] = mapped_column(String(30), default="2026.12.1", nullable=False)
+    auto_apply: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class FinancialRulePresetOverride(Base, TenantMixin):
+    """账套可停用系统规则；修改口径应新建本账套规则版本。"""
+    __tablename__ = "financial_rule_preset_overrides"
+    __table_args__ = (UniqueConstraint("tenant_id", "preset_code", name="uq_financial_preset_override"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    preset_code: Mapped[str] = mapped_column(String(60), nullable=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class TemplateLine(BaseModel):
     side: Literal["debit", "credit"]
     account_code: str = Field(min_length=4, max_length=20)
     amount_basis: Literal["net", "tax", "gross", "manual"] = "manual"
+    sub_account_name: str = Field(default="", max_length=100)
     note: str = Field(default="", max_length=200)
 
 
@@ -98,14 +113,24 @@ def _validate(db: Session, payload: RuleIn) -> None:
         raise HTTPException(422, "业务标签或事件不受支持")
     if payload.role == "seller" and payload.event not in {"service_fulfilled", "advance_fulfilled"}:
         raise HTTPException(422, "销售方仅可在已履约场景设模板")
-    if payload.role == "neutral" and (payload.signal, payload.event) != ("银行利息", "bank_interest_received"):
-        raise HTTPException(422, "中性角色仅可用于已核实的银行利息")
+    if payload.role == "neutral" and not (
+            (payload.signal, payload.event) == ("银行利息", "bank_interest_received")
+            or (payload.signal in NEUTRAL_SIGNALS and payload.event == "bank_transaction_confirmed")):
+        raise HTTPException(422, "中性角色仅可用于已核实的银行往来")
     if {line.side for line in payload.lines} != {"debit", "credit"}:
         raise HTTPException(422, "模板须同时有借方和贷方")
     codes = {line.account_code for line in payload.lines}
     accounts = db.scalars(select(models.Account).where(models.Account.tenant_id == _tenant(), models.Account.code.in_(codes), models.Account.is_active.is_(True))).all()
     if {account.code for account in accounts} != codes:
         raise HTTPException(422, "模板包含非本账套启用科目")
+    account_by_code = {account.code: account.id for account in accounts}
+    for line in payload.lines:
+        if line.sub_account_name and db.scalar(select(models.SubAccount.id).where(
+                models.SubAccount.tenant_id == _tenant(),
+                models.SubAccount.account_id == account_by_code[line.account_code],
+                models.SubAccount.name == line.sub_account_name,
+                models.SubAccount.is_active.is_(True)).limit(1)) is None:
+            raise HTTPException(422, "模板明细科目不属于启用的一级科目")
 
 
 @router.get("", dependencies=[Depends(_admin)])
@@ -118,8 +143,178 @@ def list_presets(db: Session = Depends(get_db)):
     """仅供管理员挑选、编辑后另存为本账套草稿；不表示财务批准。"""
     return [{key: getattr(row, key) for key in (
         "code", "name", "signal", "role", "event", "lines", "rationale",
-        "required_evidence", "source_note")}
+        "required_evidence", "source_note", "standard", "industries", "pack_version", "auto_apply")}
         for row in db.scalars(select(FinancialRulePreset).order_by(FinancialRulePreset.code)).all()]
+
+
+def _standard(company: models.CompanyInfo | None) -> str | None:
+    return {"小企业会计准则": "small", "企业会计准则": "enterprise"}.get(
+        company.accounting_standard if company else "")
+
+
+def _industry(company: models.CompanyInfo | None) -> str:
+    name = (company.industry if company else "").strip().lower()
+    for slug, words in (("technology", ("软件", "信息", "科技", "技术", "互联网")),
+                        ("manufacturing", ("制造", "工业", "生产")),
+                        ("trade", ("贸易", "批发", "零售", "电商", "商贸")),
+                        ("service", ("服务", "咨询"))):
+        if any(word in name for word in words):
+            return slug
+    return "general"
+
+
+def match_system_preset(db: Session, evidence: Evidence,
+                        company: models.CompanyInfo | None = None) -> FinancialRulePreset | None:
+    """只有条件唯一、科目可用的适配包才形成建议；账套规则始终优先。"""
+    if evidence.blocked or len(evidence.signals) != 1 or evidence.role not in ROLES:
+        return None
+    tenant_id = _tenant()
+    company = company or db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == tenant_id).limit(1))
+    standard = _standard(company)
+    if not standard:
+        return None
+    approved = db.scalar(select(FinancialRule.id).where(
+        FinancialRule.tenant_id == tenant_id,
+        FinancialRule.status == "approved", FinancialRule.role == evidence.role,
+        FinancialRule.event == evidence.event,
+        FinancialRule.signal == evidence.signals[0]).limit(1))
+    if approved is not None:
+        return None
+    disabled = set(db.scalars(select(FinancialRulePresetOverride.preset_code).where(
+        FinancialRulePresetOverride.tenant_id == tenant_id,
+        FinancialRulePresetOverride.disabled.is_(True))).all())
+    rows = db.scalars(select(FinancialRulePreset).where(
+        FinancialRulePreset.auto_apply.is_(True), FinancialRulePreset.standard == standard,
+        FinancialRulePreset.signal == evidence.signals[0],
+        FinancialRulePreset.role == evidence.role,
+        FinancialRulePreset.event == evidence.event)).all()
+    industry = _industry(company)
+    rows = [row for row in rows if row.code not in disabled
+            and (not row.industries or industry in row.industries)]
+    if len(rows) != 1:
+        return None
+    codes = {line["account_code"] for line in rows[0].lines}
+    active = set(db.scalars(select(models.Account.code).where(
+        models.Account.tenant_id == tenant_id, models.Account.is_active.is_(True),
+        models.Account.code.in_(codes))).all())
+    if active != codes:
+        return None
+    for line in rows[0].lines:
+        sub = line.get("sub_account_name", "")
+        if sub and db.scalar(select(models.SubAccount.id).join(
+                models.Account, models.Account.id == models.SubAccount.account_id).where(
+                models.SubAccount.tenant_id == tenant_id,
+                models.Account.code == line["account_code"],
+                models.SubAccount.name == sub,
+                models.SubAccount.is_active.is_(True)).limit(1)) is None:
+            return None
+    return rows[0]
+
+
+def system_pack_disabled(db: Session, evidence: Evidence) -> bool:
+    """停用系统规则时不能再由旧内置候选或模型悄悄给出同条件结论。"""
+    if len(evidence.signals) != 1:
+        return False
+    standard = _standard(db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == _tenant()).limit(1)))
+    if not standard:
+        return False
+    return db.scalar(select(FinancialRulePresetOverride.id).join(
+        FinancialRulePreset, FinancialRulePreset.code == FinancialRulePresetOverride.preset_code).where(
+        FinancialRulePresetOverride.tenant_id == _tenant(),
+        FinancialRulePresetOverride.disabled.is_(True),
+        FinancialRulePreset.standard == standard,
+        FinancialRulePreset.signal == evidence.signals[0],
+        FinancialRulePreset.role == evidence.role,
+        FinancialRulePreset.event == evidence.event).limit(1)) is not None
+
+
+@router.get("/packs", dependencies=[Depends(_admin)])
+def list_rule_packs(db: Session = Depends(get_db)):
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).limit(1))
+    standard, industry = _standard(company), _industry(company)
+    disabled = set(db.scalars(select(FinancialRulePresetOverride.preset_code).where(
+        FinancialRulePresetOverride.tenant_id == _tenant(),
+        FinancialRulePresetOverride.disabled.is_(True))).all())
+    rows = db.scalars(select(FinancialRulePreset).where(
+        FinancialRulePreset.auto_apply.is_(True),
+        FinancialRulePreset.standard == standard).order_by(FinancialRulePreset.code)).all() if standard else []
+    accounts = db.scalars(select(models.Account).where(
+        models.Account.tenant_id == _tenant(), models.Account.is_active.is_(True))).all()
+    active_codes = {account.code for account in accounts}
+    active_ids = {account.id for account in accounts}
+    code_by_id = {account.id: account.code for account in accounts}
+    subs = db.scalars(select(models.SubAccount).where(
+        models.SubAccount.tenant_id == _tenant(),
+        models.SubAccount.is_active.is_(True),
+        models.SubAccount.account_id.in_(active_ids))).all()
+    active_subs = {(code_by_id[sub.account_id], sub.name) for sub in subs}
+    def usable(row: FinancialRulePreset) -> bool:
+        return all(line["account_code"] in active_codes and (
+            not line.get("sub_account_name") or
+            (line["account_code"], line["sub_account_name"]) in active_subs)
+            for line in row.lines)
+    return {"standard": standard, "industry": industry,
+            "pack_version": "2026.12.1", "rules": [
+                {"code": row.code, "name": row.name, "signal": row.signal,
+                 "role": row.role, "event": row.event, "lines": row.lines,
+                 "rationale": row.rationale,
+                 "required_evidence": row.required_evidence,
+                 "source_note": row.source_note,
+                 "disabled": row.code in disabled, "usable": usable(row)}
+                for row in rows if not row.industries or industry in row.industries]}
+
+
+@router.get("/coverage", dependencies=[Depends(_admin)])
+def account_rule_coverage(db: Session = Depends(get_db)):
+    """展示当前账套全部一级/二级科目和可用系统候选覆盖；不伪造通用分录。"""
+    pack = list_rule_packs(db)
+    accounts = db.scalars(select(models.Account).where(
+        models.Account.tenant_id == _tenant()).order_by(models.Account.code)).all()
+    subs = db.scalars(select(models.SubAccount).where(
+        models.SubAccount.tenant_id == _tenant()).order_by(models.SubAccount.code)).all()
+    active_codes = {account.code for account in accounts if account.is_active}
+    account_code_by_id = {account.id: account.code for account in accounts}
+    active_subs = {(account_code_by_id.get(sub.account_id), sub.name)
+                   for sub in subs if sub.is_active}
+    referenced = {line["account_code"] for rule in pack["rules"] if not rule["disabled"]
+                  and all(item["account_code"] in active_codes and (
+                      not item.get("sub_account_name") or
+                      (item["account_code"], item["sub_account_name"]) in active_subs)
+                      for item in rule["lines"])
+                  for line in rule["lines"]}
+    by_account: dict[int, list] = {}
+    for sub in subs:
+        by_account.setdefault(sub.account_id, []).append({"code": sub.code,
+                                                            "name": sub.name,
+                                                            "active": sub.is_active})
+    return {"account_count": len(accounts), "subaccount_count": len(subs),
+            "auto_account_count": sum(account.code in referenced for account in accounts),
+            "accounts": [{"code": account.code, "name": account.name,
+                          "active": account.is_active, "auto_candidate": account.code in referenced,
+                          "subaccounts": by_account.get(account.id, [])}
+                         for account in accounts]}
+
+
+class PackSwitchIn(BaseModel):
+    disabled: bool
+
+
+@router.put("/packs/{code}", dependencies=[Depends(_admin)])
+def switch_rule_pack(code: str, payload: PackSwitchIn, db: Session = Depends(get_db)):
+    preset = db.get(FinancialRulePreset, code)
+    if preset is None or not preset.auto_apply:
+        raise HTTPException(404, "系统规则不存在")
+    row = db.scalar(select(FinancialRulePresetOverride).where(
+        FinancialRulePresetOverride.tenant_id == _tenant(),
+        FinancialRulePresetOverride.preset_code == code).limit(1))
+    if row is None:
+        row = FinancialRulePresetOverride(tenant_id=_tenant(), preset_code=code)
+        db.add(row)
+    row.disabled = payload.disabled
+    db.commit()
+    return {"code": code, "disabled": row.disabled}
 
 
 @router.get("/model-feedback/export", dependencies=[Depends(_admin)])
@@ -208,7 +403,7 @@ def preview_rule(rule_id: int, db: Session = Depends(get_db)):
 
 class DocumentPreviewIn(BaseModel):
     document_id: int = Field(gt=0)
-    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成", "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "银行利息已入账", "退款或红冲"] = "未说明"
+    business_context: Literal["未说明", "已经付款", "尚未付款", "费用报销", "服务已经完成", "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息", "银行利息已入账", "材料已验收且已付款", "材料已验收尚未付款", "商品已验收且已付款", "商品已验收尚未付款", "银行回单业务已核实", "退款或红冲"] = "未说明"
 
 
 @router.post("/document-preview")
@@ -225,16 +420,24 @@ def document_preview(payload: DocumentPreviewIn, request: Request, db: Session =
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).order_by(models.CompanyInfo.id).limit(1))
     evidence = classify(document, company.name if company else "", company.tax_number if company else "", payload.business_context)
     rule = match_approved(db, evidence)
-    if rule is None:
-        return {"matched": False, "warnings": list(evidence.warnings) + ["当前账套没有唯一匹配的已批准模板，请人工填写分录"]}
-    codes = {line["account_code"] for line in rule.lines}
+    preset = None if rule is not None else match_system_preset(db, evidence, company)
+    if rule is None and preset is None:
+        return {"matched": False, "signal": evidence.signals[0] if len(evidence.signals) == 1 else None,
+                "role": evidence.role, "event": evidence.event,
+                "warnings": list(evidence.warnings) + ["没有唯一适配的账套或系统规则，请打开财务规则调整"]}
+    chosen = rule or preset
+    codes = {line["account_code"] for line in chosen.lines}
     accounts = db.scalars(select(models.Account).where(models.Account.tenant_id == _tenant(), models.Account.code.in_(codes), models.Account.is_active.is_(True))).all()
     account_by_code = {account.code: account for account in accounts}
     if len(account_by_code) != len(codes):
         return {"matched": False, "warnings": ["模板中的科目已停用，请管理员更新规则版本"]}
-    return {"matched": True, "rule_id": rule.id, "name": rule.name, "version": rule.version,
-            "rationale": rule.rationale,
+    return {"matched": True, "source": "tenant" if rule else "system",
+            "rule_id": rule.id if rule else None, "preset_code": preset.code if preset else None,
+            "name": chosen.name, "version": rule.version if rule else preset.pack_version,
+            "signal": evidence.signals[0] if len(evidence.signals) == 1 else None,
+            "role": evidence.role, "event": evidence.event,
+            "rationale": chosen.rationale,
             "lines": [{**line, "account_id": account_by_code[line["account_code"]].id,
                        "account_name": account_by_code[line["account_code"]].name,
-                       "amount": None, "requires_manual_review": True} for line in rule.lines],
+                       "amount": None, "requires_manual_review": True} for line in chosen.lines],
             "warnings": list(evidence.warnings) + ["各行金额、税务和结算证据须人工核对，预览不会创建或过账凭证"]}

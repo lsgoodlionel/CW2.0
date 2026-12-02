@@ -4,10 +4,13 @@ from sqlalchemy import select
 from .financial_rules import FinancialRulePreset
 
 SOURCE = "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。"
+SOURCE_ENTERPRISE = "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。"
+PACK_VERSION = "2026.12.1"
 
 
-def _line(side: str, code: str, note: str) -> dict:
-    return {"side": side, "account_code": code, "amount_basis": "manual", "note": note}
+def _line(side: str, code: str, note: str, sub_account_name: str = "") -> dict:
+    return {"side": side, "account_code": code, "amount_basis": "manual",
+            "sub_account_name": sub_account_name, "note": note}
 
 
 # 历史凭证仅支持选取业务类别，不能证明所有企业适用同一科目或税务处理。
@@ -54,12 +57,112 @@ PRESETS = (
 )
 
 
+# 自动匹配只给出分录草案；账套自定义已批准规则优先，金额与业务事实仍由录入人确认。
+# 对于未证明的用途、资本化、税额、跨期与金融工具，不生成自动规则。
+_COMMON_EXPENSES = (
+    ("software_subscription", "软件订阅", "软件服务", "6602", ("technology", "service", "trade", "manufacturing")),
+    ("office_supplies", "办公用品", "办公用品", "6602", ()),
+    ("property_fee", "物业管理费", "物业服务", "6602", ()),
+    ("electricity_admin", "办公电费", "办公电费", "6602", ()),
+    ("water_admin", "办公水费", "办公水费", "6602", ()),
+    ("travel_admin", "管理差旅费", "差旅服务", "6602", ()),
+    ("repair_admin", "办公维修费", "办公维修", "6602", ()),
+    ("advertising_sales", "广告推广费", "广告推广", "6601", ()),
+    ("logistics_sales", "销售运费", "销售运输", "6601", ("trade", "manufacturing")),
+    ("bank_loan_interest", "借款利息", "借款利息", "6603", ()),
+)
+_COMMON_SUBACCOUNTS = {
+    "软件服务": "办公费", "办公用品": "办公费", "办公电费": "水电费",
+    "办公水费": "水电费", "差旅服务": "差旅费", "广告推广": "广告宣传费",
+    "销售运输": "运输费", "借款利息": "利息支出",
+}
+
+
+def _expense_packs():
+    for slug, title, signal, account, industries in _COMMON_EXPENSES:
+        for event, suffix, settlement in (("payment_confirmed", "已付款", "1002"),
+                                          ("unpaid", "未付款", "2202")):
+            # 已发生而未付款的利息属于应付利息，不能笼统挂应付账款。
+            payable = "2232" if signal == "借款利息" and event == "unpaid" else settlement
+            yield (f"pack_{slug}_{event}", f"{title}（{suffix}）", signal,
+                   "buyer", event,
+                   [_line("debit", account, "仅限已明确的本期用途和费用归属",
+                          _COMMON_SUBACCOUNTS.get(signal, "")),
+                    _line("credit", payable, "核对本次结算或应付明细")],
+                   f"{title}在用途、期间及结算状态已证实时的常规起始分录。",
+                   "核对发票、合同或账单、实际用途、所属期间及本次付款或应付证据。",
+                   industries)
+
+
+def _inventory_packs():
+    for slug, title, signal, account, industries in (
+        ("manufacturing_material", "生产原材料采购", "生产材料", "1403", ("manufacturing",)),
+        ("trade_merchandise", "外购库存商品", "库存商品采购", "1405", ("trade",)),
+    ):
+        for event, suffix, settlement in (
+            ("inventory_received_paid", "验收入库且已付款", "1002"),
+            ("inventory_received_unpaid", "验收入库尚未付款", "2202"),
+        ):
+            yield (f"pack_{slug}_{event}", f"{title}（{suffix}）", signal,
+                   "buyer", event,
+                   [_line("debit", account, "只含已验收入库的存货成本；进项税需单独核定"),
+                    _line("credit", settlement, "核对付款或供应商往来")],
+                   "采购发票、验收与结算状态均已核实时的存货主线草案。",
+                   "核对采购合同、入库单、数量单价、发票税额、付款或应付记录；不含税额及运杂费分摊。",
+                   industries)
+
+
+def _bank_packs():
+    for slug, title, signal, debit, credit, sub in (
+        ("capital", "股东实缴出资到账", "股东出资", "1002", "4001", ""),
+        ("short_loan_in", "短期借款本金到账", "短期借款到账", "1002", "2001", ""),
+        ("short_loan_out", "归还短期借款本金", "短期借款归还", "2001", "1002", ""),
+        ("receivable_in", "客户应收账款回款", "客户回款", "1002", "1122", ""),
+        ("payable_out", "供应商应付账款付款", "供应商付款", "2202", "1002", ""),
+        ("payroll_out", "已计提工资发放", "工资发放", "2211", "1002", "工资"),
+        ("tax_out", "已计提税费缴纳", "税费缴纳", "2221", "1002", ""),
+        ("advance_out", "员工备用金借支", "备用金借支", "1221", "1002", "备用金"),
+        ("claim_out", "已批准报销款支付", "报销款支付", "2241", "1002", ""),
+    ):
+        yield (f"pack_bank_{slug}", title, signal, "neutral", "bank_transaction_confirmed",
+               [_line("debit", debit, "核对本次回单、合同或既有往来余额", sub),
+                _line("credit", credit, "核对本次银行流水和对方明细")],
+               "银行回单用途已核实且相关往来已存在时的主线分录草案。",
+               "本次银行回单、银行流水、相关合同或决议及原往来凭证；税费和薪酬须核对明细。",
+               ())
+
+
+PACK_PRESETS = tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs())
+AUTO_LEGACY = {
+    "bank_account_fee", "bank_transfer_fee", "server_rent_paid", "server_rent_unpaid",
+    "telecom_paid", "telecom_unpaid", "office_rent_paid", "office_rent_unpaid",
+    "fuel_reimbursement", "bank_interest_received",
+}
+
+
 def seed_financial_rule_presets(db) -> None:
-    """只补缺失的目录项，避免启动时改写已经展示的示例。"""
-    existing = set(db.scalars(select(FinancialRulePreset.code)).all())
+    """系统目录幂等补齐；现有 13 条历史示例不改内容。"""
+    existing = {row.code: row for row in db.scalars(select(FinancialRulePreset)).all()}
     for code, name, signal, role, event, lines, rationale, evidence in PRESETS:
         if code in existing:
             continue
         db.add(FinancialRulePreset(code=code, name=name, signal=signal, role=role,
                                    event=event, lines=lines, rationale=rationale,
-                                   required_evidence=evidence, source_note=SOURCE))
+                                   required_evidence=evidence, source_note=SOURCE,
+                                   standard="small", industries=[], pack_version=PACK_VERSION,
+                                   auto_apply=code in AUTO_LEGACY))
+    # 旧安装已有历史模板时只补系统元数据，不覆盖展示过的分录文本。
+    for code in AUTO_LEGACY:
+        if code in existing and existing[code].pack_version == PACK_VERSION:
+            existing[code].auto_apply = True
+    for code, name, signal, role, event, lines, rationale, evidence, industries in PACK_PRESETS:
+        for standard in ("small", "enterprise"):
+            key = f"{'s' if standard == 'small' else 'e'}_{code}"
+            if key in existing:
+                continue
+            db.add(FinancialRulePreset(code=key, name=name, signal=signal, role=role,
+                                       event=event, lines=lines, rationale=rationale,
+                                       required_evidence=evidence,
+                                       source_note=SOURCE if standard == "small" else SOURCE_ENTERPRISE,
+                                       standard=standard, industries=list(industries),
+                                       pack_version=PACK_VERSION, auto_apply=True))

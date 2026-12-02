@@ -43,7 +43,12 @@ class CompanyOut(CompanyFields):
 
 
 class CompanyUpdate(CompanyFields):
-    pass
+    @field_validator("accounting_standard")
+    @classmethod
+    def supported_accounting_standard(cls, value: str) -> str:
+        if value not in {"小企业会计准则", "企业会计准则"}:
+            raise ValueError("执行会计准则须选择小企业会计准则或企业会计准则")
+        return value
 
 
 # ---------- 二级科目 ----------
