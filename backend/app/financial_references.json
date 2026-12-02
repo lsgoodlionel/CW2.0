@@ -77,6 +77,32 @@
       "pages": 11,
       "sha256": "bc4c523bf025684f373100f6b0dac0a4d9cd8191b04adda7f5e67ba6a9dbcb34",
       "description": "以财政部原文为准；原文不能代替具体业务事实及账套口径。"
+    },
+    {
+      "id": "enterprise_reports_2019_legacy",
+      "title": "2019 年度一般企业财务报表格式 · 未执行新金融/收入/租赁准则",
+      "authority": "财政部",
+      "standard": "企业会计准则",
+      "category": "财务报表",
+      "status": "2019 格式，适用条件须核对",
+      "pdf_url": "/regulations/enterprise-reports-2019-legacy.pdf",
+      "official_url": "https://kjs.mof.gov.cn/zhengcefabu/201905/P020190510359607388970.pdf",
+      "pages": 12,
+      "sha256": "81957bc9e433c0ad23c4b14953f74438fa20f4885bbcd028eadff5cefdc2568c",
+      "description": "财会〔2019〕6号附件 1；适用于未执行新金融、新收入和新租赁准则的非金融企业，应核对实际执行情况。"
+    },
+    {
+      "id": "enterprise_reports_2019_current",
+      "title": "2019 年度一般企业财务报表格式 · 已执行新金融/收入/租赁准则",
+      "authority": "财政部",
+      "standard": "企业会计准则",
+      "category": "财务报表",
+      "status": "2019 格式，适用条件须核对",
+      "pdf_url": "/regulations/enterprise-reports-2019-current.pdf",
+      "official_url": "https://kjs.mof.gov.cn/zhengcefabu/201905/P020190510359607790104.pdf",
+      "pages": 18,
+      "sha256": "cf442fbfd7f4b17e07c2de5b4499e8a82e0983ff09a7d7e8f02fcde455508e8f",
+      "description": "财会〔2019〕6号附件 2；适用于已执行新金融、新收入和新租赁准则的非金融企业，应核对过渡规定。"
     }
   ],
   "small_enterprise_accounts": [
