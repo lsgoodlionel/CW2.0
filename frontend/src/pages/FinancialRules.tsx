@@ -4,18 +4,21 @@ import { http, Account } from '../api'
 
 type Line = { side: 'debit' | 'credit'; account_code: string; amount_basis: 'manual' | 'net' | 'tax' | 'gross'; note?: string }
 type Rule = { id: number; name: string; version: number; status: string; signal: string; role: string; event: string; lines: Line[]; rationale: string }
+type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string }
 const signals = ['银行账户管理费', '银行手续费', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品']
 const events = [{ value: 'invoice_only', label: '仅取得发票' }, { value: 'payment_confirmed', label: '已核实付款' }, { value: 'unpaid', label: '尚未付款' }, { value: 'reimbursement', label: '费用报销' }, { value: 'service_fulfilled', label: '服务已履约' }]
 const statusLabel: Record<string, string> = { draft: '待审批', approved: '已批准', retired: '已停用' }
 
 export default function FinancialRules() {
   const [rules, setRules] = useState<Rule[]>([])
+  const [presets, setPresets] = useState<Preset[]>([])
+  const [selectedPreset, setSelectedPreset] = useState<Preset | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<Rule | null>(null)
   const [form] = Form.useForm()
   const refresh = async () => { const { data } = await http.get<Rule[]>('/financial-rules'); setRules(data) }
-  useEffect(() => { void refresh(); http.get<Account[]>('/accounts').then(({ data }) => setAccounts(data.filter((a) => a.is_active))) }, [])
+  useEffect(() => { void refresh(); http.get<Account[]>('/accounts').then(({ data }) => setAccounts(data.filter((a) => a.is_active))); http.get<Preset[]>('/financial-rules/presets').then(({ data }) => setPresets(data)) }, [])
   const create = async () => {
     const values = await form.validateFields()
     setSaving(true)
@@ -38,6 +41,14 @@ export default function FinancialRules() {
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
     <Alert type="warning" showIcon message="模板仅供逐行核对" description="批准后才参与当前账套科目建议；金额、税务和结算仍须核对原件，模板不会自动记账。科目编码使用当前账套配置，不能直接视为某套会计准则的官方编码。" />
     <Card title="新增财务规则版本">
+      <Space direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
+        <Select allowClear placeholder="从初始模板填入（仍需修改并审批）" style={{ width: 380 }} options={presets.map((p) => ({ value: p.code, label: p.name }))} onChange={(code?: string) => {
+          const preset = presets.find((p) => p.code === code) || null
+          setSelectedPreset(preset)
+          if (preset) form.setFieldsValue({ name: preset.name, signal: preset.signal, role: preset.role, event: preset.event, lines: preset.lines.map((line) => ({ ...line })), rationale: preset.rationale })
+        }} />
+        {selectedPreset && <Alert type="info" showIcon message="使用前应核对的证据" description={<><p>{selectedPreset.required_evidence}</p><p>{selectedPreset.source_note}</p></>} />}
+      </Space>
       <Form form={form} layout="vertical" initialValues={{ role: 'buyer', event: 'unpaid', lines: [{ side: 'debit', amount_basis: 'manual' }, { side: 'credit', amount_basis: 'manual' }] }}>
         <Space wrap>
           <Form.Item name="name" label="规则名称" rules={[{ required: true }]}><Input maxLength={100} placeholder="同名递增版本" /></Form.Item>

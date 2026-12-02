@@ -38,6 +38,20 @@ class FinancialRule(Base, TenantMixin):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class FinancialRulePreset(Base):
+    """系统级示例目录。预置内容不能直接参与账套匹配。"""
+    __tablename__ = "financial_rule_presets"
+    code: Mapped[str] = mapped_column(String(60), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    signal: Mapped[str] = mapped_column(String(80), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    lines: Mapped[list] = mapped_column(JSON, nullable=False)
+    rationale: Mapped[str] = mapped_column(String(500), nullable=False)
+    required_evidence: Mapped[str] = mapped_column(String(500), nullable=False)
+    source_note: Mapped[str] = mapped_column(String(500), nullable=False)
+
+
 class TemplateLine(BaseModel):
     side: Literal["debit", "credit"]
     account_code: str = Field(min_length=4, max_length=20)
@@ -94,6 +108,15 @@ def _validate(db: Session, payload: RuleIn) -> None:
 @router.get("", dependencies=[Depends(_admin)])
 def list_rules(db: Session = Depends(get_db)):
     return [_out(row) for row in db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant()).order_by(FinancialRule.name, FinancialRule.version.desc())).all()]
+
+
+@router.get("/presets", dependencies=[Depends(_admin)])
+def list_presets(db: Session = Depends(get_db)):
+    """仅供管理员挑选、编辑后另存为本账套草稿；不表示财务批准。"""
+    return [{key: getattr(row, key) for key in (
+        "code", "name", "signal", "role", "event", "lines", "rationale",
+        "required_evidence", "source_note")}
+        for row in db.scalars(select(FinancialRulePreset).order_by(FinancialRulePreset.code)).all()]
 
 
 @router.post("", status_code=201, dependencies=[Depends(_admin)])
