@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag, message } from 'antd'
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Tabs, message } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import { http, Account } from '../api'
 
 type Line = { side: 'debit' | 'credit'; account_code: string; amount_basis: 'manual' | 'net' | 'tax' | 'gross'; sub_account_name?: string; note?: string }
 type Rule = { id: number; name: string; version: number; status: string; signal: string; role: string; event: string; lines: Line[]; rationale: string }
-type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string }
+type ReferenceLink = { document_id: string; page: number; label: string }
+type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; required_evidence: string; source_note: string; references: ReferenceLink[] }
+type ReferenceDocument = { id: string; title: string; authority: string; standard: string; category: string; status: string; pdf_url: string; official_url: string; pages: number; sha256: string; description: string }
+type StandardAccount = { code: string; name: string; category: string; page: number; current_name?: string; status: string }
 type PackRule = Preset & { disabled: boolean; usable: boolean }
 type PackCatalog = { standard: string | null; industry: string; pack_version: string; rules: PackRule[] }
 type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number;
@@ -25,6 +28,12 @@ export default function FinancialRules() {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<Rule | null>(null)
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'references' ? 'references' : 'rules')
+  const [references, setReferences] = useState<ReferenceDocument[]>([])
+  const [standardAccounts, setStandardAccounts] = useState<StandardAccount[]>([])
+  const [referenceFilter, setReferenceFilter] = useState('全部')
+  const [selectedReference, setSelectedReference] = useState<{ id: string; page: number } | null>(null)
+  const openReference = (link: ReferenceLink) => { setSelectedReference({ id: link.document_id, page: link.page }); setActiveTab('references') }
   const [form] = Form.useForm()
   const refresh = async () => { const { data } = await http.get<Rule[]>('/financial-rules'); setRules(data) }
   const fillPreset = (preset: Preset) => {
@@ -36,6 +45,8 @@ export default function FinancialRules() {
   const refreshCoverage = async () => { const { data } = await http.get<Coverage>('/financial-rules/coverage'); setCoverage(data) }
   useEffect(() => {
     void refresh(); void refreshPack(); void refreshCoverage()
+    http.get<ReferenceDocument[]>('/financial-rules/references').then(({ data }) => setReferences(data))
+    http.get<{ accounts: StandardAccount[] }>('/financial-rules/standard-accounts').then(({ data }) => setStandardAccounts(data.accounts))
     http.get<Account[]>('/accounts').then(({ data }) => setAccounts(data.filter((a) => a.is_active)))
     http.get<Preset[]>('/financial-rules/presets').then(({ data }) => {
       setPresets(data)
@@ -79,7 +90,34 @@ export default function FinancialRules() {
     setTimeout(() => URL.revokeObjectURL(url), 30000)
     message.success('已下载当前账套脱敏汇总；发布为规则前仍须财务审批')
   }
+  const currentReference = references.find((item) => item.id === selectedReference?.id) || references[0]
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
+    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[{ key: 'rules', label: '规则模板' }, { key: 'references', label: '法规原文与科目对照' }]} />
+    {activeTab === 'references' ? <>
+      <Alert type="info" showIcon message="财政部原文资料库" description="PDF 随当前版本保存，支持在线预览和下载。条文须结合生效时间、企业执行准则及真实业务核对；目录链接只提示参考位置，不等于自动批准分录。" />
+      <Card title="分类查看">
+        <Select value={referenceFilter} onChange={setReferenceFilter} style={{ width: 210, marginBottom: 16 }} options={['全部', '小企业会计准则', '企业会计准则', '通用'].map((value) => ({ value, label: value }))} />
+        <Table rowKey="id" size="small" pagination={false} dataSource={references.filter((item) => referenceFilter === '全部' || item.standard === referenceFilter)} columns={[
+          { title: '层级', render: (_: unknown, item: ReferenceDocument) => `${item.standard} / ${item.category}` },
+          { title: '文件', dataIndex: 'title' }, { title: '发布机关', dataIndex: 'authority' },
+          { title: '页数', dataIndex: 'pages' },
+          { title: '操作', render: (_: unknown, item: ReferenceDocument) => <Space><Button size="small" onClick={() => setSelectedReference({ id: item.id, page: 1 })}>预览</Button><a href={item.pdf_url} download>下载 PDF</a><a href={item.official_url} target="_blank" rel="noreferrer">官方原文</a></Space> },
+        ]} />
+      </Card>
+      {currentReference && <Card title={`${currentReference.title} · 第 ${selectedReference?.id === currentReference.id ? selectedReference.page : 1} 页`} extra={<a href={currentReference.official_url} target="_blank" rel="noreferrer">核对财政部原文</a>}>
+        <p>{currentReference.description} · SHA-256：<code>{currentReference.sha256}</code></p>
+        <iframe title={currentReference.title} src={`${currentReference.pdf_url}#page=${selectedReference?.id === currentReference.id ? selectedReference.page : 1}`} style={{ width: '100%', height: '70vh', border: '1px solid #ddd' }} />
+      </Card>}
+      <Card title="小企业会计准则附录 · 66 个一级科目对照">
+        <p>同码异名表示现有账套与财政部附录不同。此处只读，不会覆盖已过账凭证、既有科目或报表映射。</p>
+        <Table rowKey="code" size="small" dataSource={standardAccounts} pagination={{ pageSize: 15 }} columns={[
+          { title: '类别', dataIndex: 'category' }, { title: '官方编号', dataIndex: 'code' }, { title: '官方科目', dataIndex: 'name' },
+          { title: '当前同码科目', render: (_: unknown, item: StandardAccount) => item.current_name || '—' },
+          { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.status === '一致' ? 'green' : 'orange'}>{item.status}</Tag> },
+          { title: '原文', render: (_: unknown, item: StandardAccount) => <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.page, label: item.name })}>第 {item.page} 页</Button> },
+        ]} />
+      </Card>
+    </> : <>
     <Alert type="warning" showIcon message="系统规则包自动给出草案，不自动过账" description="企业信息中的会计准则和行业决定适用包；本账套批准版本优先。金额、税务和结算仍须核对原件。当前科目表和报表以既有 CW 账套为基线，切换准则不会迁移既有账务。" />
     <Card title={`当前适用规则包 · ${pack?.pack_version || '加载中'}`}>
       <p>{pack?.standard === 'small' ? '小企业会计准则' : pack?.standard === 'enterprise' ? '企业会计准则' : '请先设置执行会计准则'} · 行业档案：{pack?.industry || '待识别'} · {pack?.rules.filter((rule) => !rule.disabled && rule.usable).length || 0} 条可用自动候选</p>
@@ -87,6 +125,7 @@ export default function FinancialRules() {
         { title: '业务', dataIndex: 'name' }, { title: '条件', render: (_: unknown, item: PackRule) => `${item.signal} · ${events.find((e) => e.value === item.event)?.label || item.event}` },
         { title: '分录', render: (_: unknown, item: PackRule) => item.lines.map((line) => `${line.side === 'debit' ? '借' : '贷'} ${line.account_code}`).join(' / ') },
         { title: '状态', render: (_: unknown, item: PackRule) => <Tag color={item.disabled || !item.usable ? 'default' : 'green'}>{item.disabled ? '已停用' : item.usable ? '自动候选' : '科目或明细缺失'}</Tag> },
+        { title: '依据', render: (_: unknown, item: PackRule) => item.references?.length ? <Space wrap>{item.references.map((link, index) => <Button key={`${link.document_id}-${link.page}-${index}`} size="small" onClick={() => openReference(link)}>{link.label}</Button>)}</Space> : '待补原文定位' },
         { title: '调整', render: (_: unknown, item: PackRule) => <Space><Button size="small" onClick={() => fillPreset(item)}>新建账套覆盖版本</Button><Button size="small" onClick={() => void switchPack(item)}>{item.disabled ? '启用' : '停用'}</Button></Space> },
       ]} />
     </Card>
@@ -105,7 +144,7 @@ export default function FinancialRules() {
           const preset = presets.find((p) => p.code === code) || null
           if (preset) fillPreset(preset)
         }} />
-        {selectedPreset && <Alert type="info" showIcon message="使用前应核对的证据" description={<><p>{selectedPreset.required_evidence}</p><p>{selectedPreset.source_note}</p></>} />}
+        {selectedPreset && <Alert type="info" showIcon message="使用前应核对的证据" description={<><p>{selectedPreset.required_evidence}</p><p>{selectedPreset.source_note}</p>{selectedPreset.references?.map((link) => <Button key={link.document_id} size="small" onClick={() => openReference(link)}>{link.label} · 第 {link.page} 页</Button>)}</>} />}
       </Space>
       <Form form={form} layout="vertical" initialValues={{ role: 'buyer', event: 'unpaid', lines: [{ side: 'debit', amount_basis: 'manual' }, { side: 'credit', amount_basis: 'manual' }] }}>
         <Space wrap>
@@ -139,5 +178,6 @@ export default function FinancialRules() {
     <Modal title={preview ? `${preview.name} v${preview.version}` : '规则预览'} open={!!preview} footer={null} onCancel={() => setPreview(null)}>
       {preview && <><p>{preview.rationale}</p>{preview.lines.map((line, i) => <p key={i}>{line.side === 'debit' ? '借' : '贷'}：{line.account_code} {accounts.find((a) => a.code === line.account_code)?.name || ''}{line.sub_account_name ? ` / ${line.sub_account_name}` : ''} · 金额人工核对（{line.amount_basis}）</p>)}<Alert type="info" message="预览不会创建凭证，金额尚未填写" /></>}
     </Modal>
+    </>}
   </Space>
 }

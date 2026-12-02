@@ -14,6 +14,7 @@ from .intake_models import IntakeDocument
 from .intake_feedback import feedback_bundle
 from .tenant import TenantMixin, get_current_tenant, tenant_get
 from .config import is_saas
+from .financial_references import references, standard_accounts, references_for_preset
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
 SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
@@ -141,10 +142,30 @@ def list_rules(db: Session = Depends(get_db)):
 @router.get("/presets", dependencies=[Depends(_admin)])
 def list_presets(db: Session = Depends(get_db)):
     """仅供管理员挑选、编辑后另存为本账套草稿；不表示财务批准。"""
-    return [{key: getattr(row, key) for key in (
+    return [dict({key: getattr(row, key) for key in (
         "code", "name", "signal", "role", "event", "lines", "rationale",
-        "required_evidence", "source_note", "standard", "industries", "pack_version", "auto_apply")}
+        "required_evidence", "source_note", "standard", "industries", "pack_version", "auto_apply")},
+        references=references_for_preset(row.standard, row.signal, row.lines))
         for row in db.scalars(select(FinancialRulePreset).order_by(FinancialRulePreset.code)).all()]
+
+
+@router.get("/references", dependencies=[Depends(_admin)])
+def list_references():
+    """官方 PDF 分类索引；文档内容与哈希固定在当前发行版。"""
+    return references()
+
+
+@router.get("/standard-accounts", dependencies=[Depends(_admin)])
+def compare_standard_accounts(db: Session = Depends(get_db)):
+    """原文小企业科目目录和当前账套差异；只读，不覆盖历史科目。"""
+    current = {row.code: row.name for row in db.scalars(select(models.Account).where(
+        models.Account.tenant_id == _tenant())).all()}
+    official = standard_accounts()
+    return {"standard": "small", "document_id": "small_appendix", "accounts": [
+        dict(row, current_name=current.get(row["code"]),
+             status="一致" if current.get(row["code"]) == row["name"] else
+                    "同码异名" if row["code"] in current else "尚未设置")
+        for row in official]}
 
 
 def _standard(company: models.CompanyInfo | None) -> str | None:
@@ -262,6 +283,7 @@ def list_rule_packs(db: Session = Depends(get_db)):
                  "rationale": row.rationale,
                  "required_evidence": row.required_evidence,
                  "source_note": row.source_note,
+                 "references": references_for_preset(row.standard, row.signal, row.lines),
                  "disabled": row.code in disabled, "usable": usable(row)}
                 for row in rows if not row.industries or industry in row.industries]}
 
