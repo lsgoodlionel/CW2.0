@@ -1,0 +1,75 @@
+name: 发布 CW2.0 版本与提交快照
+
+# 只发布 main 上通过完整 CI 的提交。版本首次出现时发布 vX.Y.Z 预发布；
+# 同版本的后续修改各自保留不可变 build-<sha> 快照，避免重写既有标签。
+on:
+  workflow_run:
+    workflows: ["PR 检查(后端测试 + 前端构建 + 镜像构建)"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: cw2-release-main
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: 校验并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          bash scripts/check-version.sh
+          current="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$current" != "$SOURCE_SHA" ]; then
+            echo "main 已前进，跳过旧提交 $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          version="$(tr -d '[:space:]' < VERSION)"
+          release_tag="v${version}"
+          kind="build"
+          if ! git ls-remote --exit-code origin "refs/tags/${release_tag}" >/dev/null; then
+            tag="$release_tag"
+            kind="version"
+          else
+            tag="build-${SOURCE_SHA:0:12}"
+          fi
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            echo "Release $tag 已存在，保持原标签不变" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if git ls-remote --exit-code origin "refs/tags/${tag}" >/dev/null; then
+            echo "标签 $tag 已存在但 Release 缺失，停止并保留现场" >&2
+            exit 1
+          fi
+          cat > release-notes.md <<EOF
+          此预发布对应 CW2.0 提交 \`$SOURCE_SHA\`，源码版本 \`$version\`。
+
+          - 完整 CI：$CI_URL
+          - Docker 镜像：\`ghcr.io/${REPO%%/*}/cw2-backend:sha-${SOURCE_SHA:0:7}\`、\`ghcr.io/${REPO%%/*}/cw2-frontend:sha-${SOURCE_SHA:0:7}\`。
+          - 安装与升级：按 [README](https://github.com/$REPO/blob/$SOURCE_SHA/README.md#升级) 核对部署目录、备份及配置。
+          - 当前仍有需要财务口径和真实票样验收的功能；此标签为预发布，不能代替生产验收。
+          EOF
+          gh release create "$tag" -R "$REPO" --target "$SOURCE_SHA" \
+            --title "$tag · CW2.0 预发布" --prerelease --notes-file release-notes.md
+          echo "已发布 [$tag](https://github.com/$REPO/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$kind" = version ]; then
+            gh workflow run native-build.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"
+            gh workflow run docker-images.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"
+          fi

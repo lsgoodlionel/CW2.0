@@ -31,6 +31,10 @@ check "packaging/version_win.txt filevers" \
   "$(field packaging/version_win.txt 's/.*filevers=(\([0-9]*\), \([0-9]*\), \([0-9]*\), 0).*/\1.\2.\3/p')"
 check "frontend/public/manual.html 适用系统版本" \
   "$(field frontend/public/manual.html 's/.*适用系统版本 v\([0-9.]*\) · 备份格式.*/\1/p')"
+if grep -Eq 'lsgoodlionel/CW(/|@|\.git)' frontend/public/manual.html; then
+  echo "FAIL 操作手册仍引用旧 CW 仓库的安装或反馈链接"
+  fail=1
+fi
 backup_version="$(field backend/app/routers/data_io.py 's/^EXPORT_VERSION = \([0-9]*\)$/\1/p')"
 manual_backup_version="$(field frontend/public/manual.html 's/.*适用系统版本 v[0-9.]* · 备份格式 v\([0-9]*\).*/\1/p')"
 if [ "$manual_backup_version" = "$backup_version" ]; then

@@ -76,6 +76,9 @@
   <a href="#tax">　5.14 税务管理</a>
   <a href="#platform">　5.15 平台管理(SaaS)</a>
   <a href="#diag">　5.16 运行诊断</a>
+  <a href="#intake">　5.17 智能收集与归属</a>
+  <a href="#rules">　5.18 财务规则模板</a>
+  <a href="#model">　5.19 AI 模型配置与反馈</a>
   <a href="#backup">6. 数据备份与恢复</a>
   <a href="#upgrade">7. 一键升级</a>
   <a href="#uninstall">8. 一键卸载</a>
@@ -92,7 +95,7 @@
 
 <!-- 1 简介 -->
 <h2 class="sec" id="intro">1. 系统简介</h2>
-<p>本系统是面向小微企业、基于《小企业会计准则》的完整财务记账 Web 系统。前后端分离,复式记账,自动生成官方格式财务报表与全套会计账簿,并内置往来单位、人员组织、审批流程、费用申请与报销、合同与税务、用户与权限、数据备份、操作日志等模块。通过 Docker 一键部署到 Ubuntu 服务器。</p>
+<p>本系统面向企业账套的日常财务记账，沿用 CW 原有小企业科目和报表基线，并在 2.0 中加入票据智能收集、分录规则候选与可选模型建议。前后端分离，支持复式记账、财务报表与会计账簿，以及往来单位、人员、审批、报销、合同、税务、权限、备份和操作日志。企业可选择执行准则与主营行业以筛选规则候选；选择「企业会计准则」不会自动转换既有科目、历史凭证或报表。</p>
 <p>同一套系统支持两种部署形态(由服务器 <code>.env</code> 的 <code>DEPLOY_MODE</code> 决定):</p>
 <ul>
   <li><b>私有化(默认)</b>:单企业使用,界面中不出现租户/平台相关内容。</li>
@@ -101,6 +104,8 @@
 <table>
   <tr><th>模块</th><th>用途</th></tr>
   <tr><td>记账凭证</td><td>复式记账录入、附件上传预览、红字冲销、凭证关联</td></tr>
+  <tr><td>智能收集</td><td>批次上传票据与回单、查看识别和归组建议、人工指定凭证或报销归属、创建待复核草稿</td></tr>
+  <tr><td>财务规则模板 / AI 模型配置</td><td>按账套准则与行业筛选系统规则、管理员维护批准版本；可选模型科目建议和人工反馈</td></tr>
   <tr><td>财务报表</td><td>资产负债表 / 利润表 / 现金流量表(外部报送系统 .xls 模板)+ 科目汇总预览,月/季/年,导出 Excel 和 A4 PDF</td></tr>
   <tr><td>会计账簿</td><td>六类账簿,自动生成,导出 A4 Excel、盖财务专用章 PDF 与账簿凭证附件归档 ZIP</td></tr>
   <tr><td>往来单位 / 人员</td><td>企业客户/个人/供应商/往来单位;组织架构与员工(支持一人多岗)</td></tr>
@@ -115,15 +120,15 @@
 <!-- 2 安装 -->
 <h2 class="sec" id="install">2. 服务器安装部署</h2>
 <p>准备一台全新的 <b>Ubuntu 云服务器</b>(建议 2 核 2G 及以上),使用具备 sudo 权限的账号登录后执行一行命令,自动完成「安装 Docker/git → 拉取代码 → 构建启动」。</p>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash</code></pre>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash</code></pre>
 <h4>自定义端口 / 安装目录</h4>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | HTTP_PORT=80 APP_DIR=/opt/cw bash</code></pre>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | HTTP_PORT=80 APP_DIR=/opt/cw2 bash</code></pre>
 <div class="note">安装完成后,浏览器访问 <code>http://服务器IP:8080</code>(或你设定的端口)。本机测试为 <code>http://localhost:8080</code>。</div>
 <div class="warn"><b>若一行命令报 <code>bash: 行 1: 404: 未找到命令</code></b>:多为 GitHub raw 短暂缓存或命令被复制不全。请确认命令含 <code>-f</code> 后重试,或先下载再执行:<br>
 <code>curl -fsSL .../install.sh -o /tmp/install.sh && bash /tmp/install.sh</code><br>
-服务器访问 GitHub raw 不稳定(报 502 或取到网页)时,可改用 jsDelivr 镜像:<code>curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW@main/install.sh -o /tmp/cw-install.sh && bash /tmp/cw-install.sh</code></div>
+服务器访问 GitHub raw 不稳定(报 502 或取到网页)时,可先测速并选用当时可用的镜像:<code>curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw2-install.sh &amp;&amp; bash /tmp/cw2-install.sh</code></div>
 <h4>多租户 SaaS 一键部署</h4>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash</code></pre>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash</code></pre>
 <ul>
   <li>SaaS 部署<b>不预置任何账号</b>,首次访问页面时设置超级管理员(见第 3 节)。</li>
   <li>不想开放访客注册时改为 <code>ALLOW_SELF_REGISTRATION=false</code>;要显式预置超管可加 <code>ADMIN_PASSWORD=xxx</code>。</li>
@@ -132,10 +137,10 @@
 <h4>本地桌面(Windows / macOS)一键安装客户端</h4>
 <p>在个人电脑上把系统当"本地客户端"使用。<b>前置:先安装 Docker Desktop</b>(<code>docker.com/products/docker-desktop</code>)。安装脚本会自动下载代码 → 构建 → 启动 → 打开浏览器;再次运行即"更新并启动"(数据保留在 Docker 数据卷,不丢)。</p>
 <ul>
-  <li><b>macOS</b>:终端执行 <code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install-mac.command | bash</code>;或下载 <code>install-mac.command</code> 后右键 → 打开(首次需在“系统设置 → 隐私与安全性”允许)。</li>
+  <li><b>macOS</b>:终端执行 <code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install-mac.command | bash</code>;或下载 <code>install-mac.command</code> 后右键 → 打开(首次需在“系统设置 → 隐私与安全性”允许)。</li>
   <li><b>Windows</b>:下载 <code>install-windows.bat</code> 后<b>双击运行</b>(Windows 10+ 自带 curl/tar,无需额外工具)。</li>
 </ul>
-<div class="tip">启动后自动打开 <code>http://localhost:8080</code>,初始账号 admin / admin123。停止:在 Docker Desktop 停止 CW 容器,或到安装目录执行 <code>docker compose stop</code>。</div>
+<div class="tip">macOS Docker 安装默认打开 <code>http://localhost:18080</code>；首次管理员为 <code>admin</code>，随机初始密码保存在安装目录 <code>~/CW2.0/.env</code> 的 <code>ADMIN_PASSWORD</code> 字段。停止服务可在安装目录执行 <code>docker compose stop</code>。Windows 安装请以安装器实际提示的地址和初始凭据为准。</div>
 
 <h4>无需 Docker 的原生安装包(Windows / macOS / Linux)</h4>
 <p>把整个系统打包成<b>单个可执行文件</b>:一个进程同时跑后端、托管前端、用 <b>SQLite</b> 存数据(用户数据目录),运行后自动开浏览器。<b>无需安装 Docker / Python / 数据库</b>,适合单机离线使用。</p>
@@ -147,7 +152,7 @@
 <div class="note">原生版适合单机/单人;多人或服务器仍建议用 Docker(PostgreSQL)版。两者数据可用备份 zip 互导。</div>
 
 <h4>手动部署(可选)</h4>
-<pre><code>git clone https://github.com/lsgoodlionel/CW.git &amp;&amp; cd CW
+<pre><code>git clone https://github.com/lsgoodlionel/CW2.0.git &amp;&amp; cd CW2.0
 ./deploy.sh          # 自动生成随机数据库密码的 .env 并构建启动</code></pre>
 
 <figure>
@@ -182,7 +187,7 @@
 <p>系统<b>全站强制登录</b>。首次打开显示登录页,初始管理员因部署方式而异:</p>
 <table>
   <tr><th>部署方式</th><th>初始管理员</th></tr>
-  <tr><td>私有化(云端一键 / 本地客户端 / 原生安装包)</td><td>自动创建超级管理员 <code>admin</code>,密码为 <code>admin123</code> 或部署时 <code>.env</code> 里的 <code>ADMIN_PASSWORD</code></td></tr>
+  <tr><td>私有化(云端一键 / 本地客户端 / 原生安装包)</td><td>自动创建超级管理员 <code>admin</code>；服务器及原生版使用首次部署配置的 <code>ADMIN_PASSWORD</code>，未覆盖时为安装包默认值。macOS Docker 安装器生成随机初始密码，保存在其安装目录的 <code>.env</code>。</td></tr>
   <tr><td>SaaS,或 <code>ADMIN_PASSWORD</code> 留空</td><td><b>不预置账号</b>。首次访问时登录页自动进入「首次设置超级管理员」:填写用户名、密码、确认密码(显示名可选),提交后即创建超级管理员并自动登录。设置完成后该入口自动失效,防止他人接管。</td></tr>
 </table>
 <h4>多租户登录(SaaS)</h4>
@@ -206,7 +211,7 @@
   <rect x="300" y="158" width="160" height="26" rx="6" fill="#1f6feb"/>
   <text x="380" y="175" text-anchor="middle" font-size="13" fill="#fff">登录</text>
 </svg>
-<figcaption>登录页。私有化部署输入 admin / admin123 登录后,请立即到右上角菜单「修改密码」。</figcaption>
+<figcaption>登录页。私有化部署请使用实际安装时设置或生成的管理员密码，登录后立即在右上角菜单修改密码。</figcaption>
 </figure>
 <div class="warn"><b>务必第一时间修改初始密码</b>:登录后点右上角用户名 → <b>修改密码</b>。生产环境还应在服务器 <code>.env</code> 设置随机的 <code>AUTH_SECRET</code>。</div>
 
@@ -542,7 +547,30 @@
   <li><b>手动上传</b>:可填写备注后手动打包上传,便于开发人员在仓库中区分本次上传。</li>
   <li><b>最近日志</b>:查看最近的运行日志。</li>
 </ul>
-<div class="note">私有仓库的令牌不能随软件发布。请先在 GitHub 为 <code>lsgoodlionel/paper</code> 创建仅有 Contents 读写权限的细粒度 PAT,再在服务器交互终端运行 <code>sudo env APP_DIR=/opt/cw python3 /opt/cw/scripts/configure-diagnostics.py</code> 并在隐藏输入提示中填写。不要把令牌发到聊天或放在命令参数中。配置工具会验证仓库访问、备份并保护 .env、重建后端及测试上传;日志包可能含敏感信息,排查仓库应保持私有。</div>
+<div class="note">私有仓库的令牌不能随软件发布。请先在 GitHub 为 <code>lsgoodlionel/paper</code> 创建仅有 Contents 读写权限的细粒度 PAT,再在服务器交互终端运行 <code>sudo env APP_DIR=/opt/cw2 python3 /opt/cw2/scripts/configure-diagnostics.py</code> 并在隐藏输入提示中填写。不要把令牌发到聊天或放在命令参数中。配置工具会验证仓库访问、备份并保护 .env、重建后端及测试上传;日志包可能含敏感信息,排查仓库应保持私有。</div>
+
+<h3 id="intake">5.17 智能收集与归属</h3>
+<ol>
+  <li>进入左侧「智能收集」，可新建收集批次、选择发票或银行回单文件上传，并在列表查看已收集文件、识别字段、原件预览及需要核对的提示。结束批次后可刷新处理进度；历史资料可切换到「全部文件」。</li>
+  <li>勾选文件后点「查看归组建议」，检查文件之间的关联、候选凭证和警告。可把一组原件补到已有凭证、指定费用报销单，或进入新建凭证页形成待复核草稿。相同金额的不同单据不能仅凭金额自动归属。</li>
+  <li>在「识别与核对」中填写业务背景，按需点「获取科目建议」或「查看适配分录规则」。候选依据当前账套启用科目、企业信息和已有规则；页面可跳转到「财务规则模板」调整相关规则。发票日期不自动视为业务发生日期，付款、验收、履约、税额和归属仍需核对原件。</li>
+  <li>智能草稿在凭证页填写金额和完整分录后保存，再核对来源与附件并确认过账。原件缺失或变化、重复发票、分录变化及银行回单缺失会阻止过账，按页面提示复核。</li>
+</ol>
+
+<h3 id="rules">5.18 财务规则模板（账套管理员）</h3>
+<p>先在「企业信息 → 财务与税务」设置执行准则、主营行业和税号。「财务规则模板」显示适用的系统规则包、当前账套科目与规则覆盖、模型建议人工反馈，以及本账套版本化规则。</p>
+<ol>
+  <li>系统初始目录包含历史模板及按准则、行业区分的常见业务候选。规则包只给出分录草案，不自动填金额或过账；科目或明细未启用时会标出不可用。</li>
+  <li>若系统候选不符合企业口径，可在对应行「新建账套覆盖版本」，核对业务标签、公司角色、业务事件、借贷分录和金额依据，再保存为待审批版本。批准时需要填写口径说明；管理员也可停用系统候选或已批准的账套版本，历史版本保留。</li>
+  <li>「当前账套科目与规则覆盖」展示已启用的一级、二级科目及自动候选范围。切换会计准则只调整规则候选，不迁移历史凭证、科目表或报表；启用企业会计准则前须另行核对账套与报表口径。</li>
+</ol>
+
+<h3 id="model">5.19 AI 模型配置与人工反馈（账套管理员）</h3>
+<ol>
+  <li>在「系统管理 → AI 模型配置」启用模型建议，填写兼容 OpenAI 接口的 API 地址、模型名称和密钥，保存后点「测试已保存的配置」。默认地址为 <code>https://newapi.lsgood.cn:15008/</code>；模型与密钥由当前账套管理员配置。已有密钥留空可保持原值。</li>
+  <li>模型只在智能收集页请求科目候选时按需参与，建议限于当前账套启用科目；它不能直接写凭证、填写金额、批准规则或代替财务审核。无可靠候选或调用失败时回到人工核对。</li>
+  <li>财务人员可对模型候选记录「采纳」「修正」「拒绝」及审核依据；管理员可在「财务规则模板」下载当前账套的脱敏反馈汇总，供开发者总结。反馈不会自动变成永久规则，仍须管理员补全借贷、税务和结算口径并批准新版本。</li>
+</ol>
 
 <h2 class="sec" id="backup">6. 数据备份与恢复</h2>
 <ol>
@@ -565,20 +593,21 @@
 <!-- 7 升级 -->
 <h2 class="sec" id="upgrade">7. 一键升级</h2>
 <p><b>安装与升级是同一条命令</b>:脚本自动识别,已部署则升级(自动定位部署目录),未部署则首次安装。</p>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | bash</code></pre>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash</code></pre>
 <p>升级流程:自动定位部署目录 → <b>保留已有 <code>.env</code></b>(端口、数据库密码、部署模式等)→ <b>升级前自动备份</b>到 <code>backups/</code> → Git 安全快进获取最新代码(失败则停止,保留现场)→ 数据库密码预检 → 拉取对应提交/Release 的预构建镜像并重建应用容器(保留数据卷)→ 校验运行镜像、版本及健康后记录部署完成;失败时尝试回退旧应用容器。</p>
+<p>GitHub <a href="https://github.com/lsgoodlionel/CW2.0/releases">Releases</a> 收录通过 CI 的版本预发布及后续提交快照。发布标签可用于追溯源码和镜像，但<b>不会自动升级正在运行的服务器</b>；仍需执行上述升级命令并核对备份、健康状态与实际镜像。</p>
 <ul>
-  <li>部署在非常见目录(不是 <code>$HOME/CW</code>、<code>/opt/cw</code> 等)时,带上 <code>APP_DIR=/你的目录</code>,避免误装成新实例。</li>
+  <li>部署在非常见目录(不是 <code>$HOME/CW2.0</code>、<code>/opt/cw2</code> 等)时,带上 <code>APP_DIR=/你的目录</code>,避免误装成新实例。</li>
   <li>旧命令 <code>upgrade.sh</code> 仍可用,它会转调最新的 <code>install.sh</code>。</li>
 </ul>
-<div class="warn"><b>SaaS 升级注意</b>:升级时用<b>不带参数</b>的命令即可,<b>不要再带</b> <code>DEPLOY_MODE</code>、<code>ADMIN_PASSWORD</code> 等参数;这些配置以部署目录的 <code>.env</code> 为准,如需修改请先编辑 <code>.env</code> 再升级。升级会覆盖服务器上对代码的本地改动,<code>.env</code> 与 <code>backups/</code> 不受影响。</div>
+<div class="warn"><b>SaaS 升级注意</b>:升级时用<b>不带参数</b>的命令即可；配置以部署目录的 <code>.env</code> 为准。脚本发现受跟踪代码有未提交改动、备份失败或无法安全快进时会停止，不会重置工作树。先排查并保留现场，再继续升级。</div>
 <div class="note">升级完成后请在浏览器按 <span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">R</span> 强制刷新清缓存,以看到新功能。若提示「已是最新且容器已为该版本」但仍未见新功能,可用 <code>FORCE=1</code> 强制重建。</div>
-<div class="warn">首次升级到较新版本时,「升级前备份未成功」的提示属正常(旧容器尚无新备份模块);数据卷完整保留、数据不丢,之后升级即恢复正常。</div>
+<div class="warn">如果提示「升级前备份失败」，升级会停止并保留当前服务。请先核查备份、数据库和附件，再按实际情况处理；不要跳过备份继续切换。</div>
 
 <!-- 8 卸载 -->
 <h2 class="sec" id="uninstall">8. 一键卸载</h2>
 <div class="warn"><b>危险操作,不可恢复。</b>会停止并删除容器、删除数据卷(数据库 + 附件)。默认会在卸载前把数据导出到仓库目录之外做一次安全备份。</div>
-<pre><code>ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/uninstall.sh)"</code></pre>
+<pre><code>ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/uninstall.sh)"</code></pre>
 <p>在仓库目录内运行 <code>./uninstall.sh</code> 会交互式要求输入 <code>yes</code> 确认。可选环境变量:</p>
 <table>
   <tr><th>变量</th><th>作用</th></tr>
@@ -597,7 +626,7 @@
 <h4>提交单据提示「未配置审批流程/无人可审批」?</h4>
 <p>到「人员管理」给至少一名员工设「管理层」或「股东」职位;并确认「流程设计」里对应业务类型有一条启用的流程。</p>
 <h4>升级后没看到新功能?</h4>
-<p>浏览器强刷清缓存;或 <code>FORCE=1</code> 重新执行升级命令强制重建容器:<code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW/main/install.sh | FORCE=1 bash</code>。可在「关于系统」页核对当前版本号。</p>
+<p>浏览器强刷清缓存;或 <code>FORCE=1</code> 重新执行升级命令强制重建容器:<code>curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | FORCE=1 bash</code>。可在「关于系统」页核对当前版本号。</p>
 <h4>用着用着突然回到登录页?</h4>
 <p>登录后 30 分钟无操作会自动退出,重新登录即可。</p>
 <h4>登录提示租户到期 / 已停用 / 超出用户上限?</h4>
@@ -606,6 +635,8 @@
 <p>SaaS 默认不预置账号,首次访问登录页会进入「首次设置超级管理员」,按提示创建即可。</p>
 <h4>数据会不会在升级/卸载时丢失?</h4>
 <p>升级保留数据卷,数据不丢;卸载会删除数据卷,但默认会先导出一份安全备份到仓库目录之外。</p>
+<h4>导入旧系统备份时提示 413?</h4>
+<p>新版网页恢复允许不超过 1 GiB 的原始 ZIP；若仍返回 413，请管理员核对已部署版本以及外层反向代理对 <code>/api/data/import</code> 的请求体限制。恢复会替换当前账套数据，请先导出当前备份，并在隔离账套试导入。</p>
 <h4>忘记管理员密码?</h4>
 <p>可在服务器 <code>.env</code> 设置 <code>ADMIN_PASSWORD</code> 并重建;或用另一超级管理员账号进入「用户与权限」重置。</p>
 
@@ -616,10 +647,10 @@
 <h4>默认端口与地址</h4>
 <p>默认 <code>HTTP_PORT=8080</code>;访问 <code>http://服务器IP:8080</code>。本机 <code>http://localhost:8080</code>。</p>
 <h4>关于与反馈</h4>
-<p>系统内「关于系统」页可查看版本、开发者、问题反馈入口与本手册。问题反馈:<a href="https://github.com/lsgoodlionel/CW/issues">GitHub Issues</a>。</p>
+<p>系统内「关于系统」页可查看版本、开发者、问题反馈入口与本手册。问题反馈:<a href="https://github.com/lsgoodlionel/CW2.0/issues">GitHub Issues</a>；已发布版本见 <a href="https://github.com/lsgoodlionel/CW2.0/releases">GitHub Releases</a>。</p>
 
 <hr style="margin:40px 0;border:none;border-top:1px solid var(--line)">
-<p style="color:var(--muted);font-size:13px">© CW2.0 财务记账系统 · 本手册随版本更新维护 · 当前源码版本 v2.0.0(2026-12-02)，正式发布仍待验收。如与实际界面不符,以系统当前版本为准。</p>
+<p style="color:var(--muted);font-size:13px">© CW2.0 财务记账系统 · 本手册随版本更新维护 · 当前源码版本 v2.0.0(2026-12-02)。预发布版本仍须结合实际账套验收；以已部署版本和页面提示为准。</p>
 </main>
 </div>
 </body>

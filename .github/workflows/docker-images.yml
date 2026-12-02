@@ -11,6 +11,11 @@ on:
       - "docs/**"
       - "LICENSE"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 需要补齐镜像标签的现有版本标签
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -31,8 +36,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: 校验标签与版本号一致(仅打标签时)
-        if: startsWith(github.ref, 'refs/tags/')
-        run: bash scripts/check-version.sh "${GITHUB_REF_NAME}"
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        run: bash scripts/check-version.sh "${{ inputs.release_tag || github.ref_name }}"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -52,6 +57,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
             type=sha,format=short
+            type=raw,value=${{ inputs.release_tag || 'none' }},enable=${{ inputs.release_tag != '' }}
 
       - name: 构建并推送
         uses: docker/build-push-action@v7
