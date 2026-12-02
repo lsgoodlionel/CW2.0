@@ -9,6 +9,8 @@ from app.intake_feedback import (AccountSuggestionFeedback, FeedbackReviewIn,
 from app.intake_models import IntakeDocument
 from app.models import Account
 from app.financial_rules import FinancialRule
+from app.intake_llm import _reviewed_candidate
+from app.intake_account_rules import Evidence
 from app.tenant import set_current_tenant
 
 
@@ -54,5 +56,36 @@ def test_model_feedback_review_and_private_aggregate():
                 assert False, "cross-tenant feedback must be rejected"
             except HTTPException as error:
                 assert error.status_code == 404
+    finally:
+        set_current_tenant(None)
+
+
+def test_reviewed_feedback_reuses_exact_evidence_without_creating_rule():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            account = Account(tenant_id=1, code="6602", name="管理费用", category="profit", direction="debit")
+            db.add(account)
+            for index in range(3):
+                db.add(IntakeDocument(tenant_id=1, sha256=str(index) * 64,
+                    original_name=f"{index}.xml", stored_path=f"/tmp/{index}.xml",
+                    mime_type="application/xml", size_bytes=1,
+                    document_type="invoice", extracted_fields={}, warnings=[]))
+            db.commit()
+            documents = db.scalars(select(IntakeDocument).order_by(IntakeDocument.id)).all()
+            evidence = Evidence("buyer", "unpaid", ("办公用品",), ())
+            for document in documents:
+                row = record_model_suggestion(db, 1, document.id, "test-model", evidence.signals,
+                                              evidence.role, evidence.event, account.code)
+                review_model_suggestion(db, 1, row.id, FeedbackReviewIn(
+                    decision="accepted", note="已核对原件"), 9)
+            same = _reviewed_candidate(db, 1, documents[0].id, evidence, [account])
+            assert same and same.source == "reviewed_feedback"
+            cross = _reviewed_candidate(db, 1, 999, evidence, [account])
+            assert cross and cross.account_code == "6602"
+            assert _reviewed_candidate(db, 1, 999, Evidence("buyer", "unpaid", ("差旅服务",), ()), [account]) is None
+            assert db.scalar(select(FinancialRule)) is None
     finally:
         set_current_tenant(None)

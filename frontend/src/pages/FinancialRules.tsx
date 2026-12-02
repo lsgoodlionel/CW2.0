@@ -28,7 +28,7 @@ export default function FinancialRules() {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<Rule | null>(null)
-  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'references' ? 'references' : 'rules')
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'references' ? 'references' : searchParams.get('preset') || searchParams.get('signal') ? 'editor' : 'catalog')
   const [references, setReferences] = useState<ReferenceDocument[]>([])
   const [standardAccounts, setStandardAccounts] = useState<StandardAccount[]>([])
   const [referenceFilter, setReferenceFilter] = useState('全部')
@@ -38,6 +38,7 @@ export default function FinancialRules() {
   const refresh = async () => { const { data } = await http.get<Rule[]>('/financial-rules'); setRules(data) }
   const fillPreset = (preset: Preset) => {
     setSelectedPreset(preset)
+    setActiveTab('editor')
     form.setFieldsValue({ name: preset.name, signal: preset.signal, role: preset.role,
       event: preset.event, lines: preset.lines.map((line) => ({ ...line })), rationale: preset.rationale })
   }
@@ -92,7 +93,11 @@ export default function FinancialRules() {
   }
   const currentReference = references.find((item) => item.id === selectedReference?.id) || references[0]
   return <Space direction="vertical" style={{ width: '100%' }} size="large">
-    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[{ key: 'rules', label: '规则模板' }, { key: 'references', label: '法规原文与科目对照' }]} />
+    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
+      { key: 'catalog', label: '适用规则包' }, { key: 'coverage', label: '科目覆盖' },
+      { key: 'editor', label: '新建/调整规则' }, { key: 'versions', label: '账套规则版本' },
+      { key: 'feedback', label: '模型反馈' }, { key: 'references', label: '法规原文' },
+    ]} />
     {activeTab === 'references' ? <>
       <Alert type="info" showIcon message="财政部原文资料库" description="PDF 随当前版本保存，支持在线预览和下载。条文须结合生效时间、企业执行准则及真实业务核对；目录链接只提示参考位置，不等于自动批准分录。" />
       <Card title="分类查看">
@@ -118,6 +123,7 @@ export default function FinancialRules() {
         ]} />
       </Card>
     </> : <>
+    {activeTab === 'catalog' && <>
     <Alert type="warning" showIcon message="系统规则包自动给出草案，不自动过账" description="企业信息中的会计准则和行业决定适用包；本账套批准版本优先。金额、税务和结算仍须核对原件。当前科目表和报表以既有 CW 账套为基线，切换准则不会迁移既有账务。" />
     <Card title={`当前适用规则包 · ${pack?.pack_version || '加载中'}`}>
       <p>{pack?.standard === 'small' ? '小企业会计准则' : pack?.standard === 'enterprise' ? '企业会计准则' : '请先设置执行会计准则'} · 行业档案：{pack?.industry || '待识别'} · {pack?.rules.filter((rule) => !rule.disabled && rule.usable).length || 0} 条可用自动候选</p>
@@ -129,16 +135,17 @@ export default function FinancialRules() {
         { title: '调整', render: (_: unknown, item: PackRule) => <Space><Button size="small" onClick={() => fillPreset(item)}>新建账套覆盖版本</Button><Button size="small" onClick={() => void switchPack(item)}>{item.disabled ? '启用' : '停用'}</Button></Space> },
       ]} />
     </Card>
-    <Card title="当前账套科目与规则覆盖">
+    </>}
+    {activeTab === 'coverage' && <Card title="当前账套科目与规则覆盖">
       <p>一级科目 {coverage?.account_count ?? '—'} 个，二级科目 {coverage?.subaccount_count ?? '—'} 个；当前适配包直接涉及一级科目 {coverage?.auto_account_count ?? '—'} 个。其余科目保留手工建规则入口，不能由票面关键词推断资本化、减值或税务口径。</p>
       <Table rowKey="code" size="small" dataSource={coverage?.accounts || []} pagination={{ pageSize: 12 }} columns={[
         { title: '科目', render: (_: unknown, item: Coverage['accounts'][number]) => `${item.code} ${item.name}` },
         { title: '明细科目', render: (_: unknown, item: Coverage['accounts'][number]) => item.subaccounts.map((sub) => `${sub.code} ${sub.name}`).join('、') || '—' },
         { title: '自动候选', render: (_: unknown, item: Coverage['accounts'][number]) => item.auto_candidate ? '有' : '需补业务事实' },
       ]} />
-    </Card>
-    <Card title="模型建议人工反馈"><Space direction="vertical"><span>智能收集页可记录采纳、修正或拒绝。此处导出受控标签与科目计数，供开发者总结；不含原始票据、姓名或税号，也不会自动发布财务规则。</span><Button onClick={() => void downloadFeedback()}>下载当前账套脱敏反馈包</Button></Space></Card>
-    <Card title="新增财务规则版本">
+    </Card>}
+    {activeTab === 'feedback' && <Card title="模型建议人工反馈"><Space direction="vertical"><span>智能收集页可记录采纳、修正或拒绝。此处导出受控标签与科目计数，供开发者总结；不含原始票据、姓名或税号，也不会自动发布财务规则。</span><Button onClick={() => void downloadFeedback()}>下载当前账套脱敏反馈包</Button></Space></Card>}
+    {activeTab === 'editor' && <Card title="新增财务规则版本">
       <Space direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
         <Select allowClear placeholder="从初始模板填入（仍需修改并审批）" style={{ width: 380 }} options={presets.map((p) => ({ value: p.code, label: p.name }))} onChange={(code?: string) => {
           const preset = presets.find((p) => p.code === code) || null
@@ -167,14 +174,14 @@ export default function FinancialRules() {
         </>}</Form.List>
         <Form.Item style={{ marginTop: 16 }}><Button type="primary" loading={saving} onClick={() => void create()}>保存待审批版本</Button></Form.Item>
       </Form>
-    </Card>
-    <Card title="当前账套规则版本"><Table rowKey="id" dataSource={rules} pagination={{ pageSize: 10 }} columns={[
+    </Card>}
+    {activeTab === 'versions' && <Card title="当前账套规则版本"><Table rowKey="id" dataSource={rules} pagination={{ pageSize: 10 }} columns={[
       { title: '名称', dataIndex: 'name' }, { title: '版本', dataIndex: 'version', render: (v: number) => `v${v}` },
       { title: '标签', dataIndex: 'signal' }, { title: '角色', dataIndex: 'role', render: (v: string) => v === 'buyer' ? '购方' : v === 'seller' ? '销方' : '银行往来' },
       { title: '事件', dataIndex: 'event', render: (v: string) => events.find((e) => e.value === v)?.label || v },
       { title: '状态', dataIndex: 'status', render: (v: string) => <Tag>{statusLabel[v] || v}</Tag> },
       { title: '操作', render: (_: unknown, rule: Rule) => <Space><Button onClick={() => setPreview(rule)}>预览</Button>{rule.status === 'draft' && <Button onClick={() => confirmApproval(rule)}>批准</Button>}{rule.status === 'approved' && <Button danger onClick={() => Modal.confirm({ title: `停用 ${rule.name} v${rule.version}？`, content: '停用后不再参与科目建议；已保存的历史版本仍会保留。', onOk: () => retire(rule) })}>停用</Button>}</Space> },
-    ]} /></Card>
+    ]} /></Card>}
     <Modal title={preview ? `${preview.name} v${preview.version}` : '规则预览'} open={!!preview} footer={null} onCancel={() => setPreview(null)}>
       {preview && <><p>{preview.rationale}</p>{preview.lines.map((line, i) => <p key={i}>{line.side === 'debit' ? '借' : '贷'}：{line.account_code} {accounts.find((a) => a.code === line.account_code)?.name || ''}{line.sub_account_name ? ` / ${line.sub_account_name}` : ''} · 金额人工核对（{line.amount_basis}）</p>)}<Alert type="info" message="预览不会创建凭证，金额尚未填写" /></>}
     </Modal>

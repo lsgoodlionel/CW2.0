@@ -40,7 +40,8 @@ def _attach(db: Session, documents: list[IntakeDocument], voucher: models.Vouche
             raise HTTPException(409, "收集文件已归属其他凭证")
         if not Path(document.stored_path).is_file():
             raise HTTPException(409, "收集原件缺失，请先恢复原件")
-        kind = "invoice" if document.document_type == "invoice" else "other"
+        kind = ("invoice" if document.document_type == "invoice" else
+                "receipt" if document.document_type == "payment" else "other")
         attachment = attach_svc.make_attachment(
             kind=kind, original_name=document.original_name,
             stored_path=Path(document.stored_path), mime_type=document.mime_type,

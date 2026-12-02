@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
@@ -167,6 +167,8 @@ export default function Intake() {
   const [claimPickerId, setClaimPickerId] = useState<number | null>(null)
   const [claimOptions, setClaimOptions] = useState<ExpenseClaimOption[]>([])
   const [claimPickerBusy, setClaimPickerBusy] = useState(false)
+  const [draftBusy, setDraftBusy] = useState(false)
+  const analysisVersion = useRef(0)
 
   const loadDocuments = useCallback(async () => {
     setLoading(true)
@@ -210,6 +212,7 @@ export default function Intake() {
         setSelectedId(data.id)
         setSelectedIds((ids) => ids.includes(data.id) ? ids : [...ids, data.id])
       }
+      return data
     } finally {
       setUploading(false)
     }
@@ -265,17 +268,18 @@ export default function Intake() {
     setGroups(data)
   }
 
-  const suggestAccount = async (documentId: number) => {
+  const suggestAccount = async (documentId: number, silent = false, version = analysisVersion.current) => {
     setSuggesting(true)
     setSuggestion(null)
     setFeedbackDone(false)
     try {
       const { data } = await http.post<AccountSuggestion | { status: string }>(
         `/intake/documents/${documentId}/account-suggestion`, { business_context: businessContext })
+      if (version !== analysisVersion.current) return
       if ('account_id' in data) setSuggestion(data)
-      else message.info('当前没有可靠的科目候选，请人工核对或检查管理员模型配置')
+      else if (!silent) message.info('当前没有可靠的科目候选，请人工核对或检查管理员模型配置')
     } finally {
-      setSuggesting(false)
+      if (version === analysisVersion.current) setSuggesting(false)
     }
   }
 
@@ -302,16 +306,16 @@ export default function Intake() {
     message.success('人工判断已记录；不会自动生成财务规则或凭证')
   }
 
-  const previewTemplate = async (documentId: number) => {
+  const previewTemplate = async (documentId: number, version = analysisVersion.current) => {
     setPreviewingTemplate(true)
     setTemplatePreview(null)
     try {
       const { data } = await http.post<TemplatePreview>('/financial-rules/document-preview', {
         document_id: documentId, business_context: businessContext,
       })
-      setTemplatePreview(data)
+      if (version === analysisVersion.current) setTemplatePreview(data)
     } finally {
-      setPreviewingTemplate(false)
+      if (version === analysisVersion.current) setPreviewingTemplate(false)
     }
   }
 
@@ -360,6 +364,48 @@ export default function Intake() {
     }
   }
 
+  const openDraft = (group: GroupPreview) => navigate(`/vouchers/new?${new URLSearchParams({
+    intakeDocumentIds: group.document_ids.join(','), businessContext,
+  })}`)
+
+  const autoDraft = async (group: GroupPreview) => {
+    setDraftBusy(true)
+    try {
+      const { data } = await http.post<{ voucher_id: number; warnings: string[] }>('/intake/groups/auto-draft', {
+        document_ids: group.document_ids, business_context: businessContext,
+      })
+      message.success('已生成待复核草稿；请核对原件与分录后再过账')
+      navigate(`/vouchers/${data.voucher_id}`)
+    } catch (error) {
+      if ((error as { response?: { status?: number } }).response?.status === 409) {
+        message.info('原件信息不足以自动保存，已打开预填草稿供补充')
+        openDraft(group)
+      } else throw error
+    } finally { setDraftBusy(false) }
+  }
+
+  // 选择/上传后自动完成归组与只读建议；手动按钮只保留重新分析入口。
+  const selectedKey = selectedIds.join(',')
+  useEffect(() => {
+    if (!selectedKey) { setGroups([]); return }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      http.post<GroupPreview[]>('/intake/groups/preview', { document_ids: selectedKey.split(',').map(Number) })
+        .then(({ data }) => { if (!cancelled) setGroups(data) })
+        .catch(() => { if (!cancelled) setGroups([]) })
+    }, 350)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [selectedKey])
+
+  useEffect(() => {
+    const version = ++analysisVersion.current
+    if (!selected?.id || selected.voucher_id || selected.expense_claim_id) {
+      setSuggestion(null); setTemplatePreview(null); setSuggesting(false); setPreviewingTemplate(false)
+      return
+    }
+    void Promise.allSettled([suggestAccount(selected.id, true, version), previewTemplate(selected.id, version)])
+  }, [selected?.id, businessContext])
+
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
@@ -379,15 +425,26 @@ export default function Intake() {
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
         </div>}
         <Space>
+          <Upload showUploadList={false} accept=".pdf,.ofd,.xml,.png,.jpg,.jpeg"
+            customRequest={({ file, onSuccess, onError }) => {
+              void uploadFile(file as File).then((data) => {
+                onSuccess?.({})
+                if (!data.voucher_id && !data.expense_claim_id)
+                  navigate(`/vouchers/new?intakeDocumentIds=${data.id}`)
+              }).catch((error) => onError?.(error))
+            }}>
+            <Button type="primary" icon={<InboxOutlined />} loading={uploading}
+              disabled={activeBatch?.status === 'finished'}>上传并预填草稿</Button>
+          </Upload>
           <Upload multiple showUploadList={false} accept=".pdf,.ofd,.xml,.png,.jpg,.jpeg"
             customRequest={({ file, onSuccess, onError }) => {
               void uploadFile(file as File).then(() => onSuccess?.({})).catch((error) => onError?.(error))
             }}>
-            <Button type="primary" icon={<InboxOutlined />} loading={uploading}
+            <Button icon={<InboxOutlined />} loading={uploading}
               disabled={activeBatch?.status === 'finished'}>收集文件</Button>
           </Upload>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
-          <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>查看归组建议（{selectedIds.length}）</Button>
+          <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button>
         </Space>
       </Card>
       <Row gutter={[16, 16]}>
@@ -417,8 +474,10 @@ export default function Intake() {
               <Select style={{ minWidth: 180 }} value={businessContext}
                 options={contextOptions.map((value) => ({ value, label: value }))}
                 onChange={(value) => { setBusinessContext(value); setSuggestion(null); setTemplatePreview(null) }} />
-              <Button loading={suggesting} onClick={() => void suggestAccount(selected.id)}>获取科目建议</Button>
-              <Button loading={previewingTemplate} onClick={() => void previewTemplate(selected.id)}>查看适配分录规则</Button>
+              <Button loading={suggesting || previewingTemplate} onClick={() => {
+                const version = ++analysisVersion.current
+                void Promise.allSettled([suggestAccount(selected.id, false, version), previewTemplate(selected.id, version)])
+              }}>重新分析</Button>
             </Space>
             {templatePreview && <Alert type={templatePreview.matched ? 'info' : 'warning'} showIcon
               message={templatePreview.matched ? `${templatePreview.source === 'system' ? '系统规则包' : '本账套规则'}：${templatePreview.name} v${templatePreview.version} · 待人工填金额` : '当前没有唯一适配规则'}
@@ -471,9 +530,10 @@ export default function Intake() {
           <Button loading={claimPickerBusy} onClick={() => void openClaimPicker(group)}>
             指定其他报销单归属
           </Button>
-          <Button onClick={() => navigate(`/vouchers/new?intakeDocumentIds=${group.document_ids.join(',')}`)}>
-            核对分录并生成草稿
+          <Button type="primary" loading={draftBusy} onClick={() => void autoDraft(group)}>
+            一键生成待复核草稿
           </Button>
+          <Button onClick={() => openDraft(group)}>先检查预填内容</Button>
         </Space>
       </Card>)}
       <Modal title="指定报销单归属" open={claimPickerGroup !== null}

@@ -15,7 +15,7 @@ from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
 from .financial_rules import match_approved, match_system_preset, system_pack_disabled
 from .intake_models import IntakeDocument
-from .intake_feedback import record_model_suggestion
+from .intake_feedback import AccountSuggestionFeedback, record_model_suggestion
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
 from .tenant import get_current_tenant
 
@@ -89,6 +89,37 @@ def _allowed_model_accounts(accounts: list[models.Account], role: str,
     return selected[:24]
 
 
+def _reviewed_candidate(db: Session, tenant_id: int, document_id: int,
+                        evidence, accounts: list[models.Account]) -> AccountSuggestion | None:
+    """相同证据的已审核判断可复用；跨原件至少三份一致且没有反例。"""
+    rows = db.scalars(select(AccountSuggestionFeedback).where(
+        AccountSuggestionFeedback.tenant_id == tenant_id,
+        AccountSuggestionFeedback.role == evidence.role,
+        AccountSuggestionFeedback.event == evidence.event,
+        AccountSuggestionFeedback.status != "pending")).all()
+    rows = [row for row in rows if row.signals == list(evidence.signals)]
+    if not rows:
+        return None
+    same = [row for row in rows if row.document_id == document_id
+            and row.status in {"accepted", "corrected"}]
+    pool = same or rows
+    if not same and (len({row.document_id for row in pool}) < 3
+                     or any(row.status == "rejected" for row in pool)):
+        return None
+    codes = {row.final_account_code for row in pool if row.status in {"accepted", "corrected"}}
+    if len(codes) != 1:
+        return None
+    account = next((item for item in accounts if item.code in codes), None)
+    if account is None:
+        return None
+    reason = ("本原件已审核的模型判断" if same else
+              "同账套至少三份不同原件在相同业务标签和场景下审核结果一致")
+    return AccountSuggestion(account.id, account.code, account.name,
+                             reason, None, "reviewed_feedback", evidence.event,
+                             evidence.role, evidence.warnings +
+                             ("审核反馈仅是科目候选，不是已批准分录规则",))
+
+
 def suggest_account(db: Session, document_id: int,
                     business_context: str = "") -> AccountSuggestion | None:
     """规则优先，模型仅对脱敏业务标签兜底；结果不得用于自动制证。"""
@@ -147,6 +178,9 @@ def suggest_account(db: Session, document_id: int,
                                          "内置规则仅供本账套财务核对，不代表当前账套已批准的会计政策",))
     if not model_eligible(evidence):
         return None
+    reviewed = _reviewed_candidate(db, tenant_id, document_id, evidence, accounts)
+    if reviewed is not None:
+        return reviewed
     configuration = db.scalar(select(LlmSettings).where(
         LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
     if (not configuration or not configuration.enabled or not configuration.encrypted_api_key

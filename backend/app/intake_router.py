@@ -1,6 +1,6 @@
 """需接入 CW main.py 的受权智能收集路由。"""
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -16,7 +16,8 @@ from .intake_models import IntakeBatch, IntakeDocument
 from .intake_service import ingest
 from .intake_grouping import group_documents
 from .intake_matching import find_target_candidates
-from .intake_vouchers import attach_to_voucher, create_draft
+from .intake_vouchers import _load_documents, attach_to_voucher, create_draft
+from .intake_draft_proposal import draft_proposal
 from .intake_claims import attach_to_claim
 from .intake_batch import create_batch, add_document, finish_batch, run_grouping_task, batch_status, list_batches
 from .intake_llm import suggest_account
@@ -44,6 +45,10 @@ class AttachClaimSelection(DocumentSelection):
 
 class DraftSelection(DocumentSelection):
     voucher: VoucherCreate
+
+
+class ProposalSelection(DocumentSelection):
+    business_context: str = Field(default="未说明", max_length=40)
 
 
 class BatchCreate(BaseModel):
@@ -233,6 +238,42 @@ def confirm_draft(payload: DraftSelection, db: Session = Depends(get_db),
     _guard(user, "create")
     voucher = create_draft(db, payload.document_ids, payload.voucher)
     return {"voucher_id": voucher.id, "status": voucher.status}
+
+
+@router.post("/groups/draft-proposal")
+def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get_db),
+                           user=Depends(current_user)):
+    _guard(user, "view")
+    if payload.business_context not in get_args(AccountContext.model_fields["business_context"].annotation):
+        raise HTTPException(422, "业务场景不受支持")
+    return draft_proposal(db, payload.document_ids, payload.business_context)
+
+
+@router.post("/groups/auto-draft", status_code=201)
+def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
+                      user=Depends(current_user)):
+    """证据完整时自动保存待复核草稿；过账仍走独立人工复核守卫。"""
+    _guard(user, "create")
+    if payload.business_context not in get_args(AccountContext.model_fields["business_context"].annotation):
+        raise HTTPException(422, "业务场景不受支持")
+    documents = _load_documents(db, payload.document_ids)
+    linked = {document.voucher_id for document in documents}
+    if len(linked) == 1 and None not in linked:
+        existing = tenant_get(db, models.Voucher, next(iter(linked)))
+        if existing is not None and existing.status == "draft":
+            return {"voucher_id": existing.id, "status": "draft", "warnings": ["已存在同一原件草稿"]}
+    if any(document.voucher_id or document.expense_claim_id for document in documents):
+        raise HTTPException(409, "部分原件已归属其他凭证或报销单")
+    proposal = draft_proposal(db, payload.document_ids, payload.business_context)
+    if not proposal["ready_to_save"]:
+        raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
+                                  "missing": proposal["missing"]})
+    voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
+                            customer_id=proposal["customer_id"], status="draft",
+                            entries=proposal["entries"])
+    saved = create_draft(db, payload.document_ids, voucher)
+    return {"voucher_id": saved.id, "status": saved.status,
+            "warnings": proposal["warnings"]}
 
 
 @router.post("/documents/{document_id}/account-suggestion")

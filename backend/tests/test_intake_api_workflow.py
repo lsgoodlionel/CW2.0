@@ -59,6 +59,15 @@ def test_batch_upload_draft_review_post_http():
             assert client.get(f"/api/intake/batches/{batch_id}").json()["total"] == 1
             preview = client.post("/api/intake/groups/preview", json={"document_ids": [document_id]})
             assert preview.status_code == 200 and preview.json()[0]["document_ids"] == [document_id]
+            proposal = client.post("/api/intake/groups/draft-proposal", json={
+                "document_ids": [document_id], "business_context": "尚未付款"})
+            assert proposal.status_code == 200
+            assert proposal.json()["voucher_date"] is None
+            assert proposal.json()["ready_to_save"] is False
+            assert client.post("/api/intake/groups/auto-draft", json={
+                "document_ids": [document_id], "business_context": "尚未付款"}).status_code == 409
+            assert client.post("/api/intake/groups/draft-proposal", json={
+                "document_ids": [document_id], "business_context": "任意猜测"}).status_code == 422
             voucher = {
                 "voucher_date": "2026-12-02", "note": "购入服务", "status": "draft",
                 "entries": [
