@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
-from .. import models, schemas, attach_svc, tax_report, tax_reconcile, auth_svc, workflow_svc
+from .. import vat_review, models, schemas, attach_svc, tax_report, tax_reconcile, auth_svc, workflow_svc
 from ..auth_mw import current_user
 from .attachments import read_upload
 from ..schemas_read import TaxAuditOut
@@ -529,3 +529,8 @@ def save_ad(payload: schemas.TaxAdMediaSave, db: Session = Depends(get_db)):
             report_year=payload.report_year, line_no=it.line_no, amount=it.amount))
     db.commit()
     return {"year": payload.report_year, "rows": _a105060_rows(db, payload.report_year)}
+
+
+@router.post("/report/vat-general/review")
+def general_review(payload: vat_review.VatReview, db: Session = Depends(get_db)):
+    return vat_review.review(db, payload)

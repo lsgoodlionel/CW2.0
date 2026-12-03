@@ -235,7 +235,7 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
-PACK_VERSION = "2026.12.4"
+PACK_VERSION = "2026.12.5"
 INDUSTRIES = {
     "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
     "manufacturing": ("制造", ("制造", "工业")),
@@ -297,7 +297,7 @@ def _detail_plan(db, lock=False):
         if group == "general":
             details["2221"] = "应交企业所得税 应交个人所得税 应交印花税 应交城市维护建设税 应交教育费附加 应交地方教育费附加"
             if company and company.taxpayer_kind == "general":
-                details["2221"] += " 应交增值税（进项税额）"
+                details["2221"] += " 应交增值税（进项税额） 应交增值税（销项税额） 应交增值税（进项税额转出） 待认证进项税额 待抵扣进项税额 待转销项税额 简易计税 预交增值税 未交增值税"
         for code, names in details.items():
             for name in names.split():
                 needed[code, name] = "通用明细" if group == "general" else "行业明细"

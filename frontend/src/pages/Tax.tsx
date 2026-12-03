@@ -1,3 +1,4 @@
+import VatReview from './VatReview'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Table, Tag, Button, Space, Modal, Form, Input, Select, InputNumber, DatePicker,
@@ -82,6 +83,7 @@ export default function Tax() {
     <div className="content-card">
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
         { key: 'filings', label: '税务申报记录', children: <Filings meta={meta} revision={filingsRevision} /> },
+        { key: 'vat-review', label: '一般纳税人增值税核对', children: <VatReview /> },
         { key: 'report', label: '应纳税报表', children: <TaxReports onCreated={() => {
           setFilingsRevision((value) => value + 1); setActiveTab('filings')
         }} /> },
@@ -327,15 +329,13 @@ function ReportCheckPanel({ checks, isAnnual }: { checks: ReportChecks; isAnnual
             {!sm.qualified && sm.reasons.length > 0 && (
               <div style={{ color: '#cf1322' }}>
                 不满足原因:{sm.reasons.join(';')}。
-                {sm.mode === 'auto'
-                  ? '本计算周期已自动按非小型微利计算;如需固定,可在「企业信息」关闭自动判断并将小型微利设为否。'
-                  : '请在「企业信息」将小型微利手动值改为否,或开启自动判断。'}
+                本期未套用小微优惠，请核对企业信息和当期适用政策。
               </div>
             )}
             <div style={{ color: '#888', marginTop: 4 }}>
               判断依据:同时满足 应纳税所得额≤300万、从业人数≤300、资产总额≤5000万、非国家限制或禁止行业。
-              数据口径:销售额取自账套(6001/6051),资产总额取自资产负债表(年初年末平均),
-              从业人数按人员档案各季末在职数的季度平均;年报「本年累计已预缴」自动汇总「税务申报记录」中企业所得税(cit)的已缴税额。
+              数据口径:销售额取自账套(6001/6051),资产总额取自资产负债表(各季初末平均),
+              从业人数按人员档案各季初末在职数平均，须另核对派遣人数、档案完整性及实际经营期;年报「本年累计已预缴」自动汇总「税务申报记录」中企业所得税(cit)的已缴税额。
             </div>
           </>
         } />

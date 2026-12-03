@@ -88,7 +88,7 @@ def compute_vat_small(db: Session, year: int, quarter: int,
 
 def build_vat_small_xlsx(db: Session, year: int, quarter: int,
                          rate: Decimal | None = None, half_surtax: bool = True) -> bytes:
-    company = db.get(models.CompanyInfo, 1)
+    company = db.scalar(select(models.CompanyInfo).limit(1))
     data = compute_vat_small(db, year, quarter, rate, half_surtax)
     start = date(year, quarter * 3 - 2, 1)
     period = f"{start:%Y-%m-%d} 至 {_quarter_end(year, quarter):%Y-%m-%d}"
@@ -145,7 +145,7 @@ def _active_headcount(db: Session) -> int:
 
 
 def _avg_headcount(db: Session, year: int, as_of: date) -> Decimal:
-    """从业人数(季度平均):按人员档案 hire_date 推算该年各季末在职人数,取平均。
+    """从业人数(季度平均):按人员档案 hire_date 推算该年各季初末在职人数,取平均。
     离职员工(status!=active)不计入;入职日期缺失视为期初已在职。"""
     emps = db.query(models.Employee).all()
     ends = [d for d in (date(year, 3, 31), date(year, 6, 30),
@@ -171,7 +171,7 @@ def _avg_headcount(db: Session, year: int, as_of: date) -> Decimal:
             n += 1
         return n
 
-    counts = [active_at(qe) for qe in ends]
+    counts = [active_at(d) for e in ends for d in (date(year, (e.month-1)//3*3+1, 1), e)]
     if not counts:
         return Decimal("0")
     return (Decimal(sum(counts)) / Decimal(len(counts))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -198,16 +198,18 @@ def _vat_sales_12m(db: Session, as_of: date) -> Decimal:
 
 
 def _avg_assets(db: Session, year: int, as_of: date) -> Decimal:
-    """资产总额(季度平均):按该年各季末资产总额取平均,与从业人数口径一致。"""
+    """资产总额(季度平均):按该年各季初末资产总额取平均,与从业人数口径一致。"""
     ends = [d for d in (date(year, 3, 31), date(year, 6, 30),
                         date(year, 9, 30), date(year, 12, 31)) if d <= as_of] or [as_of]
-    vals = [_total_assets(db, e) for e in ends]
+    from datetime import timedelta
+    vals = [_total_assets(db, d) for e in ends
+            for d in (date(year, (e.month-1)//3*3+1, 1) - timedelta(days=1), e)]
     return (sum(vals, Decimal("0")) / Decimal(len(vals))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def evaluate_small_micro(db: Session, taxable: Decimal, as_of: date, year: int) -> dict:
     """按标准判断是否符合小型微利企业,返回各条件复核明细与原因。"""
-    c = db.get(models.CompanyInfo, 1)
+    c = db.scalar(select(models.CompanyInfo).limit(1))
     assets_avg = _avg_assets(db, year, as_of)
     staff = _avg_headcount(db, year, as_of)          # 从业人数(季度平均)
     restricted = bool(c and c.restricted_industry)
@@ -231,18 +233,22 @@ def evaluate_small_micro(db: Session, taxable: Decimal, as_of: date, year: int) 
             else:
                 reasons.append(f"{ck['name']} {ck['value']}{ck['unit']} 超过标准 "
                                f"{ck['limit']}{ck['unit']}")
-    return {"qualified": all(ck["ok"] for ck in checks), "checks": checks, "reasons": reasons}
+    if not 2023 <= year <= 2027:
+        reasons.append("该年度未配置已核实的小微优惠")
+    if not c or (c.small_micro_auto and (staff <= 0 or assets_avg <= 0)):
+        reasons.append("企业、人员或资产数据不足，请核对实际经营期间及劳务派遣人数")
+    return {"qualified": not reasons, "checks": checks, "reasons": reasons}
 
 
 def small_micro_status(db: Session, taxable: Decimal, as_of: date, year: int) -> dict:
     """综合自动判断与手动开关,返回本期是否按小型微利处理及复核信息。"""
-    c = db.get(models.CompanyInfo, 1)
+    c = db.scalar(select(models.CompanyInfo).limit(1))
     info = evaluate_small_micro(db, taxable, as_of, year)
     auto = bool(c and c.small_micro_auto)
     if auto:
         effective = info["qualified"]
     else:
-        effective = bool(c and c.is_small_micro)
+        effective = bool(c and c.is_small_micro and info["qualified"])
     return {"mode": "auto" if auto else "manual", "effective": effective,
             "qualified": info["qualified"], "checks": info["checks"],
             "reasons": info["reasons"]}
@@ -250,7 +256,7 @@ def small_micro_status(db: Session, taxable: Decimal, as_of: date, year: int) ->
 
 def evaluate_taxpayer_kind(db: Session, as_of: date) -> dict:
     """增值税纳税人身份复核:按近12个月销售额判断应为一般/小规模,与设置对比。"""
-    c = db.get(models.CompanyInfo, 1)
+    c = db.scalar(select(models.CompanyInfo).limit(1))
     sales = _vat_sales_12m(db, as_of)
     should = "general" if sales > VAT_SMALL_SALES_LIMIT else "small"
     current = (c.taxpayer_kind if c else "general") or "general"
@@ -440,6 +446,9 @@ def compute_rows(db: Session, year: int, quarter: int):
     tax_payable = (taxable * RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     sm = small_micro_status(db, taxable, end, year)              # 小型微利复核(报表生成时按当前口径)
     micro = (taxable * SMALL_MICRO_RELIEF).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if sm["effective"] else Z
+    if micro and pref["tax_relief"]:
+        from fastapi import HTTPException
+        raise HTTPException(409, "小微与其他所得税减免同时存在，请先核对优惠可否叠加及重复填报")
     relief = micro + pref["tax_relief"]                          # 28 减免所得税额(小微+其他优惠)
     after_relief = tax_payable - relief                          # 27-28
     rows = [
@@ -507,6 +516,9 @@ def compute_annual_rows(db: Session, year: int):
     tax_amount = (taxable_tax * RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)   # 30 应纳所得税额
     sm = small_micro_status(db, taxable_tax, end, year)  # 小型微利复核(应纳税所得额口径)
     micro = (taxable_tax * SMALL_MICRO_RELIEF).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if sm["effective"] else Z
+    if micro and pref["tax_relief"]:
+        from fastapi import HTTPException
+        raise HTTPException(409, "小微与其他所得税减免同时存在，请先核对优惠可否叠加及重复填报")
     relief = micro + pref["tax_relief"]                  # 31 减免所得税额(小微+其他优惠)
     payable = tax_amount - relief                         # 33 应纳税额=36 实际应纳(32/34/35=0)
     prepaid = _prepaid_cit(db, year)                     # 37 本年累计已预缴(税务申报记录汇总)
@@ -1583,7 +1595,7 @@ def _write_preferences(ws, title: str, company, period: str, rows: list) -> None
 
 
 def build_cit_quarterly_xlsx(db: Session, year: int, quarter: int) -> bytes:
-    company = db.get(models.CompanyInfo, 1)
+    company = db.scalar(select(models.CompanyInfo).limit(1))
     start, end = date(year, 1, 1), _quarter_end(year, quarter)
     period = f"{start:%Y-%m-%d} 至 {end:%Y-%m-%d}"
     wb = Workbook()
@@ -1600,7 +1612,7 @@ def build_cit_quarterly_xlsx(db: Session, year: int, quarter: int) -> bytes:
 
 def build_cit_annual_xlsx(db: Session, year: int) -> bytes:
     """年报导出:A100000 主表 + A101010/A102010/A104000 附表(多 sheet)。"""
-    company = db.get(models.CompanyInfo, 1)
+    company = db.scalar(select(models.CompanyInfo).limit(1))
     period = f"{year}-01-01 至 {year}-12-31"
     wb = Workbook()
     ws = wb.active
