@@ -7,7 +7,10 @@ from fastapi import HTTPException
 from app import models, tax_report
 from app.vat_review import review, VatReview
 from app.tenant import install_tenant_isolation, set_current_tenant
-from test_report_accounting_scope import _account, _entry, _voucher, _new_db
+if __package__:
+    from .test_report_accounting_scope import _account, _entry, _voucher, _new_db
+else:
+    from test_report_accounting_scope import _account, _entry, _voucher, _new_db
 
 
 def test_general_vat_reconciliation():
