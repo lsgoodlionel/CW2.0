@@ -7,6 +7,7 @@ import AuthorizationReview from '../components/AuthorizationReview'
 import SettlementOperationsReview from '../components/SettlementOperationsReview'
 import ExpenseSplitReview from '../components/ExpenseSplitReview'
 import RelationSuggestions from '../components/RelationSuggestions'
+import TransactionPerspective from '../components/TransactionPerspective'
 import ManualGroupReview from '../components/ManualGroupReview'
 import SettlementGuide from '../components/SettlementGuide'
 
@@ -713,6 +714,8 @@ export default function Intake() {
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
+      <TransactionPerspective ids={selectedIds.length ? selectedIds : selected ? [selected.id] : []}
+        revision={revision} names={Object.fromEntries(documents.map(doc => [doc.id, doc.original_name]))} />
       <RelationSuggestions ids={selectedIds} revision={revision} disabled={processing} choose={async (ids,reason)=>{
         currentIds.current=ids; setBatchId(null); setSelectedIds(ids); setSelectedId(ids[0]);
         setManualReason(reason); await loadDocuments(); setManualOpen(true)

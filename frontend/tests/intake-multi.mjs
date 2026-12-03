@@ -29,6 +29,12 @@ try {
    const req=route.request(), url=new URL(req.url())
    let json=[]
    if(url.pathname==='/api/intake/manual-groups' && req.method()==='GET') json=[]
+   else if(url.pathname==='/api/intake/groups/perspective' && req.method()==='POST') {
+     json={documents:req.postDataJSON().document_ids.map(document_id=>({document_id,
+       trade_role:'buyer',trade_label:'本企业购买方',cash_direction:'unknown',cash_label:'收付方向待核',
+       category:'purchase',category_label:'采购、费用或资产候选',basis:['购买方税号与当前企业一致'],issues:[],blocking:false,
+       next_step:'核对同笔业务履约与结算材料'})),issues:[],blocking:false}
+   }
    else if(url.pathname==='/api/intake/relation-candidates' && req.method()==='POST') json=[]
    else if(url.pathname.endsWith('/documents/bulk')) {
      const files = [...req.postDataBuffer().toString().matchAll(/name="files"; filename="(.*?)"/g)].map(m=>m[1])
