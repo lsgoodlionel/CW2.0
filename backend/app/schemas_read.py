@@ -138,6 +138,7 @@ class LoginOut(BaseModel):
 
 # ---------- 用户 / 角色 / 授权预设 ----------
 class UserOut(BaseModel):
+    profile_locked: bool = False
     id: int
     username: str
     display_name: str

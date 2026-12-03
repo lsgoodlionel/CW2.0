@@ -9,10 +9,23 @@ import {
   AuthPreset, PermissionModule, Role, UserRow,
 } from '../api'
 
+type Job = Pick<Role, 'name' | 'note' | 'perms'>
+function useJobs() {
+  const [jobs, setJobs] = useState<Job[]>([])
+  useEffect(() => { http.get<Job[]>('/roles/templates').then(r => setJobs(r.data)) }, [])
+  return jobs
+}
+
+function expanded(perms: string[], catalog: PermissionModule[]) {
+  return new Set(perms.flatMap(p => p.endsWith(':*')
+    ? catalog.find(m => m.module === p.split(':')[0])?.actions.map(a => p.replace('*', a.action)) ?? [p]
+    : [p]))
+}
+
 export default function Users() {
   return (
     <Card>
-      <Tabs items={[
+      <Tabs destroyInactiveTabPane items={[
         { key: 'users', label: '用户管理', children: <UserTab /> },
         { key: 'roles', label: '角色与权限', children: <RoleTab /> },
         { key: 'presets', label: '授权预设', children: <PresetTab /> },
@@ -30,8 +43,38 @@ function UserTab() {
   const [form] = Form.useForm()
   const [pwOpen, setPwOpen] = useState<UserRow | null>(null)
   const [pwForm] = Form.useForm()
+  const jobs = useJobs()
+  const [catalog, setCatalog] = useState<PermissionModule[]>([])
+  const jobName = Form.useWatch('job_name', form)
+  const job = jobs.find(j => j.name === jobName)
+  const selected: number[] = Form.useWatch('role_ids', form) ?? []
+  const admin = editing?.is_tenant_admin || editing?.is_super_admin
+
+  const employeeId = Form.useWatch('employee_id', form)
+  const [revision, refresh] = useState(0)
+  const [advice, setAdvice] = useState<{ employee: number; ids: number[]; adopted?: boolean; failed?: boolean }>()
+  useEffect(() => {
+    setAdvice(undefined)
+    if (!open || admin || !employeeId) return
+    let current = true
+    Promise.all([
+      http.get<{ role_ids: number[] }>('/auth-presets/resolve', { params: { employee_id: employeeId } }),
+      http.get<Role[]>('/roles'),
+    ]).then(([response, available]) => {
+      if (!current) return
+      const ids = response.data.role_ids
+      setRoles(available.data)
+      setAdvice({ employee: employeeId, ids, failed: ids.some(id => !available.data.some(r => r.id === id)) })
+    }).catch(() => { if (current) setAdvice({ employee: employeeId, ids: [], failed: true }) })
+    return () => { current = false }
+  }, [open, employeeId, admin, revision])
+  const suggestion = employeeId === advice?.employee ? advice : undefined
+  const adopted = suggestion?.adopted ? suggestion.ids : []
+  const combined = expanded([...roles.filter(r => selected.includes(r.id) || adopted.includes(r.id)).flatMap(r => r.perms),
+    ...(job?.perms ?? [])], catalog)
 
   const load = useCallback(() => {
+    http.get<PermissionModule[]>('/auth/permission-catalog').then(r => setCatalog(r.data))
     http.get<UserRow[]>('/users').then((r) => setUsers(r.data))
     http.get<Role[]>('/roles').then((r) => setRoles(r.data))
     http.get<Employee[]>('/personnel/employees').then((r) => setEmployees(r.data))
@@ -47,7 +90,9 @@ function UserTab() {
   }
   const save = async () => {
     const v = await form.validateFields()
-    if (editing) await http.put(`/users/${editing.id}`, v)
+    v.preset_role_ids = suggestion?.employee === v.employee_id ? adopted : []
+    if (editing) await http.put(`/users/${editing.id}`, editing.profile_locked
+      ? { role_ids: v.role_ids, preset_role_ids: v.preset_role_ids, job_name: v.job_name } : { ...v, employee_id: v.employee_id ?? null })
     else await http.post('/users', v)
     message.success('已保存'); setOpen(false); load()
   }
@@ -62,14 +107,14 @@ function UserTab() {
   const columns = [
     { title: '用户名', dataIndex: 'username', width: 130 },
     { title: '姓名', dataIndex: 'display_name', width: 120, render: (v: string) => v || '-' },
-    { title: '角色', dataIndex: 'role_names', render: (v: string[], r: UserRow) => (r.is_tenant_admin || r.is_super_admin) ? <Tag color="gold">租户管理员</Tag> : v.map((n) => <Tag key={n}>{n}</Tag>) },
+    { title: '角色', dataIndex: 'role_names', render: (v: string[], r: UserRow) => (r.is_tenant_admin || r.is_super_admin) ? <Tag color="gold">{r.is_super_admin ? "系统管理员" : "租户管理员"}</Tag> : v.map((n) => <Tag key={n}>{n}</Tag>) },
     { title: '状态', dataIndex: 'is_active', width: 80, render: (a: boolean) => a ? <Tag color="green">启用</Tag> : <Tag>停用</Tag> },
     {
       title: '操作', width: 180, render: (_: unknown, r: UserRow) => (
         <Space>
           <a onClick={() => openEdit(r)}>编辑</a>
-          <a onClick={() => { setPwOpen(r); pwForm.resetFields() }}>重置密码</a>
-          {r.username !== 'admin' && (
+          {r.profile_locked ? <Tag>资料受保护</Tag> : <a onClick={() => { setPwOpen(r); pwForm.resetFields() }}>重置密码</a>}
+          {!r.profile_locked && r.username !== 'admin' && (
             <Popconfirm title="删除该用户?" onConfirm={() => remove(r.id)}>
               <a style={{ color: '#cf1322' }}>删除</a>
             </Popconfirm>
@@ -90,26 +135,46 @@ function UserTab() {
             <Form.Item name="username" label="用户名" rules={[{ required: true, min: 2 }]}><Input /></Form.Item>
             <Form.Item name="password" label="初始密码" rules={[{ required: true, min: 6 }]}><Input.Password /></Form.Item>
           </>}
-          <Form.Item name="display_name" label="姓名"><Input /></Form.Item>
+          <Form.Item name="display_name" label="姓名"><Input disabled={editing?.profile_locked} /></Form.Item>
           <Form.Item name="employee_id" label="关联员工">
-            <Select allowClear showSearch optionFilterProp="label"
+            <Select disabled={editing?.profile_locked} allowClear showSearch optionFilterProp="label"
               options={employees.map((e) => ({ value: e.id, label: e.name }))} />
           </Form.Item>
-          <Form.Item name="role_ids" label={
-            <Space>角色(可多选)
-              <Button size="small" type="link" icon={<ThunderboltOutlined />}
-                onClick={async () => {
-                  const empId = form.getFieldValue('employee_id')
-                  if (!empId) return message.warning('请先选择关联员工')
-                  const r = await http.get(`/auth-presets/resolve`, { params: { employee_id: empId } })
-                  form.setFieldValue('role_ids', r.data.role_ids)
-                  message.success('已按该员工的部门+职位预设填充角色')
-                }}>按部门角色预设填充</Button>
-            </Space>
-          }>
+          {editing?.profile_locked && <p>管理员或共享账号的资料、状态与密码由平台维护。</p>}
+          {admin ? <p>管理员已拥有全部权限。</p> : <>
+          <Form.Item name="job_name" label="快捷岗位" extra={job?.note ?? '保存时创建或复用当前账套角色，权限与下方角色叠加。'}>
+            <Select allowClear placeholder="可选岗位" options={jobs.map(j => ({ value: j.name, label: j.name }))} />
+          </Form.Item>
+          {employeeId && <Form.Item label="部门与职位建议">
+            {!suggestion ? '查询中…' : suggestion.failed ? '无法读取最新预设' : !suggestion.ids.length
+              ? '暂无匹配预设' : <>
+                {suggestion.ids.map(id => <Tag key={id} color={suggestion.adopted ? 'green' : undefined}>
+                  {roles.find(r => r.id === id)?.name}
+                </Tag>)}
+                <Button size="small" icon={<ThunderboltOutlined />}
+                  onClick={() => setAdvice({ ...suggestion, adopted: !suggestion.adopted })}>
+                  {suggestion.adopted ? '取消追加' : '追加建议角色'}
+                </Button>
+              </>}
+            <Button type="link" size="small" onClick={() => refresh(n => n + 1)}>刷新建议</Button>
+            <div>切换员工或刷新后需重新采用建议，已有角色和手动选择保持不变。</div>
+          </Form.Item>}
+          <Form.Item name="role_ids" label="已有与手选角色（可多选）">
             <Select mode="multiple" options={roles.map((r) => ({ value: r.id, label: r.name }))} />
           </Form.Item>
-          {editing && <Form.Item name="is_active" label="启用" valuePropName="checked"><Switch /></Form.Item>}
+          <p>保存后权限（按账套模块授权，可涉及其他员工资料和单据）</p>
+          {['create', 'edit', 'delete'].some(a => combined.has('user:' + a)) &&
+            <p style={{ color: '#ad4e00' }}>用户管理写权限可影响账号或角色授权，请仅授予可信人员。</p>}
+          {!combined.size && <Tag>未分配角色权限</Tag>}
+          {catalog.map(m => {
+            const enabled = m.actions.filter(a => combined.has(`${m.module}:${a.action}`))
+            const sensitive = ['user', 'data'].includes(m.module) || enabled.some(a => ['direct', 'approve', 'delete'].includes(a.action))
+            return enabled.length ? <Tag key={m.module} color={sensitive ? 'orange' : 'blue'} style={{ marginBottom: 6 }}>
+              {m.label} · {enabled.map(a => a.label).join(' / ')}
+            </Tag> : null
+          })}
+          </>}
+          {editing && <Form.Item name="is_active" label="启用" valuePropName="checked"><Switch disabled={editing.profile_locked || editing.username === "admin"} /></Form.Item>}
         </Form>
       </Modal>
 
@@ -123,6 +188,7 @@ function UserTab() {
 }
 
 function RoleTab() {
+  const jobs = useJobs()
   const [roles, setRoles] = useState<Role[]>([])
   const [catalog, setCatalog] = useState<PermissionModule[]>([])
   const [open, setOpen] = useState(false)
@@ -138,7 +204,7 @@ function RoleTab() {
 
   const openEdit = (r: Role | null) => {
     setEditing(r); form.resetFields()
-    if (r) { form.setFieldsValue(r); setPerms(new Set(r.perms)) }
+    if (r) { form.setFieldsValue(r); setPerms(expanded(r.perms, catalog)) }
     else setPerms(new Set())
     setOpen(true)
   }
@@ -184,6 +250,15 @@ function RoleTab() {
 
       <Modal title={editing ? '编辑角色' : '新建角色'} open={open} onOk={save} onCancel={() => setOpen(false)} okText="保存" width={640}>
         <Form form={form} layout="vertical">
+          {!editing && <Form.Item label="从岗位模板填写">
+            <Select<string> key={String(open)} placeholder="选择后可改名、调整权限，也可直接手动填写"
+              options={jobs.map(j => ({ value: j.name, label: j.name + ' · ' + j.note }))}
+              onChange={(name: string) => {
+                const j = jobs.find(job => job.name === name)!
+                form.setFieldsValue({ name: roles.some(r => r.name === name) ? name + '（自定义）' : name, note: j.note })
+                setPerms(new Set(j.perms))
+              }} />
+          </Form.Item>}
           <Form.Item name="name" label="角色名称" rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="note" label="说明"><Input /></Form.Item>
         </Form>

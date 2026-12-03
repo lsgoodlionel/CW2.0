@@ -1,0 +1,147 @@
+"""岗位模板仅在显式选择时落地，不能修改其他账套或覆盖同名角色。"""
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app import auth_svc, models
+from app.database import Base
+from app.routers import users, presets
+from app.tenant import get_current_tenant, install_tenant_isolation, set_current_tenant
+
+
+@pytest.fixture
+def db(monkeypatch):
+    install_tenant_isolation()
+    previous = get_current_tenant()
+    set_current_tenant(1)
+    monkeypatch.setattr(users, "is_saas", lambda: True)
+    monkeypatch.setattr(presets, "is_saas", lambda: True)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as session:
+            yield session
+    finally:
+        engine.dispose()
+        set_current_tenant(previous)
+
+
+def test_jobs_require_selection_use_known_permissions_and_handle_conflict(db):
+    assert auth_svc.classify_perm("GET", "/api/roles/templates") == ("user", "view")
+    templates = users.role_templates()
+    assert len(templates) == len({j.name for j in templates}) == 16
+    for j in templates:
+        assert users._permissions(j) == j.perms
+        assert not any(p.startswith(("data:", "user:")) or
+                       p.endswith((":*", ":direct", ":delete")) for p in j.perms)
+    assert not db.scalar(select(models.Role))
+    name = templates[0].name
+    row = users.create_user(users.UserCreate(username="jobtester", password="testing1", display_name=name), db)
+    assert not row["role_ids"]
+    uid = row["id"]
+    first = users.update_user(uid, users.UserUpdate(job_name=name), db)
+    second = users.update_user(uid, users.UserUpdate(job_name=name), db)
+    assert first["role_names"] == second["role_names"] == [name]
+    rid = first["role_ids"][0]
+    users.update_role(rid, users.RoleIn(name=name, perms=["voucher:view"]), db)
+    with pytest.raises(HTTPException) as exc:
+        users.update_user(uid, users.UserUpdate(job_name=name), db)
+    assert exc.value.status_code == 409
+    assert [p.perm for p in db.get(models.Role, rid).permissions] == ["voucher:view"]
+
+
+def test_shared_member_can_only_change_local_roles(db):
+    job = users.role_templates()[0].name
+    row = users.create_user(users.UserCreate(username="sharedtest", password="testing2", job_name=job), db)
+    uid, rid = row["id"], row["role_ids"][0]
+    db.add(models.TenantMembership(user_id=uid, tenant_id=2))
+    db.commit()
+    db.expunge_all()
+    set_current_tenant(2)
+    other = users.update_user(uid, users.UserUpdate(role_ids=[], job_name=job), db)
+    assert other["role_names"] == [job] and other["role_ids"] != [rid] and other["profile_locked"]
+    for fn in [
+        lambda: users.update_user(uid, users.UserUpdate(is_active=False), db),
+        lambda: users.reset_password(uid, users.ResetPwIn(new_password="testing3"), db),
+        lambda: users.delete_user(uid, db),
+        lambda: users.update_user(uid, users.UserUpdate(role_ids=[rid]), db),
+        lambda: presets.create_preset(presets.PresetIn(role_id=rid), db),
+    ]:
+        with pytest.raises(HTTPException):
+            fn()
+    db.expunge_all()
+    set_current_tenant(1)
+    assert users.list_users(db)[0]["role_ids"] == [rid]
+    set_current_tenant(None)
+    with pytest.raises(HTTPException):
+        users.require_workspace()
+
+
+def test_department_presets_reject_foreign_references_and_nonmembers(db):
+    row = users.create_user(users.UserCreate(username="localtest", password="testing4",
+                                             job_name="财务复核"), db)
+    preset = presets.create_preset(presets.PresetIn(role_id=row["role_ids"][0]), db)["id"]
+    db.expunge_all()
+    set_current_tenant(2)
+    foreign = users.create_role(users.RoleIn(name="外部角色"), db)["id"]
+    with pytest.raises(HTTPException) as exc:
+        users.update_user(row["id"], users.UserUpdate(role_ids=[foreign]), db)
+    assert exc.value.status_code == 404
+    db.expunge_all()
+    set_current_tenant(1)
+    with pytest.raises(HTTPException):
+        presets.update_preset(preset, presets.PresetIn(role_id=foreign), db)
+    assert presets.list_presets(db)[0]["role_id"] == row["role_ids"][0]
+    with pytest.raises(HTTPException):
+        users.update_user(row["id"], users.UserUpdate(employee_id=999), db)
+    with pytest.raises(HTTPException):
+        users.create_role(users.RoleIn(name="未知权限", perms=["report:edit"]), db)
+
+
+def test_original_roles_unchanged_until_explicit_edit_and_delete(db):
+    from app.init_db import _seed_roles
+    _seed_roles(db)
+    original = users.list_roles(db)
+    assert {r["name"] for r in original} == {"财务操作", "审批人", "只读查看"}
+    rid = original[0]["id"]
+    member = users.create_user(users.UserCreate(username="historical", password="testing5",
+                                                role_ids=[rid]), db)
+    users.create_user(users.UserCreate(username="added", password="testing6", job_name="合同查看"), db)
+    _seed_roles(db)
+    assert users.list_roles(db)[:3] == original
+    assert users.list_users(db)[0]["role_ids"] == [rid]
+    with pytest.raises(HTTPException) as ex:
+        users.delete_role(rid, db)
+    assert ex.value.status_code == 409
+    users.update_user(member["id"], users.UserUpdate(role_ids=[]), db)
+    preset = presets.create_preset(presets.PresetIn(role_id=rid), db)
+    with pytest.raises(HTTPException) as ex:
+        users.delete_role(rid, db)
+    assert ex.value.status_code == 409
+    presets.delete_preset(preset["id"], db)
+    for role in original:
+        users.update_role(role["id"], users.RoleIn(name=role["name"] + "改", perms=role["perms"]), db)
+        users.delete_role(role["id"], db)
+    assert [r["name"] for r in users.list_roles(db)] == ["合同查看"]
+
+
+def test_suggested_roles_are_additive_and_stale_matches_rejected(db):
+    employee = models.Employee(name="样本")
+    db.add(employee)
+    db.flush()
+    db.add(models.EmployeePosition(employee_id=employee.id, role_type="staff"))
+    job_id = users.create_role(users.RoleIn(name="部门授权"), db)["id"]
+    preset = presets.create_preset(presets.PresetIn(role_id=job_id, emp_role_type="staff"), db)
+    row = users.create_user(users.UserCreate(username="stafftest", password="testing7",
+                                             employee_id=employee.id, job_name="经营查看"), db)
+    assert row["role_names"] == ["经营查看"]
+    ids = presets.resolve(employee.id, db)["role_ids"]
+    assert ids == [job_id]
+    uid = row["id"]
+    result = users.update_user(uid, users.UserUpdate(preset_role_ids=ids), db)
+    assert sorted(result["role_ids"]) == sorted(ids + row["role_ids"])
+    presets.delete_preset(preset["id"], db)
+    with pytest.raises(HTTPException) as exc:
+        users.update_user(uid, users.UserUpdate(preset_role_ids=ids), db)
+    assert exc.value.status_code == 409

@@ -1,18 +1,20 @@
 """授权预设 API:按部门 + 员工角色预设系统角色,并可单个填充/批量应用。"""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select, delete
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models
-from ..tenant import tenant_get
+from ..tenant import tenant_get, get_current_tenant
+from ..config import is_saas
+from .users import require_workspace, _set_roles, _check_employee
 from .personnel import ROLE_TYPES
 from ..schemas_read import (
     AuthPresetOut, CreatedOut, PresetApplyOut, PresetResolveOut, SuccessOut,
 )
 
-router = APIRouter(prefix="/api/auth-presets", tags=["auth-presets"])
+router = APIRouter(prefix="/api/auth-presets", tags=["auth-presets"], dependencies=[Depends(require_workspace)])
 
 
 class PresetIn(BaseModel):
@@ -55,10 +57,18 @@ def list_presets(db: Session = Depends(get_db)):
     return out
 
 
-@router.post("", status_code=201, response_model=CreatedOut)
-def create_preset(payload: PresetIn, db: Session = Depends(get_db)):
+def _validate(db, payload):
+    if payload.org_unit_id is not None and tenant_get(db, models.OrgUnit, payload.org_unit_id) is None:
+        raise HTTPException(400, "部门不属于当前账套或已删除")
+    if payload.emp_role_type and payload.emp_role_type not in ROLE_TYPES:
+        raise HTTPException(400, "职位不存在")
     if tenant_get(db, models.Role, payload.role_id) is None:
         raise HTTPException(status_code=400, detail="系统角色不存在")
+
+
+@router.post("", status_code=201, response_model=CreatedOut)
+def create_preset(payload: PresetIn, db: Session = Depends(get_db)):
+    _validate(db, payload)
     p = models.AuthPreset(**payload.model_dump())
     db.add(p)
     db.commit()
@@ -70,6 +80,7 @@ def update_preset(preset_id: int, payload: PresetIn, db: Session = Depends(get_d
     p = tenant_get(db, models.AuthPreset, preset_id)
     if p is None:
         raise HTTPException(status_code=404, detail="预设不存在")
+    _validate(db, payload)
     for f, v in payload.model_dump().items():
         setattr(p, f, v)
     db.commit()
@@ -88,23 +99,28 @@ def delete_preset(preset_id: int, db: Session = Depends(get_db)):
 @router.get("/resolve", response_model=PresetResolveOut)
 def resolve(employee_id: int = Query(...), db: Session = Depends(get_db)):
     """按预设计算某员工应授予的系统角色(供用户表单一键填充)。"""
+    _check_employee(db, employee_id)
     return {"role_ids": _resolve_role_ids(db, employee_id)}
 
 
 @router.post("/apply", response_model=PresetApplyOut)
 def apply_presets(db: Session = Depends(get_db)):
     """批量应用:对所有关联了员工的非超管用户,按预设覆盖其角色(无匹配则跳过)。"""
-    users = db.scalars(select(models.User).where(
-        models.User.employee_id.isnot(None),
-        models.User.is_super_admin.is_(False))).all()
+    stmt = select(models.User).where(
+        models.User.employee_id.in_(select(models.Employee.id)),
+        models.User.is_active.is_(True),
+        models.User.is_super_admin.is_(False))
+    if is_saas():
+        stmt = stmt.where(models.User.id.in_(select(models.TenantMembership.user_id).where(
+            models.TenantMembership.tenant_id == get_current_tenant(),
+            models.TenantMembership.is_tenant_admin.is_(False))))
+    users = db.scalars(stmt).all()
     updated = 0
     for u in users:
         role_ids = _resolve_role_ids(db, u.employee_id)
         if not role_ids:
             continue
-        db.execute(delete(models.UserRole).where(models.UserRole.user_id == u.id))
-        for rid in role_ids:
-            db.add(models.UserRole(user_id=u.id, role_id=rid))
+        _set_roles(db, u, role_ids)
         updated += 1
     db.commit()
     return {"updated": updated, "total": len(users)}

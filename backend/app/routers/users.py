@@ -3,14 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select, delete
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from ..database import get_db
+from ..auth_mw import current_user
 from .. import models, auth_svc
 from ..tenant import tenant_get, get_current_tenant
 from ..config import is_saas
 from ..schemas_read import CreatedOut, RoleOut, SuccessOut, UserOut
-
-router = APIRouter(tags=["users"])
 
 
 # ---------- 用户 ----------
@@ -19,6 +19,8 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=6)
     display_name: str = ""
     employee_id: int | None = None
+    job_name: str | None = None
+    preset_role_ids: list[int] | None = None
     role_ids: list[int] = []
 
 
@@ -26,6 +28,8 @@ class UserUpdate(BaseModel):
     display_name: str | None = None
     employee_id: int | None = None
     is_active: bool | None = None
+    job_name: str | None = None
+    preset_role_ids: list[int] | None = None
     role_ids: list[int] | None = None
 
 
@@ -45,10 +49,37 @@ def _user_out(u: models.User, is_tenant_admin: bool = False) -> dict:
 
 
 def _set_roles(db: Session, user: models.User, role_ids: list[int]) -> None:
-    db.execute(delete(models.UserRole).where(models.UserRole.user_id == user.id))
-    for rid in role_ids:
-        if tenant_get(db, models.Role, rid):
-            db.add(models.UserRole(user_id=user.id, role_id=rid))
+    tid = get_current_tenant()
+    ids = sorted(set(role_ids))
+    if any(tenant_get(db, models.Role, rid) is None for rid in ids):
+        raise HTTPException(400, "所选角色不属于当前账套或已删除")
+    stmt = delete(models.UserRole).where(models.UserRole.user_id == user.id)
+    if tid is not None:
+        stmt = stmt.where(models.UserRole.tenant_id == tid)
+    db.execute(stmt)
+    for rid in ids:
+        db.add(models.UserRole(user_id=user.id, role_id=rid))
+
+
+def _check_employee(db, employee_id):
+    if employee_id is not None and tenant_get(db, models.Employee, employee_id) is None:
+        raise HTTPException(400, "员工不属于当前账套或已删除")
+
+
+def _check_global_change(db, user, actor):
+    if is_saas():
+        memberships = db.scalars(select(models.TenantMembership).where(
+            models.TenantMembership.user_id == user.id)).all()
+        if user.is_super_admin or any(m.is_tenant_admin or m.tenant_id != get_current_tenant()
+                                      for m in memberships):
+            raise HTTPException(403, "管理员或跨账套共享账号请在平台管理中维护")
+    elif user.is_super_admin and not getattr(actor, "is_super_admin", False):
+        raise HTTPException(403, "只有管理员可以维护管理员账号")
+
+
+def require_workspace():
+    if is_saas() and get_current_tenant() is None:
+        raise HTTPException(403, "请先选择账套")
 
 
 def _tenant_user_get(db: Session, user_id: int) -> models.User | None:
@@ -66,6 +97,9 @@ def _tenant_user_get(db: Session, user_id: int) -> models.User | None:
     return user
 
 
+router = APIRouter(tags=["users"], dependencies=[Depends(require_workspace)])
+
+
 @router.get("/api/users", response_model=list[UserOut])
 def list_users(db: Session = Depends(get_db)):
     stmt = select(models.User).order_by(models.User.id)
@@ -75,13 +109,25 @@ def list_users(db: Session = Depends(get_db)):
         stmt = (stmt.join(models.TenantMembership,
                           models.TenantMembership.user_id == models.User.id)
                 .where(models.TenantMembership.tenant_id == tid))
-    # 当前租户内的租户管理员集合(用户与权限页最高呈现「租户管理员」)
-    admin_ids: set[int] = set()
-    if tid is not None:
-        admin_ids = set(db.scalars(select(models.TenantMembership.user_id).where(
-            models.TenantMembership.tenant_id == tid,
-            models.TenantMembership.is_tenant_admin.is_(True))).all())
-    return [_user_out(u, u.id in admin_ids) for u in db.scalars(stmt).all()]
+    return _user_rows(db, db.scalars(stmt).all())
+
+
+def _user_rows(db, users):
+    tid = get_current_tenant()
+    members = db.scalars(select(models.TenantMembership).where(
+        models.TenantMembership.user_id.in_([u.id for u in users]))).all()
+    admins = {m.user_id for m in members if m.tenant_id == tid and m.is_tenant_admin}
+    shared = {m.user_id for m in members if m.tenant_id != tid}
+    employees = set(db.scalars(select(models.Employee.id).where(
+        models.Employee.id.in_([u.employee_id for u in users if u.employee_id]))))
+    rows = []
+    for u in users:
+        row = _user_out(u, u.id in admins)
+        row["profile_locked"] = is_saas() and (u.is_super_admin or u.id in admins or u.id in shared)
+        if row["employee_id"] not in employees:
+            row["employee_id"] = None
+        rows.append(row)
+    return rows
 
 
 @router.post("/api/users", status_code=201, response_model=UserOut)
@@ -89,6 +135,7 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db)):
     if db.scalar(select(models.User).where(models.User.username == payload.username)):
         raise HTTPException(status_code=409, detail="用户名已存在")
     # 用户与权限页只创建本租户普通用户;平台超管由「平台管理」维护,此处一律非超管
+    _check_employee(db, payload.employee_id)
     user = models.User(
         username=payload.username, display_name=payload.display_name,
         password_hash=auth_svc.hash_password(payload.password),
@@ -104,49 +151,58 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db)):
                                 detail=f"已达租户用户数上限({tenant.max_users}),请升级套餐")
     db.add(user)
     db.flush()
-    _set_roles(db, user, payload.role_ids)
+    _set_roles(db, user, payload.role_ids + _suggested_roles(db, user, payload))
     # SaaS:新建用户自动加入当前租户,否则无成员关系将无法登录且不在租户用户列表中
     if is_saas() and tid is not None:
         db.add(models.TenantMembership(user_id=user.id, tenant_id=tid, is_tenant_admin=False))
     db.commit()
     db.refresh(user)
-    return _user_out(user)
+    return _user_rows(db, [user])[0]
 
 
 @router.put("/api/users/{user_id}", response_model=UserOut)
-def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)):
+def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db), actor=Depends(current_user)):
     user = _tenant_user_get(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     data = payload.model_dump(exclude_unset=True)
     # 超管身份不在此页管理(仅「平台管理」可设),此处仅改本租户用户资料/角色
-    for f in ("display_name", "employee_id", "is_active"):
-        if f in data and data[f] is not None:
-            setattr(user, f, data[f])
-    if data.get("role_ids") is not None:
-        _set_roles(db, user, data["role_ids"])
+    changes = {k: v for k, v in data.items() if k not in ("role_ids", "job_name", "preset_role_ids") and
+               (v is not None or k == "employee_id") and getattr(user, k) != v}
+    if changes:
+        _check_global_change(db, user, actor)
+        if user.username == "admin" and changes.get("is_active") is False:
+            raise HTTPException(400, "内置管理员不可停用")
+        _check_employee(db, changes.get("employee_id"))
+        for k, v in changes.items():
+            setattr(user, k, v)
+    if payload.role_ids is not None or payload.job_name or payload.preset_role_ids:
+        ids = payload.role_ids if payload.role_ids is not None else [r.id for r in user.roles]
+        _set_roles(db, user, ids + _suggested_roles(db, user, payload))
     db.commit()
     db.refresh(user)
-    return _user_out(user)
+    return _user_rows(db, [user])[0]
 
 
 @router.post("/api/users/{user_id}/reset-password", response_model=SuccessOut)
-def reset_password(user_id: int, payload: ResetPwIn, db: Session = Depends(get_db)):
+def reset_password(user_id: int, payload: ResetPwIn, db: Session = Depends(get_db), actor=Depends(current_user)):
     user = _tenant_user_get(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
+    _check_global_change(db, user, actor)
     user.password_hash = auth_svc.hash_password(payload.new_password)
     db.commit()
     return {"success": True}
 
 
 @router.delete("/api/users/{user_id}", status_code=204)
-def delete_user(user_id: int, db: Session = Depends(get_db)):
+def delete_user(user_id: int, db: Session = Depends(get_db), actor=Depends(current_user)):
     user = _tenant_user_get(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     if user.username == "admin":
         raise HTTPException(status_code=400, detail="内置超管 admin 不可删除")
+    _check_global_change(db, user, actor)
     db.delete(user)
     db.commit()
 
@@ -154,7 +210,7 @@ def delete_user(user_id: int, db: Session = Depends(get_db)):
 # ---------- 角色 ----------
 class RoleIn(BaseModel):
     name: str = Field(min_length=1, max_length=50)
-    note: str = ""
+    note: str = Field(default="", max_length=200)
     perms: list[str] = []
 
 
@@ -167,12 +223,83 @@ def list_roles(db: Session = Depends(get_db)):
     return out
 
 
+def _job(name, note, view="", edit="", approve=""):
+    perms = {f"{m}:view" for m in (view + " " + edit + " " + approve).split()}
+    perms.update(f"{m}:{a}" for m in edit.split() for a in ("create", "edit"))
+    perms.update(f"{m}:approve" for m in approve.split())
+    return RoleIn(name=name, note=note, perms=sorted(perms))
+
+
+JOB_TEMPLATES = [
+    _job("记账会计", "凭证录入与查账，查看科目和往来", "account customer company ledger report", "voucher"),
+    _job("出纳对账", "核对凭证、账簿和报销，仅读取", "voucher account customer company ledger expense"),
+    _job("报销经办", "费用申请与报销录入，可查看员工及往来资料", "personnel customer company", "expense_apply expense"),
+    _job("业务审批", "通过审批中心处理任务，查看申请和报销", "expense_apply expense", approve="approval"),
+    _job("合同经办", "合同录入与维护", "customer company", "contract"),
+    _job("税务专员", "税务录入及核对报表、凭证", "report voucher account company ledger customer", "tax"),
+    _job("财务复核", "查阅凭证、账簿、报表和基础资料，无审批权限", "voucher account customer company ledger report"),
+    _job("费用申请", "填写及提交费用申请，可查看员工和往来", "personnel customer company", "expense_apply"),
+    _job("往来维护", "新增、维护客户和供应商资料", "company", "customer"),
+    _job("报销复核", "核对费用申请与报销，无审批权限", "expense_apply expense company customer"),
+    _job("税务查看", "查看税务资料与财务报表", "tax company report"),
+    _job("审计查账", "查阅账表、凭证、合同、税务及报销资料", "ledger report voucher account company customer contract tax expense expense_apply"),
+    _job("合同查看", "查阅合同与往来单位", "contract customer company"),
+    _job("科目维护", "维护总账和明细科目，可查看企业信息", "company", "account"),
+    _job("往来对账", "查看往来单位、账簿、科目和凭证", "customer account ledger voucher company"),
+    _job("经营查看", "查看企业信息和财务报表", "report company"),
+]
+
+
+@router.get("/api/roles/templates", response_model=list[RoleIn])
+def role_templates():
+    return JOB_TEMPLATES
+
+
+def _suggested_roles(db, user, payload):
+    ids = payload.preset_role_ids or []
+    if ids:
+        from .presets import _resolve_role_ids
+        _check_employee(db, user.employee_id)
+        if user.employee_id is None or sorted(set(ids)) != _resolve_role_ids(db, user.employee_id):
+            raise HTTPException(409, "部门或职位授权预设已变化，请刷新并核对建议")
+    return ids + _job_ids(db, payload.job_name)
+
+
+def _job_ids(db: Session, name: str | None):
+    if not name:
+        return []
+    job = next((j for j in JOB_TEMPLATES if j.name == name), None)
+    if job is None:
+        raise HTTPException(400, "岗位模板不存在")
+    role = db.scalar(select(models.Role).where(models.Role.name == name))
+    if role is not None:
+        if set(p.perm for p in role.permissions) != set(job.perms):
+            raise HTTPException(409, "同名角色的权限已调整，请核对后选择已有角色，或另存模板")
+        return [role.id]
+    role = models.Role(name=name, note=job.note)
+    role.permissions = [models.RolePermission(perm=p) for p in job.perms]
+    db.add(role)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(409, "角色无法创建，请刷新后核对是否已存在") from error
+    return [role.id]
+
+
+def _permissions(payload):
+    allowed = {f"{m}:{a}" for m, actions in auth_svc.MODULE_ACTIONS.items() for a in [*actions, "*"]}
+    if set(payload.perms) - allowed:
+        raise HTTPException(400, "含未知权限，请刷新权限目录")
+    return sorted(set(payload.perms))
+
+
 @router.post("/api/roles", status_code=201, response_model=CreatedOut)
 def create_role(payload: RoleIn, db: Session = Depends(get_db)):
     if db.scalar(select(models.Role).where(models.Role.name == payload.name)):
         raise HTTPException(status_code=409, detail="角色名已存在")
     role = models.Role(name=payload.name, note=payload.note)
-    for p in payload.perms:
+    for p in _permissions(payload):
         role.permissions.append(models.RolePermission(perm=p))
     db.add(role)
     db.commit()
@@ -184,9 +311,11 @@ def update_role(role_id: int, payload: RoleIn, db: Session = Depends(get_db)):
     role = tenant_get(db, models.Role, role_id)
     if role is None:
         raise HTTPException(status_code=404, detail="角色不存在")
+    if db.scalar(select(models.Role.id).where(models.Role.name == payload.name, models.Role.id != role_id)):
+        raise HTTPException(409, "角色名已存在")
     role.name, role.note = payload.name, payload.note
     role.permissions.clear()
-    for p in payload.perms:
+    for p in _permissions(payload):
         role.permissions.append(models.RolePermission(perm=p))
     db.commit()
     return {"success": True}
@@ -194,8 +323,12 @@ def update_role(role_id: int, payload: RoleIn, db: Session = Depends(get_db)):
 
 @router.delete("/api/roles/{role_id}", status_code=204)
 def delete_role(role_id: int, db: Session = Depends(get_db)):
-    role = tenant_get(db, models.Role, role_id)
+    role = db.scalar(select(models.Role).where(models.Role.id == role_id).with_for_update())
     if role is None:
         raise HTTPException(status_code=404, detail="角色不存在")
+    if db.scalar(select(models.UserRole.user_id).where(models.UserRole.role_id == role_id).limit(1)) is not None:
+        raise HTTPException(409, "该角色仍分配给用户，请先调整用户角色")
+    if db.scalar(select(models.AuthPreset.id).where(models.AuthPreset.role_id == role_id).limit(1)) is not None:
+        raise HTTPException(409, "该角色仍被授权预设引用，请先修改或删除对应预设")
     db.delete(role)
     db.commit()

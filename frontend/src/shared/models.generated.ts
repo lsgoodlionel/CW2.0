@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 160 个类型。
+ * 共 167 个类型。
  */
 /* eslint-disable */
 
@@ -30,7 +30,7 @@ export interface AboutOut {
 }
 
 export interface AccountContext {
-  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '退款或红冲'
+  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '采购全额预付未交付' | '办公用品本期已领用未付款不抵扣' | '单税种已计提并缴清' | '管理差旅报销' | '公务用车报销' | '业务招待报销' | '服务已经完成' | '预收服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '银行利息已入账' | '材料已验收且已付款' | '材料已验收尚未付款' | '商品已验收且已付款' | '商品已验收尚未付款' | '退款或红冲' | '银行回单业务已核实'
 }
 
 export interface AccountCreate {
@@ -422,7 +422,7 @@ export interface DataImportOut {
 
 export interface DocumentPreviewIn {
   document_id: number
-  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '退款或红冲'
+  business_context?: '未说明' | '已经付款' | '尚未付款' | '费用报销' | '采购全额预付未交付' | '办公用品本期已领用未付款不抵扣' | '单税种已计提并缴清' | '管理差旅报销' | '公务用车报销' | '业务招待报销' | '服务已经完成' | '预收服务已经完成' | '仅开票尚未履约' | '银行手续费' | '银行利息' | '银行利息已入账' | '材料已验收且已付款' | '材料已验收尚未付款' | '商品已验收且已付款' | '商品已验收尚未付款' | '银行回单业务已核实' | '退款或红冲'
 }
 
 export interface DocumentSelection {
@@ -623,7 +623,14 @@ export interface ExpenseMetaOut {
   status: Record<string, string>
 }
 
+export interface FeedbackReviewIn {
+  decision: 'accepted' | 'corrected' | 'rejected'
+  final_account_code?: string | null
+  note: string
+}
+
 export interface FilingFromReport {
+  preview_token?: string | null
   report_type: string
   year: number
   quarter?: number | null
@@ -852,6 +859,10 @@ export interface OrgUnitUpdate {
   note?: string | null
 }
 
+export interface PackSwitchIn {
+  disabled: boolean
+}
+
 export interface PermissionActionOut {
   action: string
   label: string
@@ -908,6 +919,20 @@ export interface PresetResolveOut {
   role_ids: number[]
 }
 
+export interface ProposalSelection {
+  document_ids: number[]
+  tax_choices?: Record<string, 'gross' | 'deduct'>
+  confirmed_date?: string | null
+  gross_expense_confirmed?: boolean
+  business_context?: string
+}
+
+export interface ReconcileApply {
+  document_ids: number[]
+  token: string
+  claim_id?: number | null
+}
+
 export interface RegisterIn {
   tenant_name: string
   username: string
@@ -942,6 +967,11 @@ export interface ResetPwIn {
   new_password: string
 }
 
+export interface ReversalConfirmation {
+  preview_token: string
+  confirmed_full_reversal: boolean
+}
+
 export interface RoleIn {
   name: string
   note?: string
@@ -959,7 +989,7 @@ export interface RoleOut {
 export interface RuleIn {
   name: string
   signal: string
-  role: 'buyer' | 'seller'
+  role: 'buyer' | 'seller' | 'neutral'
   event: string
   lines: TemplateLine[]
   rationale: string
@@ -973,6 +1003,14 @@ export interface SealMeta {
 export interface SealUpdateOut {
   configured: boolean
   kind: string
+}
+
+export interface ServiceSchedule {
+  voucher_no: string
+  expense_id: number
+  amount: number | string
+  first: string
+  last: string
 }
 
 export interface SetupIn {
@@ -1248,6 +1286,7 @@ export interface TemplateLine {
   side: 'debit' | 'credit'
   account_code: string
   amount_basis?: 'net' | 'tax' | 'gross' | 'manual'
+  sub_account_name?: string
   note?: string
 }
 
@@ -1335,10 +1374,13 @@ export interface UserCreate {
   password: string
   display_name?: string
   employee_id?: number | null
+  job_name?: string | null
+  preset_role_ids?: number[] | null
   role_ids?: number[]
 }
 
 export interface UserOut {
+  profile_locked: boolean
   id: number
   username: string
   display_name: string
@@ -1355,7 +1397,19 @@ export interface UserUpdate {
   display_name?: string | null
   employee_id?: number | null
   is_active?: boolean | null
+  job_name?: string | null
+  preset_role_ids?: number[] | null
   role_ids?: number[] | null
+}
+
+export interface VatReview {
+  year: number
+  month: number
+  output?: number | string | null
+  input?: number | string | null
+  transfer?: number | string | null
+  simple?: number | string | null
+  opening?: number | string | null
 }
 
 /** 凭证侧反查:该凭证关联的合同简要。link_id 用于解除关联。 */
