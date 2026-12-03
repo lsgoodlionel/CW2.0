@@ -189,7 +189,10 @@ def _complete_amounts(fields: dict) -> None:
 
 
 def validation_warnings(fields: dict) -> list[str]:
-    warnings = [f"{name} 存在多个不同识别值，请核对原件"
+    labels = {"payer_bank": "付款开户行", "payee_bank": "收款开户行", "transaction_no": "交易流水",
+              "payer_account": "付款账号", "payee_account": "收款账号", "receipt_no": "回单编号"}
+    warnings = ["交易金额不一致，请对照回单大小写金额和交易明细" if name == "transaction_amount" else
+                f"{labels.get(name, name)} 存在多个不同识别值，请核对原件"
                 for name, item in fields.items() if item.get("conflicts")]
     if "tax_review" in fields or ("tax_paid" in fields and
             fields["tax_paid"]["value"] != fields.get("total_amount", {}).get("value")):
@@ -283,6 +286,38 @@ def extract_xml_fields(content: bytes) -> dict:
     return fields
 
 
+def _bank_upper_amount(raw: str) -> str | None:
+    """仅复核明确的中文人民币大写金额，不使用大写补造缺失的小写。"""
+    text = "".join(raw.split()).removeprefix("人民币").replace("圆", "元")
+    digits = "零壹贰叁肆伍陆柒捌玖"
+    parsed = re.fullmatch(r"(?:([零壹贰叁肆伍陆柒捌玖拾佰仟万亿]+)元)?"
+                          r"(?:零?([壹贰叁肆伍陆柒捌玖])角)?(?:零?([壹贰叁肆伍陆柒捌玖])分)?[整正]?", text)
+    if not parsed or not any(parsed.groups()):
+        return None
+    yuan, jiao, fen = parsed.groups()
+    total = section = number = 0
+    last_unit, last_section = 10000, 10**12
+    for char in yuan or "":
+        if char in digits:
+            if number:
+                return None
+            number = digits.index(char)
+        elif char in "拾佰仟":
+            unit = {"拾": 10, "佰": 100, "仟": 1000}[char]
+            if not number or unit >= last_unit:
+                return None
+            section += number * unit
+            number, last_unit = 0, unit
+        else:
+            multiple = 10000 if char == "万" else 10**8
+            if multiple >= last_section or not section + number:
+                return None
+            total += (section + number) * multiple
+            section = number = 0
+            last_unit, last_section = 10000, multiple
+    return f"{total + section + number}.{digits.index(jiao or '零')}{digits.index(fen or '零')}"
+
+
 def extract_text_fields(text: str, source: str) -> dict:
     """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
     text = text[:100_000]
@@ -362,6 +397,8 @@ def extract_text_fields(text: str, source: str) -> dict:
                     "bank_kind": r"业务(?:类型|种类)\s*[:：]?\s*(企业银行收费|活期结息)",
                     "bank_service": r"(企业银行服务费|转账手续费|活期结息)",
                     "bank_account_type": r"(?:账户类型|账户性质|户别)\s*[:：]?\s*(基本户|一般户|专用户)",
+                    "payer_bank": r"付款(?:人|方|单位)?开户(?:银)?行(?:名称)?" + line,
+                    "payee_bank": r"收款(?:人|方|单位)?开户(?:银)?行(?:名称)?" + line,
                     "payer_account": r"付款(?:人)?(?:账号|帐号)\s*[:：]?\s*([0-9]{8,32})(?![0-9*])",
                     "payee_account": r"收款(?:人)?(?:账号|帐号)\s*[:：]?\s*([0-9]{8,32})(?![0-9*])",
                     "transaction_status": r"(?:交易状态|交易结果)" + line,
@@ -433,9 +470,17 @@ def extract_text_fields(text: str, source: str) -> dict:
     if fields.get("attachment_type", {}).get("value") == "银行回单" and re.search(
             r"交易失败|转账失败|处理中|待处理|未成功|已撤销|仅供查询|未入账|未扣款|冲正|退汇|已作废|未到账|已退回", "".join(text.split())):
         _append_candidate(fields, "attachment_type", "交易状态待核实", source, "交易状态待核实")
+    if fields.get("attachment_type", {}).get("value") == "银行回单" and "transaction_amount" in fields:
+        for match in re.finditer(r"(?:交易|汇款|转账|发生)金额[（(]大写[）)][ \t]*[:：]?[ \t]*([^\n\r]{1,100})", text):
+            upper = _bank_upper_amount(match[1])
+            if upper:
+                _append_candidate(fields, "transaction_amount", upper, source, match[0],
+                                  {"start": match.start(), "end": match.end()})
+    from .intake_settlement_fields import settlement_fields
+    settlement_fields(fields, text, source)
     compact_bill = "".join(text.split())
     if all(word in compact_bill for word in ("普通发票", "电信服务", "通信服务费")):
-        for bill in re.finditer(r"账\s*期\s*[:：]\s*(20\d{2})[-年./]?(0[1-9]|1[0-2])月?[ \t]*(?=\n|$)", text):
+        for bill in re.finditer(r"账\s*期\s*[:：]\s*(20\d{2})[-年./]?(0[1-9]|1[0-2])月?[ \t]*(?=\n|$|收款人\s*[:：]|复核人\s*[:：])", text):
             _append_candidate(fields, "service_period", f"{bill[1]}-{bill[2]}", source, bill[0])
             if not re.search(r"充值|预存|预付|扣款|已付|已收|负数|红字|退款|报销|代付|结清|滞纳金|违约金|冲销", compact_bill):
                 _append_candidate(fields, "billing_type", "通信月结账单", source, bill[0])
@@ -521,6 +566,9 @@ def _invoice_columns(fields, blocks, page):
     if width < 100:
         return
 
+    from .intake_settlement_fields import lease_columns
+    lease_columns(fields, blocks, page)
+
     def add(key, block, value=None):
         x, y, raw = block
         _append_candidate(fields, key, value or raw, f"pdf:columns:page{page}",
@@ -530,13 +578,13 @@ def _invoice_columns(fields, blocks, page):
         column = [b for b in blocks if left <= b[0] < left + width and top-48 <= b[1] <= top+3]
         if not any("纳税人识别号" in b[2] for b in column):
             continue
-        ids = [b for b in column if b[1] < top-15 and re.fullmatch(r"[A-Z0-9]{15,20}", b[2])]
+        ids = [b for b in column if b[1] < top-15 and re.fullmatch(r"[A-Z0-9]{15,20}", "".join(b[2].split()))]
         names = [b for b in column if b[0] > left+10 and b[1] > top-16
                  and len(b[2]) >= 2 and not re.search(r"名称|[:：\n]", b[2])]
         if len(ids) == 1:
-            add(role+"_tax_id", ids[0])
+            add(role+"_tax_id", ids[0], "".join(ids[0][2].split()))
             if len(names) == 1:
-                add(role+"_name", names[0])
+                add(role+"_name", names[0], "".join(names[0][2].split()) if "tax_display" in fields else names[0][2])
 
     for key, label, pattern in (
         ("invoice_no", "发票号码", r"[0-9]{20}"),
@@ -546,9 +594,10 @@ def _invoice_columns(fields, blocks, page):
         if len(labels) != 1:
             continue
         hits = [b for b in blocks if b[0] > max(labels[0][0], seller[0])
-                and abs(b[1]-labels[0][1]) < 3 and re.fullmatch(pattern, b[2])]
+                and abs(b[1]-labels[0][1]) < 3 and re.fullmatch(pattern, "".join(b[2].split()))]
         if len(hits) == 1:
-            value = _date(hits[0][2]) if key == "issued_on" else hits[0][2]
+            raw = "".join(hits[0][2].split())
+            value = _date(raw) if key == "issued_on" else raw
             if value:
                 add(key, hits[0], value)
 
@@ -592,7 +641,7 @@ def extract_pdf_fields(path: Path) -> dict:
             elif fields[name]["value"] != item["value"]:
                 fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
-    if fields.get("attachment_type", {}).get("value") == "税收缴款凭证" and "total_amount" in fields:
+    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单"} and "total_amount" in fields:
         return fields
     if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
             or ({"transaction_amount", "transaction_on"} <= fields.keys()
@@ -657,6 +706,11 @@ def _document_type(fields: dict, warnings: list) -> str:
     if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "费用报销单":
+        if invoice:
+            warnings.append("报销单和发票混排，请分开上传")
+            return "unknown"
+        return "expense_claim"
     if label == "验收入库" or (not label and "acceptance_no" in fields and not invoice):
         return "acceptance"
     if label == "零售小票":

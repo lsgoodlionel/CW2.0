@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .financial_rules import PresetChart, match_approved, match_system_preset
 from .intake_account_rules import Evidence, classify
-from .intake_bank import bank_context, bank_detail
+from .intake_bank import bank_context, bank_detail, posted_fee_detail
 from .intake_grouping import business_date, field, group_documents, is_red
 from .intake_vouchers import _load_documents
 from .intake_llm import suggest_account
@@ -66,6 +66,16 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     if (set(tax_choices) - {doc.id for doc in invoices}
             or (gross_expense_confirmed and (len(invoices) != 1 or tax_choices))):
         raise HTTPException(422, "请逐张发票指定唯一的税务口径")
+    if (len(documents) == 2 and len(invoices) == len(payments) == 1 and not critical_warnings
+            and not confirmed_date and context in {"未说明", "已经付款", "银行回单业务已核实"}
+            and field(payments[0], "bank_kind") == "企业银行收费"
+            and tax_choices.get(invoices[0].id) in (None, "gross")
+            and not any(field(d, "claim_no") for d in documents)):
+        from .intake_fee_group import fee_proposal
+        proposal = fee_proposal(db, documents, gross_confirmed=(
+            gross_expense_confirmed or tax_choices.get(invoices[0].id) == "gross"))
+        if proposal:
+            return proposal
     if not invoices and any(d.document_type in {"order", "contract", "tax_payment"} for d in documents):
         from .intake_support_proposal import support_proposal
         return support_proposal(db, documents, result)
@@ -367,11 +377,22 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                         else:
                             result["missing"].append("通信费用明细已停用或重名，请核对")
                         break
-            if bank and line.get("template_code", line["account_code"]) == "1002":
-                explicit = bank_detail(db, invoice, company, account)
-                if field(invoice, "bank_account_type") and (not explicit or detail and detail != explicit):
-                    result["missing"].append("回单账户类型与银行明细未唯一匹配，请核对")
+            if len(payments) == 1 and line.get("template_code", line["account_code"]) == "1002":
+                receipt = payments[0]
+                explicit = bank_detail(db, receipt, company, account)
+                if ((field(receipt, "bank_account_type") and not explicit)
+                        or (detail and explicit and detail != explicit)):
+                    result["missing"].append("回单账户与银行存款明细未唯一匹配，请核对")
                 detail = detail or explicit
+                if not detail:
+                    warnings.append("未匹配银行明细，请补本方开户行全称或核对同账号回单")
+            elif (bank and bank.signal == "银行手续费" and hasattr(rule, "pack_version")
+                  and line["side"] == "debit" and line.get("template_code", line["account_code"]) == "6603"
+                  and detail in {"", "银行手续费", "手续费"}):
+                previous = posted_fee_detail(db, invoice, account)
+                if previous and previous != detail:
+                    detail = previous
+                    warnings.append("手续费明细沿用本账套业务日期之前至少三张一致的已过账凭证")
             elif (bank and bank.signal == "银行利息" and not detail and hasattr(rule, "pack_version")
                   and line.get("template_code", line["account_code"]) == "6603"):
                 # 旧小企业模板没有指定明细，仅在已启用的账套明细中精确匹配。
@@ -451,8 +472,10 @@ def _multiple(db, invoices, payments, result, tax_choices, confirmed_date):
         parts.append(_single(db, [doc], [doc], [], part, [], False, tax_choices, when, allocated=True))
     result["allocations"] = []
     ready = not result["warnings"]
-    bank_id = db.scalar(select(models.Account.id).where(models.Account.tenant_id == tenant,
+    bank_account = db.scalar(select(models.Account).where(models.Account.tenant_id == tenant,
                                                          models.Account.code == "1002"))
+    bank_id = bank_account.id if bank_account else None
+    detail = bank_detail(db, payments[0], company, bank_account) if payments and bank_account else ""
     for doc, part in zip(invoices, parts):
         prefix = f"发票 #{doc.id} "
         missing.extend(prefix + reason for reason in part["missing"])
@@ -462,6 +485,12 @@ def _multiple(db, invoices, payments, result, tax_choices, confirmed_date):
         if (payments and (len(bank_rows) != 1 or Decimal(bank_rows[0]["credit"]) != _money(doc, "total_amount"))
                 or not payments and bank_rows):
             missing.append(prefix + "银行分录与回单不符")
+        if payments and detail:
+            for bank_row in bank_rows:
+                if bank_row["sub_account"] and bank_row["sub_account"] != detail:
+                    missing.append(prefix + "回单开户行与银行存款明细不符")
+                else:
+                    bank_row["sub_account"] = detail
         for row in part["entries"]:
             row["summary"] = prefix + row["summary"][-(200-len(prefix)):]
             result["entries"].append(row)
