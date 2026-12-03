@@ -11,6 +11,8 @@ import {
 // 报表里的空值(分组标题行)要留白,不能显示 0.00
 const yuan = (n: number | null) => (n === null || n === undefined ? '' : formatAmount(n))
 
+type EnterpriseForms = { company: string; period: string; notes: string[]; issues: string[];
+  sheets: {title: string; labels: string[]; rows: {item:string; current:string; previous:string}[]}[] }
 type ReportType = 'month' | 'quarter' | 'year'
 
 export default function Reports() {
@@ -21,6 +23,8 @@ export default function Reports() {
   const [quarter, setQuarter] = useState(Math.floor(now.month() / 3) + 1)
   const [data, setData] = useState<OfficialReports | null>(null)
   const [worksheet, setWorksheet] = useState<{item:string; accounts:string[]; current:number; previous:number}[]>([])
+  const [enterprise, setEnterprise] = useState(false)
+  const [forms, setForms] = useState<EnterpriseForms | null>(null)
   const [reportBlocked, setReportBlocked] = useState(false)
   const [reportError, setReportError] = useState('')
   const [trial, setTrial] = useState<TrialBalance | null>(null)
@@ -35,16 +39,33 @@ export default function Reports() {
   }, [reportType, year, month, quarter])
 
   useEffect(() => {
-    http.get<OfficialReports>('/reports/official', { params }).then((r) => { setData(r.data); setReportBlocked(false); setReportError('') })
-      .catch((error: unknown) => {
-        setData(null)
-        const blocked = axios.isAxiosError(error) && error.response?.status === 409
-        setReportBlocked(blocked)
-        setReportError(blocked ? error.response?.data?.detail || '会小企 01/02/03 模板不能用于企业会计准则账套。请在财务规则页面查看科目对照与迁移预览。' : '报表加载失败，请稍后重试。')
-      })
+    let active = true
+    setForms(null)
+    setData(null)
+    setReportError('')
+    http.get<{enterprise:boolean}>('/reports/profile').then(async ({data: profile}) => {
+      if (!active) return
+      setEnterprise(profile.enterprise)
+      setReportBlocked(profile.enterprise)
+      if (profile.enterprise) {
+        const response = await http.get<EnterpriseForms>('/reports/enterprise', {params})
+        if (active) setForms(response.data)
+      } else {
+        const response = await http.get<OfficialReports>('/reports/official', {params})
+        if (active) setData(response.data)
+      }
+    }).catch((error: unknown) => {
+      if (!active) return
+      setReportBlocked(true)
+      setReportError(axios.isAxiosError(error) && typeof error.response?.data?.detail === 'string'
+        ? error.response.data.detail : '报表加载失败，请稍后重试。')
+    })
+    return () => { active = false }
   }, [params])
 
   useEffect(() => {
+    let active = true
+    setTrial(null)
     // 科目汇总表:与官方报表相同的本期时间口径
     const s =
       reportType === 'year' ? `${year}-01-01`
@@ -52,15 +73,16 @@ export default function Reports() {
           : `${year}-${String(month).padStart(2, '0')}-01`
     const eMonth = reportType === 'year' ? 12 : reportType === 'quarter' ? quarter * 3 : month
     const e = dayjs(`${year}-${String(eMonth).padStart(2, '0')}-01`).endOf('month').format('YYYY-MM-DD')
-    http.get<TrialBalance>('/reports/trial-balance', { params: { start: s, end: e } }).then((r) => setTrial(r.data))
+    http.get<TrialBalance>('/reports/trial-balance', { params: { start: s, end: e } }).then((r) => { if (active) setTrial(r.data) })
+    return () => { active = false }
   }, [reportType, year, month, quarter])
 
   useEffect(() => {
     let active = true
     setWorksheet([])
-    if (reportBlocked) http.get('/reports/enterprise-worksheet', {params}).then(r => { if (active) setWorksheet(r.data) })
+    if (enterprise) http.get('/reports/enterprise-worksheet', {params}).then(r => { if (active) setWorksheet(r.data) })
     return () => { active = false }
-  }, [params, reportBlocked])
+  }, [params, enterprise])
 
   const exportExcel = () => {
     const qs = new URLSearchParams(params as Record<string, string>).toString()
@@ -86,20 +108,41 @@ export default function Reports() {
           <Select value={quarter} style={{ width: 110 }} onChange={setQuarter}
             options={[1, 2, 3, 4].map((q) => ({ value: q, label: `第${q}季度` }))} />
         )}
-        <Button type="primary" icon={<DownloadOutlined />} onClick={exportExcel} disabled={reportBlocked}>
+        {enterprise ? <Button type="primary" disabled={!forms} icon={<DownloadOutlined />} onClick={() => {
+          const qs = new URLSearchParams(params as Record<string,string>)
+          window.open(withToken('/api/reports/enterprise?download=true&' + qs.toString()), '_blank')
+        }}>下载四表与核对说明</Button> : <>
+        <Button type="primary" icon={<DownloadOutlined />} onClick={exportExcel} disabled={!data}>
           一键导出 Excel
         </Button>
         <Select value={orientation} style={{ width: 125 }} onChange={(v) => {
           setOrientation(v); localStorage.setItem('report_pdf_orientation', v)
         }} options={[{ value: 'auto', label: 'A4 自动横向' },
           { value: 'landscape', label: 'A4 横向' }, { value: 'portrait', label: 'A4 纵向' }]} />
-        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(true)} disabled={reportBlocked}>预览 PDF</Button>
-        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(false)} disabled={reportBlocked}>保存 PDF</Button>
+        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(true)} disabled={!data}>预览 PDF</Button>
+        <Button icon={<FilePdfOutlined />} onClick={() => reportPdf(false)} disabled={!data}>保存 PDF</Button></>}
         {data && <Tag color="blue">{data.period.label}</Tag>}
       </Space>
 
       {reportError && <Alert type="warning" showIcon message="当前报表模板不可用" description={reportError} />}
-      {reportBlocked && <Tabs items={[
+      {reportBlocked && !enterprise && <TrialView data={trial}/>}
+      {forms && <Alert type="warning" showIcon
+        message={forms.company + ' · ' + forms.period + ' · 单体核对版，不能直接报送'}
+        description={<>{forms.notes[0]} 待核对 {forms.issues.length} 项，勾稽差额
+          {forms.sheets[4].rows.some(row => Number(row.current) || Number(row.previous)) ? '非零' : '为零'}。
+          <a href="/regulations/enterprise-reports-2019-current.pdf" target="_blank" rel="noreferrer">财政部格式原文</a></>} />}
+      {enterprise && <Tabs key={forms ? 'forms' : 'base'} items={[
+        ...(forms?.sheets.map(sheet => ({key:sheet.title, label:sheet.title, children:
+          <Table rowKey="item" size="small" dataSource={sheet.rows} pagination={false} columns={[
+            {title:'项目（元）', dataIndex:'item'},
+            {title:sheet.labels[0], dataIndex:'current', align:'right', render:(v:string) => yuan(Number(v))},
+            {title:sheet.labels[1], dataIndex:'previous', align:'right', render:(v:string) => yuan(Number(v))},
+          ]}/> })) || []),
+        ...(forms ? [{key:'notes', label:'附注与待核对', children:<>
+          {forms.notes.map(n => <p key={n}>{n}</p>)}
+          <Table rowKey="item" size="small" dataSource={forms.issues.map(item => ({item}))}
+            columns={[{title:'待核对事项', dataIndex:'item'}]}/>
+        </>}] : []),
         {key:'worksheet', label:'一般企业归集底稿', children:<>
           <p>参考财会〔2019〕6号附件2，仅供非金融企业核对。借正贷负，余额比较上年末，损益比较上年同期。含结转分录，未作重分类或减值分摊，不能直接报送。</p>
           <Table rowKey="item" dataSource={worksheet} columns={[

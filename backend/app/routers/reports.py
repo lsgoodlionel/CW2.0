@@ -13,6 +13,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from .. import enterprise_reports
 from .. import models, reports_cn, report_excel, report_pdf, tax_reconcile
 from ..schemas_read import DashboardOut, OfficialReportsOut, TrialBalanceOut
 from ..voucher_attachments import count_missing_attachment_vouchers
@@ -477,30 +478,6 @@ def _ops_summary(db: Session) -> dict:
 
 
 
-# 财会〔2019〕6号附件2，非金融企业单体账面归集。重分类与结转需另核。
-_ITEMS = {
-    "asset": {"货币资金": "库存现金 库存资金 银行存款 其他货币资金",
-              "固定资产": "固定资产 累计折旧 固定资产减值准备 固定资产清理",
-              "在建工程": "在建工程 工程物资 在建工程减值准备 工程物资减值准备",
-              "无形资产": "无形资产 无形资产减值准备 累计摊销",
-              "存货": "原材料 库存商品 发出商品 周转材料 在途物资 存货跌价准备 委托加工物资",
-              "使用权资产": "使用权资产 使用权资产累计折旧 使用权资产减值准备"},
-    "liability": {"其他应付款": "其他应付款 应付利息 应付股利",
-                  "长期应付款": "长期应付款 未确认融资费用 专项应付款"},
-    "equity": {"实收资本（或股本）": "实收资本 股本"},
-    "profit": {"营业收入": "主营业务收入 其他业务收入",
-               "营业成本": "主营业务成本 其他业务成本 其他业务支出",
-               "税金及附加": "营业税金及附加 税金及附加"},
-}
-for _category, _names in {
-    "asset": "应收账款 应收票据 合同资产 债权投资 其他债权投资 其他权益工具投资 长期待摊费用 商誉",
-    "liability": "短期借款 长期借款 应付账款 应付票据 应交税费 应付职工薪酬 合同负债 租赁负债 递延收益 预计负债",
-    "equity": "资本公积 盈余公积 专项储备 其他综合收益",
-    "profit": "销售费用 管理费用 财务费用 研发费用 其他收益 投资收益 信用减值损失 资产减值损失 营业外收入 营业外支出 所得税费用",
-}.items():
-    _ITEMS[_category].update({name: name for name in _names.split()})
-
-
 @router.get("/enterprise-worksheet")
 def enterprise_worksheet(year: int, report_type: str = "year", month: int | None = None,
                          quarter: int | None = None, db: Session = Depends(get_db)):
@@ -516,7 +493,7 @@ def enterprise_worksheet(year: int, report_type: str = "year", month: int | None
         series = movements if profit else balances
         if not any(account.id in values for values in series):
             continue
-        item = next((label for label, names in _ITEMS.get(account.category, {}).items()
+        item = next((label for label, names in enterprise_reports._ITEMS.get(account.category, {}).items()
                      if account.name in names.split()), "待分配 " + account.code)
         key = ("损益" if profit else "余额") + " · " + item
         row = rows.setdefault(key, dict(item=key, accounts=[], current=ZERO, previous=ZERO))
@@ -525,3 +502,31 @@ def enterprise_worksheet(year: int, report_type: str = "year", month: int | None
             debit, credit = values.get(account.id, (ZERO, ZERO))
             row[column] += debit-credit
     return list(rows.values())
+
+
+@router.get("/enterprise")
+def enterprise_forms(year: int, report_type: str = "year", month: int | None = None,
+                     quarter: int | None = None, download: bool = False, db: Session = Depends(get_db)):
+    company = db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == (get_current_tenant() or 1)))
+    if not company or company.accounting_standard != "企业会计准则":
+        raise HTTPException(409, "当前账套未选择企业会计准则")
+    if any(term in (company.industry or "").lower() for term in
+           ("银行", "金融", "保险", "证券", "信托", "finance", "insurance")):
+        raise HTTPException(409, "金融保险企业须使用专用报表")
+    if not 2019 <= year < 2030 or company.currency not in ("人民币", "CNY", "RMB"):
+        raise HTTPException(409, "此版仅支持 2019 至 2029 年人民币一般企业核对表")
+    period = _resolve_period(report_type, year, month, quarter)
+    data = enterprise_reports.build(db, company, period)
+    if not download:
+        return data
+    return StreamingResponse(iter([enterprise_reports.workbook(data)]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="enterprise-review-{period.cur_end}.xlsx"'})
+
+
+@router.get("/profile")
+def report_profile(db: Session = Depends(get_db)):
+    standard = db.scalar(select(models.CompanyInfo.accounting_standard).where(
+        models.CompanyInfo.tenant_id == (get_current_tenant() or 1)))
+    return {"enterprise": standard == "企业会计准则"}
