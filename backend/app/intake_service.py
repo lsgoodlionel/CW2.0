@@ -97,7 +97,7 @@ def detect_file_type(content: bytes) -> str | None:
                     return "ofd"
         except zipfile.BadZipFile:
             pass
-    if content.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml"):
+    if content.lstrip(b"\xef\xbb\xbf \t\r\n").startswith((b"<?xml", b"<xbrli:xbrl ", b"<xbrl ")):
         return "xml"
     return None
 
@@ -220,6 +220,9 @@ def extract_xml_fields(content: bytes) -> dict:
         root = ElementTree.fromstring(content)
     except ElementTree.ParseError:
         return {}
+    from .intake_xbrl import INSTANCE, extract_instance
+    if root.tag == INSTANCE + "xbrl":
+        return extract_instance(root)
     values: dict[str, list[str]] = {}
     for element in root.iter():
         name = element.tag.rsplit("}", 1)[-1].lower()
