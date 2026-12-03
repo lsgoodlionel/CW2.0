@@ -62,7 +62,7 @@ CATEGORIES = {
     "invoice_type": {"普通发票","红字", "红字发票", "红票", "电子发票", "增值税专用发票", "增值税普通发票"},
     "tax_type": {"企业所得税", "个人所得税", "印花税", "城市维护建设税", "教育费附加", "地方教育费附加"},
 }
-TYPES = {"expense_claim","invoice", "payment", "payment_proof", "acceptance", "tax_payment", "contract",
+TYPES = {"journal_reference","expense_claim","invoice", "payment", "payment_proof", "acceptance", "tax_payment", "contract",
          "retail_receipt", "order", "ticket", "unknown"}
 REASONS = ("业务日期", "日期", "期间", "付款", "购方", "身份", "往来", "摘要", "金额", "税额",
            "税务", "跨期", "规则", "重复", "归属", "报销", "验收", "冲突", "核对", "回单")
@@ -114,22 +114,22 @@ class Mask:
             return matched[0] + "支行" if len(matched) == 1 else self.alias("分支机构", value)
         if key == "claim_items":
             return "|".join(str(money(part)) for part in value.split("|"))
-        if key in {"claimant_name", "payer_name", "payee_name", "buyer_name", "seller_name", "merchant", "taxpayer_name"}:
+        if key in {"journal_company", "claimant_name", "payer_name", "payee_name", "buyer_name", "seller_name", "merchant", "taxpayer_name"}:
             return self.alias("单位", value)
         if key in {"taxpayer_id", "buyer_tax_id", "seller_tax_id", "payer_tax_id", "payee_tax_id"}:
             return self.alias("TAX", value)
         if key in {"bank_account", "payer_account", "payee_account"}:
             return self.alias("AC", value)
-        if key in {"accrual_voucher_no", "tax_payment_no", "transaction_no", "receipt_no", "invoice_no", "invoice_code", "original_invoice_no",
+        if key in {"reference_voucher_no", "accrual_voucher_no", "tax_payment_no", "transaction_no", "receipt_no", "invoice_no", "invoice_code", "original_invoice_no",
                    "original_invoice_code", "order_no", "claim_no", "contract_no", "acceptance_no", "ticket_no"}:
             if key in {"transaction_no", "receipt_no"}:
                 compact = "".join(unicodedata.normalize("NFKC", value).upper().split())
                 if not re.fullmatch(r"[A-Z0-9_/-]{4,100}", compact) or not re.search("[1-9]", compact):
                     return "无效"
             return self.alias("REF", value)
-        if key in {"tax_paid", "total_amount", "transaction_amount", "net_amount", "tax_amount", "amount"}:
+        if key in {"journal_debit", "journal_credit", "tax_paid", "total_amount", "transaction_amount", "net_amount", "tax_amount", "amount"}:
             return str(money(value))
-        if key in {"issued_on", "occurred_on", "transaction_on", "business_date", "acceptance_on"}:
+        if key in {"journal_date", "issued_on", "occurred_on", "transaction_on", "business_date", "acceptance_on"}:
             return shifted(value)
         if key == "tax_period":
             return "至".join(shifted(part) if len(part)==10 else shifted(part+"-01")[:7] for part in value.split("至"))
@@ -281,9 +281,13 @@ def load_masked(db, folder, docs, labels):
 
 def replay(db, folder, docs, labels, reference):
     ids = load_masked(db, folder, docs, labels)
+    from app.intake_relation_candidates import relation_candidates
+    links = relation_candidates(db, db.query(IntakeDocument).all(), set(ids))
     result = complete_upload(DocumentSelection(document_ids=ids), db, None)
     status = result["status"]
-    output = {"status": status}
+    output = {"status": status, "relations": dict(count=len(links),
+        complete=any(set(c["document_ids"])==set(ids) for c in links),
+        strong=sum(c["strength"]=="strong" for c in links))}
     issues = list(result.get("issues", []))
     children = result.get("items", [])
     issues.extend(issue for item in children for issue in item.get("issues", []))
@@ -437,6 +441,11 @@ def run(path):
                          "type_match": sum(bool(r.get("type_match")) for r in selected),
                          "comparable": sum("accounts_match" in r for r in selected),
                          **{k: sum(bool(r.get(k)) for r in selected) for k in metrics}}
+    associated=[r for r in rows if r["mode"]=="historical_group" and len(r["documents"])>1]
+    summary["relation_coverage"] = dict(groups=len(associated),
+        complete=sum(r["relations"]["complete"] for r in associated),
+        partial=sum(bool(r["relations"]["count"]) and not r["relations"]["complete"] for r in associated),
+        none=sum(not r["relations"]["count"] for r in associated))
     mixed = next((r for r in rows if r["mode"] == "mixed_batch"), None)
     if mixed:
         summary["mixed_batch"] = {k: mixed[k] for k in ("parts", "linked_documents", "idempotent", "saved_count") if k in mixed}
