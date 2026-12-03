@@ -1,12 +1,14 @@
 """需接入 CW main.py 的受权智能收集路由。"""
-from pathlib import Path
+from collections import Counter, defaultdict
 from datetime import date
+from pathlib import Path
 from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth_svc
@@ -36,6 +38,11 @@ router = APIRouter(prefix="/api/intake", tags=["intake"])
 
 class DocumentSelection(BaseModel):
     document_ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class UploadSelection(DocumentSelection):
+    # 只由上传入口显式开启。原有手动调用仍仅处理选中的同批原件。
+    include_related: bool = Field(default=False, strict=True)
 
 
 class AttachSelection(DocumentSelection):
@@ -454,16 +461,71 @@ def _save_reconciled_draft(db, ids, proposal):
     return {"voucher_id": create_draft(db, ids, voucher).id, "status": "draft"}
 
 
+def _review_step(row, docs):
+    if row["action"] == "claim":
+        return "已匹配报销单。请在归属核对中确认补到报销单，避免另做费用凭证。"
+    issues = "；".join(row["issues"])
+    if "补传" in issues or "请补" in issues:
+        return ""
+    if any(term in issues for term in ("重复", "冲突", "多笔", "已有归属", "红冲", "旧账")):
+        return "先查原凭证和已关联附件，确认同一笔业务后补件，不要重复入账。"
+    if "报销" in issues and "付款、验收或报销" not in issues:
+        return "核对报销单号、销方税号、票号和金额，个人垫付请关联报销单。"
+    kinds = {doc.document_type for doc in docs}
+    if "acceptance" in kinds and "invoice" not in kinds:
+        return "请补同订单的采购发票。已付款另补银行回单，未付款请核对验收单结算状态。"
+    if "invoice" in kinds and "payment" in kinds:
+        return "核对收付款双方、金额及共同业务编号。采购入库还需同订单的合格验收单。"
+    if "invoice" in kinds:
+        if "销项" in issues:
+            return "请核对履约日期及结算方式，已收款请补收款回单。"
+        return "已付款补银行回单，个人垫付关联报销单，采购入库补验收单；未付请核对业务日期和应付依据。"
+    if "payment" in kinds:
+        return "核对收付方向、交易日期和流水。购销款补对应发票，报销付款核对报销单，银行收费或结息核对本方账户。"
+    return "请核对原件类型、编号和归属，补齐同笔业务的相关附件后重新匹配。"
+
+
+def _finish_group(db, row, members, selected, include_related, overlap):
+    from .intake_reconcile import verify_sources
+
+    keys = row["document_ids"]
+    issues = list(row["issues"])
+    readonly = {"status": "review", "document_ids": keys, "issues": issues,
+                "evidence": row["evidence"], "next_step": _review_step(row, members),
+                "prior_voucher_ids": row.get("prior_voucher_ids", [])}
+    if overlap:
+        issues.append("原件同时出现在多组业务，请先确认唯一归属")
+        return readonly
+    if not row["open_prefill"] or row["action"] == "claim":
+        return readonly
+    readonly.update(status="prefill", business_context=row["context"])
+    if row["action"] != "draft" or issues:
+        return readonly
+    extra = set(keys) - selected
+    if extra or len({doc.batch_id for doc in members}) > 1:
+        # 补传仅可向前找已收集的原件。拒绝吸入并发新增、已归属或待重识别的资料。
+        if (not include_related or (extra and max(extra) >= max(selected.intersection(keys)))
+                or any(d.status not in ("needs_review", "recognized", "unassigned")
+                       or d.expense_claim_id or d.voucher_id for d in members)):
+            issues.append("关联到其他原件，请核对全部附件后再制证")
+            return readonly
+    verify_sources(members)
+    # create_draft 会 commit。子会话仅提交当前组的 SAVEPOINT，外层仍持有账套锁。
+    with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as group:
+        result = _save_reconciled_draft(group, keys, row["proposal"])
+    return {**result, "existing": False, "document_ids": keys,
+            "matched_rule": row["proposal"].get("matched_rule"), "evidence": row["evidence"],
+            "related_ids": sorted(extra)}
+
+
 @router.post("/groups/complete-upload")
-def complete_upload(payload: DocumentSelection, db: Session = Depends(get_db), user=Depends(current_user)):
-    """只保存本次上传完整覆盖的唯一组。跨批次和证据不足的原件转入核对。"""
-    from .intake_reconcile import reconcile, verify_sources
+def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), user=Depends(current_user)):
+    """互不重叠的强证据组分别保存待复核草稿。已完成的组在重试时只返回原草稿。"""
+    from .intake_reconcile import reconcile
     _guard(user, "view")
     _guard(user, "create")
     tenant = _tenant_id()
     ids = payload.document_ids
-    # SQLite 忽略 FOR UPDATE，在读取归属前先取得写事务。
-    # PostgreSQL 按账套串行分配凭证号，防止同一组分批上传时反向等待原件锁。
     if db.get_bind().dialect.name == "sqlite":
         connection = db.connection()
         if not connection.connection.driver_connection.in_transaction:
@@ -472,28 +534,54 @@ def complete_upload(payload: DocumentSelection, db: Session = Depends(get_db), u
         db.scalar(select(models.CompanyInfo.id).where(
             models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
     docs = _load_documents(db, ids)
-    review = {"status": "review", "document_ids": ids}
-    linked = {doc.voucher_id for doc in docs}
-    if any(doc.expense_claim_id for doc in docs):
-        return review
-    if linked != {None}:
-        if len(linked) == 1:
-            voucher = tenant_get(db, models.Voucher, next(iter(linked)))
-            if voucher and voucher.status == "draft":
-                return {"status": "draft", "voucher_id": voucher.id, "existing": True}
-        return review
-    rows = reconcile(db, tenant, ids, _can_match_claim(user))
-    if len(rows) != 1:
-        return review
-    row = rows[0]
-    if not row["open_prefill"] or row["action"] == "claim":
-        return review
-    prefill = {"status": "prefill", "document_ids": row["document_ids"],
-               "business_context": row["context"], "issues": row["issues"]}
-    if (row["action"] != "draft" or row["issues"] or set(ids) != set(row["document_ids"])
-            or len({doc.batch_id for doc in docs}) != 1):
-        return prefill
-    verify_sources(docs)
-    result = _save_reconciled_draft(db, ids, row["proposal"])
-    return {**result, "existing": False, "document_ids": ids,
-            "matched_rule": row["proposal"]["matched_rule"], "evidence": row["evidence"]}
+    items, pending, linked = [], [], defaultdict(list)
+    for doc in docs:
+        if doc.expense_claim_id or (not doc.voucher_id and doc.status == "assigned"):
+            items.append(dict(status="review", document_ids=[doc.id], issues=["原件已有归属，请核对原业务"]))
+        elif doc.voucher_id:
+            linked[doc.voucher_id].append(doc.id)
+        else:
+            pending.append(doc.id)
+    for ident, keys in linked.items():
+        voucher = tenant_get(db, models.Voucher, ident)
+        if voucher and voucher.tenant_id == tenant and voucher.status == "draft":
+            items.append(dict(status="draft", voucher_id=ident, existing=True, document_ids=keys))
+        else:
+            items.append(dict(status="review", document_ids=keys, issues=["已关联凭证，请先核对旧账"]))
+    selected = set(pending)
+    can_claim = _can_match_claim(user)
+    rows = reconcile(db, tenant, pending, can_claim) if pending else []
+    scope = {key for row in rows for key in row["document_ids"]}
+    if scope - selected:
+        # 初次规划只用于找到补件范围；锁定完整组后重建计划，防止并发补传抢占归属。
+        db.expire_all()
+        docs = _load_documents(db, sorted(scope | selected))
+        rows = reconcile(db, tenant, pending, can_claim)
+    by_id = {doc.id: doc for doc in docs}
+    used = Counter(key for row in rows for key in row["document_ids"])
+    multi = len(items) + len(rows) > 1
+    for row in rows:
+        keys = row["document_ids"]
+        if (not selected.intersection(keys) or not set(keys) <= by_id.keys() or len(keys) > 100):
+            items.append(dict(status="review", document_ids=keys, issues=["归组范围已变化或过大，请重新核对"]))
+            continue
+        try:
+            items.append(_finish_group(db, row, [by_id[key] for key in keys], selected,
+                                       getattr(payload, "include_related", False),
+                                       any(used[key] > 1 for key in keys)))
+        except (HTTPException, IntegrityError, ValidationError) as exc:
+            if isinstance(exc, HTTPException) and (not multi or exc.status_code not in (400, 404, 409, 422)):
+                raise
+            detail = (exc.detail if isinstance(exc, HTTPException) and isinstance(exc.detail, str)
+                      else "业务归属或凭证编号已变化，请刷新后重试")
+            if isinstance(exc, ValidationError):
+                detail = "草稿分录字段校验未通过，请核对摘要、金额和科目明细"
+            items.append(dict(status="review", document_ids=keys, issues=[detail]))
+    if any(item["status"] == "draft" and not item["existing"] for item in items):
+        db.commit()
+        db.expire_all()
+    if len(items) == 1:
+        return items[0]
+    count = sum(item["status"] == "draft" for item in items)
+    return {"status": "batch" if count else "review", "items": items, "document_ids": ids,
+            "draft_count": count, "review_count": len(items) - count}

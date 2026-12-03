@@ -257,7 +257,21 @@ def reconcile(db, tenant, ids, can_claim):
         peers[invoice.id] = matched, records_for
         used.update(d.id for d in matched + records_for)
     output, covered = [], set()
+    from .intake_evidence import joint_rows, later_evidence, payment_gap
+    for row, members in joint_rows(db, tenant, pool, selected, can_claim, identities, claims_by_invoice, peers):
+        if len(output) >= 100:
+            raise HTTPException(409, "关联候选超过 100 组，请缩小选择范围")
+        covered.update(row["document_ids"])
+        if row["action"] == "draft":
+            for member in members:
+                if later_evidence(row, member, pool):
+                    row.pop("proposal", None)
+                    break
+        _seal_action(row, members)
+        output.append(row)
     for invoice in invoices:
+        if invoice.id in covered:
+            continue
         matched, records_for = peers[invoice.id]
         docs = [invoice] + matched + records_for
         keys = [d.id for d in docs]
@@ -374,7 +388,11 @@ def reconcile(db, tenant, ids, can_claim):
                 or records_for
                 or any(a.kind == "invoice" for a in claims[0].attachments)
             ):
-                issues.append("请核对报销权限、单号、金额、已有附件和付款归属")
+                if (len(claims) == 1 and not claims[0].voucher_id and amount(invoice)
+                        and claims[0].total_amount > amount(invoice)):
+                    issues.append("发票不足报销总额，请补传同单号发票或核对非票费用")
+                else:
+                    issues.append("请核对报销权限、单号、金额、已有附件和付款归属")
             else:
                 duplicate_check = draft_proposal(db, keys, allow_model=False)
                 if any(
@@ -386,11 +404,14 @@ def reconcile(db, tenant, ids, can_claim):
                 row.update(action="claim", claim_id=claims[0].id)
                 basis = "票号、销方税号" if reverse else "报销单号"
                 row["evidence"].append(f"报销单 {claim_no} · {basis}及整单金额一致")
+        elif later_evidence(row, invoice, pool):
+            continue
         elif not matched and not records_for:
             row["open_prefill"] = True
             _single_candidate(db, invoice, pool, row)
             if not row["action"] and not issues:
-                issues.append("缺少可唯一关联的付款、验收或报销记录")
+                from .intake_fee_group import fee_issues
+                issues.extend(fee_issues([invoice]) or ["缺少可唯一关联的付款、验收或报销记录"])
         else:
             if matched:
                 row["evidence"].append(f"双方和金额一致 · 银行回单 #{matched[0].id}")
@@ -437,10 +458,21 @@ def reconcile(db, tenant, ids, can_claim):
             open_prefill=doc.document_type in {"payment", "order", "contract", "tax_payment"} and not blocked,
             action=None, evidence=[], issues=[],
         )
+        if later_evidence(row, doc, pool):
+            output.append(row)
+            continue
         if row["open_prefill"] and doc.document_type == "payment":
             _single_candidate(db, doc, pool, row)
         if not row["action"] and not row["issues"]:
-            row["issues"].append("请核对原件及已有归属" if blocked else "未关联购方发票，可单独预填或人工归组")
+            guide = {
+                "expense_claim": "请补齐报销明细对应的发票和付款回单，核对申请人与收款人",
+                "acceptance": "请补同订单发票；已付款时还需同订单付款回单",
+                "tax_payment": "请核对缴款书税种、所属期和原计提凭证，补传扣税回单",
+                "contract": "请核对合同号和履约期间，补传发票、验收或付款材料",
+                "unknown": "未识别单据类型，请补传清晰原件或手动指定用途",
+            }
+            row["issues"].append("请核对原件及已有归属" if blocked else guide.get(doc.document_type,
+                payment_gap(doc)))
         _seal_action(row, [doc])
         output.append(row)
     return output

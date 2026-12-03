@@ -54,10 +54,19 @@ interface Candidate {
   recommended: boolean
 }
 
-type UploadResult =
+type UploadItem = {
+  document_ids: number[]
+  evidence?: string[]
+  next_step?: string
+  related_ids?: number[]
+  prior_voucher_ids?: number[]
+} & (
   | { status: 'draft'; voucher_id: number; existing: boolean; matched_rule?: {name:string} }
-  | { status: 'prefill'; document_ids: number[]; business_context: string; issues: string[] }
-  | { status: 'review' }
+  | { status: 'prefill'; business_context: string; issues: string[] }
+  | { status: 'review'; issues?: string[] }
+)
+
+type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
 
 interface Reconciliation {
   open_prefill?:boolean
@@ -109,12 +118,16 @@ const claimStatusLabel: Record<string, string> = {
 }
 
 const typeLabels: Record<string, string> = {
-  acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
 const fieldLabels: Record<string, string> = {
   acceptance_no:'验收单号', acceptance_status:'验收结论', acceptance_on:'验收日期',
+  claimant_name:'报销申请人', claim_items:'报销明细金额', claim_approved:'报销审批结论',
+  payer_bank:'付款方开户行', payee_bank:'收款方开户行', billing_type:'计费类型', tax_display:'税额标记', bank_account_type:'银行户别', bank_kind:'回单业务',
+  bank_service:'银行服务', payer_account:'付款账号', payee_account:'收款账号', receipt_no:'回单编号',
+  transaction_status:'交易状态', currency:'币种', bank_account:'银行账号',
   settlement_status:'结算状态', claim_no:'报销单号',
   original_invoice_no: '原蓝票号码', original_invoice_code: '原蓝票代码', is_red: '红字标记',
   receipt_total:'小票原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
@@ -180,6 +193,8 @@ export default function Intake() {
   const [advanced, setAdvanced] = useState(false)
   const [processing, setProcessing] = useState(false)
   const uploadLock = useRef(false)
+  const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
+  const [failedFiles, setFailedFiles] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [groups, setGroups] = useState<GroupPreview[]>([])
@@ -235,45 +250,75 @@ export default function Intake() {
     return data
   }
 
+  const openPrefill = (ids:number[], context:string) => navigate('/vouchers/new?'+new URLSearchParams({
+    intakeDocumentIds:ids.join(','), businessContext:context,
+  }))
+
+  const completeGroups = async (ids:number[], navigateSingle:boolean) => {
+    const {data} = await http.post<UploadResult>('/intake/groups/complete-upload',
+      {document_ids:ids, include_related:true}, {timeout:120000})
+    const items = 'items' in data ? data.items : [data]
+    setUploadItems(items)
+    const unresolved = [...new Set(items.flatMap(row => row.status === 'draft' ? [] : row.document_ids))]
+    setSelectedIds(unresolved.filter(id => ids.includes(id)))
+    setSelectedId(unresolved.find(id => ids.includes(id)) ?? ids[0])
+    setBusinessContext('未说明')
+    await loadDocuments()
+    if ('items' in data || !navigateSingle) return
+    if (data.status === 'draft') {
+      const rule = data.matched_rule?.name
+      const related = data.related_ids?.length ? '，已并入此前原件 '+data.related_ids.join('、') : ''
+      message.success(data.existing ? '已找到原件对应的待复核草稿' :
+        `已生成待复核草稿${rule ? ' · ' + rule : ''}${related}`)
+      navigate('/vouchers/'+data.voucher_id)
+    } else if (data.status === 'prefill') {
+      message.info([...data.issues, data.next_step].filter(Boolean).join('。'), 8)
+      openPrefill(data.document_ids, data.business_context)
+    }
+  }
+
   const processUploads = async (files: File[]) => {
     if (uploadLock.current || !files.length) return
     if (files.length > 100) { message.warning('每次最多处理 100 份原件'); return }
     uploadLock.current = true
     setProcessing(true)
+    setFailedFiles([])
+    setUploadItems([])
     const docs: CollectedDocument[] = []
+    const failed:string[] = []
     try {
-      for (const file of files) docs.push(await uploadFile(file))
-      await loadDocuments()
+      for (const file of files) {
+        try { docs.push(await uploadFile(file)) }
+        catch { failed.push(file.name) }
+      }
+      setFailedFiles(failed)
       const ids = [...new Set(docs.map(d => d.id))]
-      if (docs.some(d=>d.duplicate && batchId !== null && !activeBatch?.document_ids.includes(d.id))) {
-        message.info('部分文件已在其他批次，本次未重复归组。可切换至全部文件查看')
-        return
-      }
-      setSelectedId(ids[0])
+      if (!ids.length) return
+      if (docs.some(d => d.duplicate && batchId !== null && d.batch_id !== batchId)) setBatchId(null)
       setSelectedIds(ids)
-      setBusinessContext('未说明')
-      if (docs.some(d => d.duplicate || d.is_red || d.voucher_id || d.expense_claim_id || d.extracted_fields?.claim_no)) {
-        message.info('本次含重复、已归属、红票或报销原件，请核对归属后继续')
+      setSelectedId(ids[0])
+      if (failed.length) {
+        // 用户选择的证据不完整，避免把存疑的未付款或单票误判成独立业务。
+        await loadDocuments()
         return
       }
-      const {data} = await http.post<UploadResult>('/intake/groups/complete-upload',
-        {document_ids: ids}, {timeout:120000})
-      if (data.status === 'draft') {
-        const rule = data.matched_rule?.name
-        message.success(data.existing ? '已找到原件对应的待复核草稿' :
-          `已生成待复核草稿${rule ? ' · ' + rule : ''}`)
-        navigate('/vouchers/'+data.voucher_id)
-      } else if (data.status === 'prefill') {
-        if (data.issues.length) message.info(data.issues.join('。'), 6)
-        navigate('/vouchers/new?'+new URLSearchParams({
-          intakeDocumentIds:data.document_ids.join(','), businessContext:data.business_context,
-        }))
-      } else {
-        message.info('原件已收集。请在下方核对业务分组、归属或例外原因')
-      }
+      await completeGroups(ids, true)
     } catch {
       await loadDocuments().catch(()=>undefined)
-      message.warning('本次处理未完成，已成功收集的原件会保留，请查看列表后补充')
+      message.warning('本次处理未完成，已成功收集的原件会保留，可勾选后重新匹配')
+    } finally { uploadLock.current = false; setProcessing(false) }
+  }
+
+  const retrySelection = async () => {
+    if (uploadLock.current || !selectedIds.length) return
+    if (selectedIds.length > 100) { message.warning('每次最多处理 100 份原件'); return }
+    uploadLock.current = true
+    setProcessing(true)
+    try {
+      await completeGroups(selectedIds, false)
+    } catch {
+      await loadDocuments().catch(()=>undefined)
+      message.warning('请核对原件归属及附件是否可读，已保存草稿保留')
     } finally { uploadLock.current = false; setProcessing(false) }
   }
 
@@ -290,6 +335,8 @@ export default function Intake() {
         idempotency_key: crypto.randomUUID(),
       })
       await loadDocuments()
+      setUploadItems([])
+      setFailedFiles([])
       setBatchId(data.id)
       setSelectedId(null)
       setSelectedIds([])
@@ -479,6 +526,7 @@ export default function Intake() {
             const {data} = await http.post('/intake/groups/reconcile/apply', {
               document_ids:row.document_ids, claim_id:row.claim_id, token:row.token,
             })
+            setUploadItems(current => current.filter(item=>!item.document_ids.some(id=>row.document_ids.includes(id))))
             report.push('原件 '+row.document_ids.join('、')+' → '+(row.action === 'claim'
               ? '报销单 #'+data.expense_claim_id : '草稿 #'+data.voucher_id))
           } catch {
@@ -492,6 +540,8 @@ export default function Intake() {
       } finally { setApplying(false) }
     },
   })
+  const claimFor = (item:UploadItem) => matches.find(row => row.action === 'claim' &&
+    row.document_ids.length === item.document_ids.length && row.document_ids.every(id=>item.document_ids.includes(id)))
   const selectedKey = processing ? '' : selectedIds.join(',')
   useEffect(() => {
     setMatches([]); setMatchError('')
@@ -520,10 +570,10 @@ export default function Intake() {
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
-        <Typography.Paragraph type="secondary">本次上传的原件能唯一匹配且分录完整时，系统自动保存待复核草稿。其余业务进入预填或归属核对。</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">可同时上传多笔业务。系统按组生成待复核草稿，缺件时直接补传即可重新匹配此前未归属的原件，已保存的草稿不会重复创建。</Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
-            onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
+            onChange={(value) => { setUploadItems([]); setFailedFiles([]); setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
             options={[{ value: 'all', label: '全部文件（含旧资料）' }, ...batches.map((batch) => ({
               value: batch.id,
               label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
@@ -535,7 +585,7 @@ export default function Intake() {
           <Typography.Text>批次 #{activeBatch.id}：已归属 {activeBatch.assigned} / {activeBatch.total}，待核对 {activeBatch.needs_review}</Typography.Text>
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
         </div>}
-        <Space>
+        <Space wrap>
           <Upload disabled={processing || activeBatch?.status === 'finished'} multiple showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
             beforeUpload={(file, files) => {
               if (file.uid === files[0]?.uid) void processUploads(files)
@@ -543,12 +593,35 @@ export default function Intake() {
             }}>
             <Button type="primary" icon={<InboxOutlined />} loading={processing} disabled={processing || activeBatch?.status === 'finished'}>上传附件并生成待复核草稿</Button>
           </Upload>
+          {!!selectedIds.length && <Button disabled={processing} onClick={() => void retrySelection()}>
+            重新匹配并生成草稿（{selectedIds.length} 份）
+          </Button>}
           <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起' : '展开'}科目与规则诊断</Button>
           {advanced && <><Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
           <Button disabled={selectedIds.length < 2} onClick={() => openDraft({document_ids:selectedIds})}>合并所选原件预填</Button>
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
+      {!!failedFiles.length && <Alert type="warning" showIcon message="上传不完整，本次暂未自动制证"
+        description={`未收集：${failedFiles.join('、')}。请重新选择整组文件上传，系统会复用已收集的原件。`} />}
+      {!!uploadItems.length && <Card title={`本次处理 · 待复核草稿 ${uploadItems.filter(i=>i.status==='draft').length} 组 · 需核对 ${uploadItems.filter(i=>i.status!=='draft').length} 组`}>
+        <List size="small" pagination={{pageSize:6, hideOnSinglePage:true}} dataSource={uploadItems}
+          renderItem={item => <List.Item><Space direction="vertical" size={4}>
+            <Space wrap>
+              <Tag color={item.status==='draft'?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):'需核对'}</Tag>
+              <span>{item.document_ids.map(id => documents.find(d=>d.id===id)?.original_name || '原件 #'+id).join('、')}</span>
+              {item.status==='draft' && <Button size="small" onClick={()=>navigate('/vouchers/'+item.voucher_id)}>复核草稿 #{item.voucher_id}</Button>}
+              {item.prior_voucher_ids?.map(id=><Button key={id} size="small" onClick={()=>navigate('/vouchers/'+id)}>核对原凭证 #{id}</Button>)}
+              {item.status==='review' && claimFor(item) && <Button size="small" disabled={applying}
+                onClick={()=>{const claim=claimFor(item); if(claim) applyMatches([claim])}}>确认补到报销单</Button>}
+              {item.status==='prefill' && <Button size="small" onClick={()=>openPrefill(item.document_ids, item.business_context)}>核对预填</Button>}
+            </Space>
+            {!!item.related_ids?.length && <span>已合并此前收集的原件 #{item.related_ids.join('、')}</span>}
+            {!!item.evidence?.length && <Typography.Text type="secondary">{item.evidence.join(' · ')}</Typography.Text>}
+            {item.status!=='draft' && !!item.issues?.length && <span>{item.issues.join('；')}</span>}
+            {item.next_step && <Typography.Text strong>{item.next_step}</Typography.Text>}
+          </Space></List.Item>} />
+      </Card>}
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
           <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
@@ -562,6 +635,7 @@ export default function Intake() {
                       {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证'
                         : item.expense_claim_id ? '已关联报销单' : statusLabel[item.status] || item.status}
                     </Tag>
+                    {!!item.voucher_id && <Button type="link" size="small" onClick={e=>{e.stopPropagation();navigate('/vouchers/'+item.voucher_id)}}>查看凭证</Button>}
                     <span>{typeLabels[item.document_type] || '类型待确认'}</span>
                   </Space>
                 } />
