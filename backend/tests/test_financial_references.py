@@ -16,7 +16,8 @@ def test_local_official_pdfs_match_catalog():
         path = root / doc["pdf_url"].lstrip("/")
         assert path.read_bytes().startswith(b"%PDF-")
         assert hashlib.sha256(path.read_bytes()).hexdigest() == doc["sha256"]
-        assert doc["official_url"].startswith("https://kjs.mof.gov.cn/")
+        assert doc["official_url"].startswith(("https://kjs.mof.gov.cn/", "https://www.gov.cn/",
+                                               "https://zcgls.mof.gov.cn/", "https://www.mof.gov.cn/"))
 
 
 def test_small_chart_and_preset_links_use_official_name_not_legacy_code():

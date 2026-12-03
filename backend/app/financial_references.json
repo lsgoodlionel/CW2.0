@@ -1,5 +1,8 @@
 {
   "documents": [
+    {"id": "rd_guide", "title": "研发费用加计扣除政策执行指引（2.0版）", "authority": "国家税务总局所得税司、科技部政策法规与创新体系建设司", "standard": "通用", "category": "研发费用与税务", "status": "按所属期和企业资格核对", "pdf_url": "/regulations/rd-guide-2023.pdf", "official_url": "https://www.gov.cn/govweb/zhengce/202307/P020230713310076885421.pdf", "pages": 37, "sha256": "c3c15a6fa055228eeb2651292b1dbcc71d364494a64a4442294789a7faa4d81a", "description": "2023年7月官方PDF；第24页限额示例，第31页资本化，第35–36页留存资料。"},
+    {"id": "rd_finance", "title": "财政部关于企业加强研发费用财务管理的若干意见", "authority": "财政部", "standard": "通用", "category": "研发费用与税务", "status": "按所属期和企业资格核对", "pdf_url": "/regulations/rd-194.pdf", "official_url": "https://zcgls.mof.gov.cn/zhengcefabu/200805/t20080524_34673.htm", "pages": 2, "sha256": "9fe8f71fa8abaf8970a7bfc681b6f24759875bd071ca556d6ab116807b1576dc", "description": "财企〔2007〕194号。官方网页正文排印，按研发项目归集。"},
+    {"id": "rd_special", "title": "关于提高集成电路和工业母机企业研发费用加计扣除比例的公告", "authority": "财政部等四部门", "standard": "通用", "category": "研发费用与税务", "status": "按所属期和企业资格核对", "pdf_url": "/regulations/rd-44.pdf", "official_url": "https://www.mof.gov.cn/jrttts/202309/t20230928_3909593.htm", "pages": 2, "sha256": "7b73a5bb7e44c741f82fd56933cfb4ba01df66cc20c823853daa6553305e57eb", "description": "2023年第44号公告，2023–2027年适用。官方网页正文排印，附件标准见官网。"},
     {
       "id": "small_standard",
       "title": "小企业会计准则",

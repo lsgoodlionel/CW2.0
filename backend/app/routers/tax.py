@@ -449,26 +449,39 @@ def save_depreciations(payload: schemas.TaxDepreciationSave, db: Session = Depen
     return {"year": payload.report_year, "rows": _a105080_rows(db, payload.report_year)}
 
 
+def _rd_review(db, year):
+    audit = tax_report.rd_audit(db, year)
+    overrides = db.scalars(select(models.TaxRdDeduction.line_no).where(
+        models.TaxRdDeduction.report_year == year)).all()
+    return dict(year=year, rows=_a107_rows(db, year), overrides=overrides, audit=audit,
+                warnings=[r["finding"] for r in audit if r["status"] != "通过"])
+
+
 @router.get("/rd-deductions")
 def list_rd(year: int = Query(...), db: Session = Depends(get_db)):
     """A107012 研发费用加计扣除明细(含录入值与自动汇总/加计扣除额)。"""
-    return {"year": year, "rows": _a107_rows(db, year), "warnings": tax_report.a107012_warnings(db, year)}
+    return _rd_review(db, year)
 
 
 @router.put("/rd-deductions")
 def save_rd(payload: schemas.TaxRdSave, db: Session = Depends(get_db)):
     """按年保存研发费用加计扣除录入(明细行与加计比例;整表覆盖)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A107_ROWS if kind in tax_report._RD_INPUT}
+    seen = set()
+    for item in payload.items:
+        if item.line_no in seen or not item.amount.is_finite() or item.amount < 0:
+            raise HTTPException(422, "研发明细须为非负数，每个行次仅可保存一次")
+        seen.add(item.line_no)
     db.execute(
         delete(models.TaxRdDeduction).where(
             models.TaxRdDeduction.report_year == payload.report_year))
     for it in payload.items:
-        if it.line_no not in editable or not it.amount:
+        if it.line_no not in editable:
             continue
         db.add(models.TaxRdDeduction(
             report_year=payload.report_year, line_no=it.line_no, amount=it.amount))
     db.commit()
-    return {"year": payload.report_year, "rows": _a107_rows(db, payload.report_year), "warnings": tax_report.a107012_warnings(db, payload.report_year)}
+    return _rd_review(db, payload.report_year)
 
 
 @router.get("/accel-deprs")

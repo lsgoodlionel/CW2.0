@@ -70,4 +70,9 @@ def references_for_preset(standard: str, signal: str, lines: list[dict] | None =
         result.append({"document_id": "enterprise_revenue", "page": 1, "label": "收入确认原则"})
     if signal in {"税费缴纳", "库存商品采购", "生产材料"}:
         result.append({"document_id": "vat_accounting", "page": 1, "label": "增值税会计处理"})
+    if any("研发" in (line.get("sub_account_name") or "") for line in (lines or [])):
+        result.extend([
+            {"document_id": "rd_finance", "page": 1, "label": "研发项目归集"},
+            {"document_id": "rd_guide", "page": 31, "label": "研发费用资本化及摊销"},
+        ])
     return result

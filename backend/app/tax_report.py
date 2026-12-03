@@ -1122,7 +1122,7 @@ _A107_ROWS = [
     ("49", "减:以前年度销售研发活动直接形成产品对应材料部分结转", 0, "detail"),
     ("50", "八、加计扣除比例(如 1.00 表示 100%)", 0, "ratio"),
     ("51", "九、本年研发费用加计扣除总额((47-48-49)×50)", 0, "formula"),
-    ("52", "十、销售产品对应材料部分结转以后年度扣减金额", 0, "detail"),
+    ("52", "十、销售产品对应材料部分结转以后年度扣减金额", 0, "formula"),
 ]
 _A107_SUBTOTALS = [
     ("3", ["4", "5", "6"]),
@@ -1153,12 +1153,21 @@ def compute_a107012(db: Session, report_year: int):
             v[ln] = Z
     for total, members in _A107_SUBTOTALS:
         v[total] = sum((v[m] for m in members), Z)
+    from .rd_audit import other_limit, overseas_limit
+    if report_year >= 2021 and "34" not in recs:
+        previous = v["34"]
+        v["34"] = other_limit(v)
+        v["2"] += v["34"] - previous
+    if report_year >= 2018 and "38" not in recs:
+        v["38"] = overseas_limit(v)
     # 特殊公式行
     v["40"] = v["2"] + (v["36"] * Decimal("0.8")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) + v["38"]
     v["45"] = v["41"] + v["43"] + v["44"]
     v["47"] = v["45"] - v["46"]
     ratio = v["50"]   # 行50 已在读取时对未录入置默认 1;显式录入 0(不加计)须保留
-    v["51"] = ((v["47"] - v["48"] - v["49"]) * ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    base = v["47"] - v["48"] - v["49"]
+    v["52"] = max(-base, Z)
+    v["51"] = (max(base, Z) * ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return [(ln, item, v[ln], lv, kind in _RD_INPUT)
             for ln, item, lv, kind in _A107_ROWS]
 
@@ -1169,20 +1178,17 @@ def a107012_deduction_total(db: Session, report_year: int) -> Decimal:
 
 
 def a107012_warnings(db: Session, report_year: int) -> list[str]:
-    """研发费用加计扣除合规校验:委托境外研发限额等。返回警示文本列表(空=无异常)。"""
-    v = {r[0]: r[2] for r in compute_a107012(db, report_year)}
-    warns = []
-    domestic = v.get("2", Z)                 # 境内自主/合作/集中研发费用合计
-    entrust_oversea = v.get("37", Z)         # 委托境外机构研发费用
-    allowed_oversea = v.get("38", Z)         # 其中:允许加计扣除的委托境外费用(录入)
-    # 政策:委托境外研发费用按实际发生额80%计入,且不超过境内符合条件研发费用的2/3
-    limit = min((entrust_oversea * Decimal("0.8")).quantize(Decimal("0.01")),
-                (domestic * Decimal("2") / Decimal("3")).quantize(Decimal("0.01")))
-    if allowed_oversea > limit:
-        warns.append(
-            f"行38「允许加计扣除的委托境外研发费用」{float(allowed_oversea):.2f} 元 已超过限额 "
-            f"{float(limit):.2f} 元(不超过 委托境外×80% 与 境内研发费用×2/3 的较小者),请核减。")
-    return warns
+    return [item["finding"] for item in rd_audit(db, report_year) if item["status"] != "通过"]
+
+
+def rd_audit(db, year):
+    from .rd_audit import evaluate
+    values = {row[0]: row[2] for row in compute_a107012(db, year)}
+    _, details = _cit_movement(db, date(year, 1, 1), date(year, 12, 31))
+    book = sum((dr - cr for (key, detail), (dr, cr) in details.items()
+                if key == "6602" and detail in ("研发费用", "研究开发费", "研究费用", "研发费")), Z)
+    industry = db.scalar(select(models.CompanyInfo.industry).limit(1)) or ""
+    return evaluate(year, values, book, industry)
 
 
 # ---------- 附表 A105050 职工薪酬支出及纳税调整明细表 ----------
@@ -1808,7 +1814,7 @@ def _annual_snapshot(db, year, token):
     from .tenant import get_current_tenant
 
     company = db.scalar(select(models.CompanyInfo).limit(1))
-    warnings = list(ANNUAL_WARNINGS)
+    warnings = list(ANNUAL_WARNINGS) + a107012_warnings(db, year)
     if year < 2024:
         warnings.append("所选年度早于本版主表适用期间，请改用当年口径。")
     data = dict(year=year, tenant=get_current_tenant() or 1,
