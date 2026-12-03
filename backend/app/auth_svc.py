@@ -77,10 +77,11 @@ MODULES = {
     "report": "财务报表", "ledger": "会计账簿", "company": "企业信息",
     "data": "数据备份", "logs": "操作日志", "user": "用户与权限",
 }
-ACTIONS = {"view": "查看", "create": "新建", "edit": "编辑", "delete": "删除", "approve": "审批"}
+BASE_ACTIONS = {"view": "查看", "create": "新建", "edit": "编辑", "delete": "删除", "approve": "审批"}
 
 # 各模块适用的动作(用户与权限模块仅超管/被授权者可管理)
-MODULE_ACTIONS = {m: list(ACTIONS) for m in MODULES}
+ACTIONS = {**BASE_ACTIONS, 'direct': '直录免审批'}
+MODULE_ACTIONS = {m: list(BASE_ACTIONS) for m in MODULES}
 for m in ("report", "ledger", "logs"):
     MODULE_ACTIONS[m] = ["view"]
 MODULE_ACTIONS["data"] = ["view", "create"]
@@ -174,7 +175,7 @@ def user_perms(user) -> set[str]:
     for p in perms:
         if p.endswith(":*"):
             mod = p.split(":")[0]
-            out.update(f"{mod}:{a}" for a in MODULE_ACTIONS.get(mod, ACTIONS))
+            out.update(f"{mod}:{a}" for a in MODULE_ACTIONS.get(mod, BASE_ACTIONS))
         else:
             out.add(p)
     return out
