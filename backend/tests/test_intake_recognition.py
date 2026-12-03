@@ -157,3 +157,44 @@ def test_ticket_order_and_tax_payment_keep_distinct_amount_semantics():
         assert _document_type(fields, []) == expected
         assert fields["total_amount"]["value"] == amount
         assert "tax_amount" not in fields
+
+
+def test_docx_contract_split_runs_and_rejection_of_unsafe_packages(tmp_path):
+    from app.intake_service import FILE_TYPES, recognize
+
+    path = tmp_path / "upload.bin"
+
+    def write(title, prefix="", extra=None):
+        with ZipFile(path, "w") as package:
+            package.writestr("[Content_Types].xml", '<Types><Override PartName="/word/document.xml" '
+                             f'ContentType="{FILE_TYPES["docx"]}.main+xml"/></Types>')
+            package.writestr("word/document.xml", prefix +
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f'<w:body><w:p><w:r><w:t>{title}</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>合同编</w:t></w:r><w:r><w:t>号：AB123456</w:t></w:r></w:p>'
+                '</w:body></w:document>')
+            if extra:
+                package.writestr(extra, b"")
+        return detect_file_type(path.read_bytes())
+
+    assert write("租赁合同") == "docx"
+    fields, kind, warnings = recognize(path, "docx")
+    assert kind == "contract" and fields["contract_no"]["value"] == "AB123456" and warnings
+    assert write("银行回单") == "docx"
+    assert recognize(path, "docx")[1] == "unknown"
+    assert write("租赁合同", prefix="<!DOCTYPE document>") is None
+    assert write("租赁合同", extra="word/vbaProject.bin") is None
+
+
+
+def test_tax_table_title_after_body_and_late_fee():
+    from app.intake_service import validation_warnings
+    text = ("纳税人识别号 ABCDE1234567890123\n"
+            "001 印花税 买卖合同 2026-01-01至2026-03-31 2026-04-12 15.20\n"
+            "金额合计 （大写）示例 ¥15.20\n" + " " * 330 +
+            "中 华 人 民 共 和 国\n税 收 完 税 证 明")
+    fields = extract_text_fields(text, "pdf:text:page1")
+    assert fields["tax_type"]["value"] == "印花税"
+    assert fields["occurred_on"]["value"] == "2026-04-12"
+    assert not validation_warnings(fields)
+    assert validation_warnings(extract_text_fields(text.replace("买卖合同", "滞纳金"), "pdf:text:page1"))

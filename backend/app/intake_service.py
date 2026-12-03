@@ -24,11 +24,58 @@ FILE_TYPES = {
     "png": "image/png",
     "jpeg": "image/jpeg",
     "ofd": "application/ofd",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 OCR_LOCK = threading.Lock()
 MAX_OFD_MEMBERS = 200
 MAX_OFD_UNCOMPRESSED = 20 * 1024 * 1024
 MAX_OFD_XML = 2 * 1024 * 1024
+
+
+def _docx_text(archive: zipfile.ZipFile) -> str | None:
+    """只读 OOXML 正文，不解压到磁盘、不执行宏或跟随关系、外链。"""
+    import zlib
+
+    members = archive.infolist()
+    names = [item.filename.lower() for item in members]
+    if (len(names) > MAX_OFD_MEMBERS or len(names) != len(set(names))
+            or sum(item.file_size for item in members) > MAX_OFD_UNCOMPRESSED
+            or "ofd.xml" in names
+            or any(name.startswith(("/", "word/embeddings/", "word/activex/"))
+                   or "vba" in name or "\\" in name or ".." in name.split("/") for name in names)):
+        return None
+
+    def xml(name):
+        item = archive.getinfo(name)
+        if item.file_size > MAX_OFD_XML or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise ValueError()
+        raw = archive.read(item).decode("utf-8-sig")
+        if "\x00" in raw or "<!DOCTYPE" in raw.upper() or "<!ENTITY" in raw.upper():
+            raise ValueError()
+        return ElementTree.fromstring(raw)
+
+    try:
+        types = xml("[Content_Types].xml")
+        main = [item.get("ContentType") for item in types if item.get("PartName") == "/word/document.xml"]
+        if main != [FILE_TYPES["docx"] + ".main+xml"] or any(
+                "macro" in item.get("ContentType", "").lower() for item in types):
+            return None
+        ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        document = xml("word/document.xml")
+        body = document.find(ns + "body")
+        if document.tag != ns + "document" or body is None:
+            return None
+        parts = []
+        for node in body.iter():
+            if node.tag in {ns + "p", ns + "br", ns + "cr"}:
+                parts.append("\n")
+            elif node.tag == ns + "tab":
+                parts.append("\t")
+            elif node.tag == ns + "t":
+                parts.append(node.text or "")
+        return "".join(parts)
+    except (KeyError, ValueError, RuntimeError, ElementTree.ParseError, zipfile.BadZipFile, zlib.error):
+        return None
 
 
 def detect_file_type(content: bytes) -> str | None:
@@ -41,6 +88,8 @@ def detect_file_type(content: bytes) -> str | None:
     if content.startswith(b"PK\x03\x04"):
         try:
             with zipfile.ZipFile(BytesIO(content)) as archive:
+                if "word/document.xml" in archive.namelist():
+                    return "docx" if _docx_text(archive) is not None else None
                 members = archive.infolist()
                 if (len(members) <= MAX_OFD_MEMBERS
                         and sum(item.file_size for item in members) <= MAX_OFD_UNCOMPRESSED
@@ -142,6 +191,9 @@ def _complete_amounts(fields: dict) -> None:
 def validation_warnings(fields: dict) -> list[str]:
     warnings = [f"{name} 存在多个不同识别值，请核对原件"
                 for name, item in fields.items() if item.get("conflicts")]
+    if "tax_review" in fields or ("tax_paid" in fields and
+            fields["tax_paid"]["value"] != fields.get("total_amount", {}).get("value")):
+        warnings.append("完税证明涉及多行、滞纳金或合计不一致，请分项核对")
     try:
         total = Decimal(fields["total_amount"]["value"]) if "total_amount" in fields else None
         tax = Decimal(fields["tax_amount"]["value"]) if "tax_amount" in fields else None
@@ -175,6 +227,10 @@ def extract_xml_fields(content: bytes) -> dict:
         if value:
             values.setdefault(name, []).append(value)
     names = {
+        "original_invoice_no": ("originalinvoiceno", "originalinvoicenumber", "blueinvoicenumber", "original_invoice_no", "yfphm", "lzfphm"),
+        "original_invoice_code": ("originalinvoicecode", "original_invoice_code", "yfpdm"),
+        "invoice_type": ("invoicetype", "invoice_type"),
+        "is_red": ("isred", "is_red"),
         "invoice_no": ("fphm", "invoiceno", "invoice_no", "invoicenumber"),
         "invoice_code": ("fpdm", "invoicecode", "invoice_code"),
         "order_no": ("order_no", "orderno", "ordernumber"),
@@ -254,6 +310,11 @@ def extract_text_fields(text: str, source: str) -> dict:
     fields = {}
     # 只用标题识别凭据，不用文件名或正文中提及的回单代替银行凭证。
     heading = text[:300]
+    # 电子税务局 PDF 将竖排/分字标题放在表格数据之后。
+    tax_table = ("纳税人识别号" in text and "金额合计" in text and
+                 "中华人民共和国税收完税证明" in "".join(text[:8000].split()))
+    if tax_table:
+        heading = text[:8000]
     for label, title in (
         ("税收缴款凭证", r"税收完税证明|税收缴款书|税收电子缴款书"),
         ("支付记录", r"微信支付|支付宝|支付详情|账单详情|转账失败|交易失败|处理中"),
@@ -284,16 +345,53 @@ def extract_text_fields(text: str, source: str) -> dict:
                 patterns["transaction_amount"] = patterns["transaction_amount"].replace(
                     "交易金额", "(?:交易金额|汇款金额|转账金额|发生金额)")
                 patterns.pop("total_amount")
+            elif label == "合同":
+                patterns["total_amount"] = r"(?:合同总金额|合同金额|合同总价|合同总额)\s*[:：]?\s*" + money
             elif label == "税收缴款凭证":
+                patterns["tax_type"] = r"(?:税种|征收项目)" + line
+                patterns["taxpayer_id"] = r"纳税人识别号\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])"
+                patterns["payee_name"] = r"(?:收款单位|收款国库)" + line
                 patterns["total_amount"] = r"(?:实缴金额合计|实缴税额合计|金额合计|合计金额|小写[）)]?)\s*[:：]?\s*" + money
                 patterns["occurred_on"] = r"(?:缴款日期|入库日期)\s*[:：]?\s*" + day
+                if tax_table:
+                    patterns["total_amount"] = r"金额合计[^\r\n¥￥]{0,80}[¥￥]\s*([\d,]+\.\d{2})(?!\d)"
+                    row_pattern = (r"(?m)^[ \t]*\S+[ \t]+(\S+)[ \t]+[^\n]*?"
+                                   r"(\d{4}-\d\d-\d\d至\d{4}-\d\d-\d\d)[ \t]+"
+                                   r"(\d{4}-\d\d-\d\d)[ \t]+([\d,]+\.\d{2})[ \t]*$")
+                    rows = list(re.finditer(row_pattern, text))
+                    if len(rows) == 1 and "滞纳金" not in text:
+                        row = rows[0]
+                        for key, val in zip(("tax_type", "tax_period", "occurred_on", "tax_paid"),
+                                            (row[1], row[2], _date(row[3]), _money(row[4]))):
+                            if val:
+                                _append_candidate(fields, key, val, source, row[0],
+                                                  {"start": row.start(), "end": row.end()})
+                    else:
+                        _append_candidate(fields, "tax_review", "税款明细需拆分或核对", source, fragment)
                 patterns.pop("tax_amount")
                 patterns.pop("net_amount")
             elif label in {"支付记录", "订单"}:
                 patterns["total_amount"] = r"(?:订单总额|实付金额|支付金额)\s*[:：]?\s*" + money
+            if label in {"合同", "订单"}:
+                patterns["buyer_name"] = r"(?:采购方|购买方|买方|购方)(?:名称)?" + line
+                patterns["seller_name"] = r"(?:销售方|卖方|销方|供应商)(?:名称)?" + line
+                patterns["occurred_on"] = r"(?:领用日期|业务日期|付款日期)\s*[:：]?\s*" + day
             break
+    blue = r"(?:原(?:蓝字|蓝色)?|对应(?:蓝字|蓝色)?|蓝字|蓝色|被冲红)\s*(?:数电|电子)?发票"
+    blue_spans = []
+    for key, suffix in (("original_invoice_no", r"号(?:码)?"), ("original_invoice_code", "代码")):
+        for match in re.finditer(blue + suffix + r"\s*[:：]?\s*([0-9]{8,20})(?!\d)", text):
+            blue_spans.append(match.span())
+            _append_candidate(fields, key, match[1], source, match[0],
+                              {"start": match.start(), "end": match.end()})
+    red = re.search(r"红字|红票|负数发票|销项负数|红冲", text)
+    if red:
+        _append_candidate(fields, "is_red", "true", source, red[0],
+                          {"start": red.start(), "end": red.end()})
     for name, pattern in patterns.items():
         for match in list(re.finditer(pattern, text, flags=re.I))[:20]:
+            if name in {"invoice_no", "invoice_code"} and any(a <= match.start() < b for a, b in blue_spans):
+                continue
             if name == "total_amount" and "交易金额" in text[text.rfind("\n", 0, match.start()) + 1:match.end()]:
                 # 回单“交易金额(小写)”不是发票价税合计。
                 continue
@@ -322,6 +420,10 @@ def extract_text_fields(text: str, source: str) -> dict:
         if match and (period := _period(match.group(1))):
             _append_candidate(fields, "service_period", period, source,
                               match.group(0), fields["description"].get("position"))
+    from .intake_retail import retail_candidates
+    for name, value, match in retail_candidates(text):
+        _append_candidate(fields, name, value, source, match[0],
+                          {"start": match.start(), "end": match.end()})
     _complete_amounts(fields)
     return fields
 
@@ -413,7 +515,7 @@ def _invoice_columns(fields, blocks, page):
     total = unique("合计")
     if total and total[1] < buyer[1]-48:
         amounts = sorted(b for b in blocks if b[0] > seller[0] and abs(b[1]-total[1]) < 3
-                         and re.fullmatch(r"[¥￥]\s*\d+(?:,\d{3})*\.\d{2}", b[2]))
+                         and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2]))
         if len(amounts) == 2 and amounts[1][0]-amounts[0][0] > 30:
             for key, block in zip(("net_amount", "tax_amount"), amounts):
                 add(key, block, block[2][1:].strip().replace(",", ""))
@@ -443,6 +545,8 @@ def extract_pdf_fields(path: Path) -> dict:
             elif fields[name]["value"] != item["value"]:
                 fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
+    if fields.get("attachment_type", {}).get("value") == "税收缴款凭证" and "total_amount" in fields:
+        return fields
     if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
             or ({"transaction_amount", "transaction_on"} <= fields.keys()
                 and "invoice_no" not in fields)):
@@ -506,6 +610,9 @@ def _document_type(fields: dict, warnings: list) -> str:
     if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "零售小票":
+        warnings.append("零售小票仅作辅助材料，请核对原币金额、千位符及币种，不自动折算记账")
+        return "retail_receipt"
     if label == "银行回单":
         if {"transaction_amount", "transaction_on"} <= fields.keys():
             return "payment"
@@ -527,6 +634,15 @@ def _document_type(fields: dict, warnings: list) -> str:
 
 
 def recognize(path: Path, kind: str) -> tuple[dict, str, list]:
+    if kind == "docx":
+        with zipfile.ZipFile(path) as archive:
+            body = _docx_text(archive)
+        fields = extract_text_fields(body or "", "docx:word/document.xml")
+        warnings = validation_warnings(fields)
+        if _document_type(fields, warnings) != "contract":
+            return fields, "unknown", warnings + ["Word 正文未识别为合同，请核对原件"]
+        warnings.append("Word 正文仅供预填，请核对签署版、修订与表格内容")
+        return fields, "contract", warnings
     if kind == "xml":
         fields = extract_xml_fields(path.read_bytes())
     elif kind == "ofd":
