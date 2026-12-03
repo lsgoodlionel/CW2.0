@@ -233,6 +233,7 @@ def extract_xml_fields(content: bytes) -> dict:
         if value:
             values.setdefault(name, []).append(value)
     names = {
+        "attachment_type": ("attachment_type", "attachmenttype"),
         "original_invoice_no": ("originalinvoiceno", "originalinvoicenumber", "blueinvoicenumber", "original_invoice_no", "yfphm", "lzfphm"),
         "original_invoice_code": ("originalinvoicecode", "original_invoice_code", "yfpdm"),
         "invoice_type": ("invoicetype", "invoice_type"),
@@ -246,6 +247,12 @@ def extract_xml_fields(content: bytes) -> dict:
         "claim_no": ("claim_no", "claimno"),
         "order_no": ("order_no", "orderno", "ordernumber"),
         "contract_no": ("contract_no", "contractno"),
+        "receipt_no": ("receipt_no", "receiptno"),
+        "transaction_status": ("transaction_status", "transactionstatus"),
+        "payer_bank": ("payer_bank", "payerbank"),
+        "payee_bank": ("payee_bank", "payeebank"),
+        "payer_account": ("payer_account", "payeraccount"),
+        "payee_account": ("payee_account", "payeeaccount"),
         "transaction_no": ("transaction_no", "transactionno"),
         "transaction_on": ("transactiondate", "transaction_on"),
         "transaction_amount": ("transactionamount", "transaction_amount"),
@@ -487,6 +494,8 @@ def extract_text_fields(text: str, source: str) -> dict:
     settlement_fields(fields, text, source)
     from .intake_accrual import accrual_fields
     accrual_fields(fields, text, source)
+    from .intake_journal_reference import journal_fields
+    journal_fields(fields,text,source)
     from .intake_installment import installment_fields
     installment_fields(fields, text, source)
     from .intake_tax_settlement import tax_fields
@@ -719,6 +728,8 @@ def _document_type(fields: dict, warnings: list) -> str:
     if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "记账凭证副本":
+        return "journal_reference"
     if label in {"费用分割单", "分割结算确认单"}:
         if invoice or "transaction_no" in fields or "transaction_amount" in fields:
             warnings.append("分割资料与其他原件混排，请分开上传")
@@ -781,7 +792,7 @@ def recognize(path: Path, kind: str) -> tuple[dict, str, list]:
     return fields, _document_type(fields, warnings), warnings
 
 
-def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, bool]:
+def ingest(db: Session, content: bytes, filename: str, *, batch_id: int | None = None) -> tuple[IntakeDocument, bool]:
     file_type = detect_file_type(content)
     if file_type is None:
         raise ValueError("暂不支持该文件格式或文件头不符")
@@ -794,16 +805,22 @@ def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, 
     stored = attach_svc.store_bytes(f"intake/{tenant_id}", filename, content)
     try:
         fields, document_type, warnings = recognize(stored, file_type)
+        if batch_id is not None:
+            # OCR 之后才锁定批次；结束批次与写入新原件互斥，避免产生无批次孤件。
+            from .intake_models import IntakeBatch
+            from fastapi import HTTPException
+            status = db.scalar(select(IntakeBatch.status).where(
+                IntakeBatch.tenant_id == tenant_id, IntakeBatch.id == batch_id).with_for_update())
+            if status != "open":
+                raise HTTPException(409, "收集批次已结束或已不存在")
         document = IntakeDocument(
-            tenant_id=tenant_id, sha256=digest, original_name=Path(filename).name[:255],
+            tenant_id=tenant_id, batch_id=batch_id, sha256=digest, original_name=Path(filename).name[:255],
             stored_path=str(stored), mime_type=FILE_TYPES[file_type], size_bytes=len(content),
             document_type=document_type, extracted_fields=fields,
             warnings=warnings,
         )
         db.add(document)
         db.commit()
-        db.refresh(document)
-        return document, False
     except IntegrityError:
         db.rollback()
         stored.unlink(missing_ok=True)
@@ -816,3 +833,6 @@ def ingest(db: Session, content: bytes, filename: str) -> tuple[IntakeDocument, 
         db.rollback()
         stored.unlink(missing_ok=True)
         raise
+    # 提交已成功，后续读取失败也不能删除已归档的原件。
+    db.refresh(document)
+    return document, False

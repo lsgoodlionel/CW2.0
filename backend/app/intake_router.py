@@ -104,7 +104,7 @@ def _document(db: Session, document_id: int) -> IntakeDocument:
 
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
     visible = {k: v for k, v in (document.extracted_fields or {}).items()
-               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER, "_split_review", "_settlement_operations", "_settlement_plan")}
+               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER, "_split_review", "_settlement_operations", "_settlement_plan", "_manual_relation")}
     if isinstance(visible.get("agent_account"), dict):
         visible["agent_account"] = {"value": "****" + str(visible["agent_account"].get("value", ""))[-4:]}
     return {
@@ -671,3 +671,11 @@ router.include_router(split_router)
 
 from .settlement_operations_router import router as settlement_operations_router
 router.include_router(settlement_operations_router)
+
+
+from .intake_bulk_router import router as bulk_router
+router.include_router(bulk_router)
+
+
+from .intake_manual_groups import router as manual_groups_router
+router.include_router(manual_groups_router)
