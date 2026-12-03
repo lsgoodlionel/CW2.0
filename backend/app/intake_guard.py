@@ -120,8 +120,63 @@ def _verify_bank_receipt(db: Session, voucher: models.Voucher,
         raise HTTPException(409, "银行分录须核对本凭证的付款回单后才能复核或过账")
 
 
+WRITE_OFF_MARKER = "_intake_write_off"
+WRITE_OFF_NOTE = "智能收集整笔核销"
+
+
+def write_off_stamp(origin, line):
+    """按业务字段保存原凭证快照，备份恢复重排主键后仍可核对。"""
+    def stable(entry):
+        values = _entry_data([entry])[0]
+        values.pop("account_id")
+        return {**values, "account_code": entry.account.code}
+    data = {
+        "voucher_no": origin.voucher_no, "date": origin.voucher_date.isoformat(),
+        "note": origin.note, "total": format(origin.total_credit, ".2f"),
+        "party": [origin.customer.name, origin.customer.tax_number] if origin.customer else None,
+        "entries": [stable(entry) for entry in origin.entries], "original": stable(line),
+    }
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _write_off_snapshot(db, voucher, documents, source):
+    markers = [d.extracted_fields[WRITE_OFF_MARKER] for d in documents
+               if WRITE_OFF_MARKER in (d.extracted_fields or {})]
+    link = models.VoucherLink
+    links = db.scalars(select(link).where(link.tenant_id == voucher.tenant_id,
+        link.source_id == voucher.id, link.relation_type == "write_off",
+        link.note == WRITE_OFF_NOTE).with_for_update().execution_options(populate_existing=True)).all()
+    # 既有人工核销不依赖本机制。自动核销必须同时保有系统关联与原件上的来源快照。
+    if not links and not markers:
+        return None
+    if len(links) != 1 or not markers or any(m != markers[0] for m in markers):
+        raise HTTPException(409, "自动核销关联或来源快照已变化，请核对原凭证")
+    relation = links[0]
+    origin = db.scalar(select(models.Voucher).where(
+        models.Voucher.tenant_id == voucher.tenant_id, models.Voucher.id == relation.target_id
+    ).with_for_update().execution_options(populate_existing=True))
+    if (not origin or origin.status != "posted" or origin.voucher_date > source.voucher_date
+            or origin.total_credit != origin.total_debit
+            or sum(e.debit for e in source.entries) != origin.total_credit
+            or sum(e.credit for e in source.entries) != origin.total_credit):
+        raise HTTPException(409, "原计提或挂账已变更，请核对过账状态、日期和整笔金额")
+    if db.scalar(select(link.id).where(link.tenant_id == voucher.tenant_id,
+            link.id != relation.id, link.relation_type.in_(("write_off", "reversal")),
+            (link.source_id == origin.id) | (link.target_id == origin.id)).limit(1)):
+        raise HTTPException(409, "原凭证另有核销或冲销，请核对重复结算")
+    matched = [e for e in origin.entries if e.tenant_id == voucher.tenant_id
+               and e.debit + e.credit == origin.total_credit and write_off_stamp(origin, e) == markers[0]]
+    if len(matched) != 1 or not any(
+            e.account_id == matched[0].account_id and e.sub_account == matched[0].sub_account
+            and e.debit == matched[0].credit and e.credit == matched[0].debit for e in source.entries):
+        raise HTTPException(409, "原凭证内容或核销科目、方向、明细不符，请重新核对")
+    return (relation.id, origin.id, markers[0])
+
+
 def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDocument],
                  payload: schemas.VoucherCreate | None = None) -> str:
+    from .intake_authorization import check_voucher_authority
+    check_voucher_authority(db, voucher, documents, payload)
     source = payload or voucher
     data = {
         "voucher_no": source.voucher_no or voucher.voucher_no,
@@ -155,6 +210,9 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         from .voucher_attachments import parse_required_attachment_kinds
         data["required_attachment_kinds"] = sorted(parse_required_attachment_kinds(
             voucher.required_attachment_kinds))
+    write_off = _write_off_snapshot(db, voucher, documents, source)
+    if write_off:
+        data["write_off"] = write_off
     from .intake_reversal import verify_reversal
     token = verify_reversal(db, voucher, documents, payload)
     if token:

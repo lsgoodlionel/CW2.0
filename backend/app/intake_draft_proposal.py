@@ -66,9 +66,9 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     if (set(tax_choices) - {doc.id for doc in invoices}
             or (gross_expense_confirmed and (len(invoices) != 1 or tax_choices))):
         raise HTTPException(422, "请逐张发票指定唯一的税务口径")
-    if (len(documents) == 2 and len(invoices) == len(payments) == 1 and not critical_warnings
+    if (len(documents) == len(payments)+1 and len(invoices) == 1 and payments and not critical_warnings
             and not confirmed_date and context in {"未说明", "已经付款", "银行回单业务已核实"}
-            and field(payments[0], "bank_kind") == "企业银行收费"
+            and all(field(p, "bank_kind") == "企业银行收费" for p in payments)
             and tax_choices.get(invoices[0].id) in (None, "gross")
             and not any(field(d, "claim_no") for d in documents)):
         from .intake_fee_group import fee_proposal
@@ -76,6 +76,20 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
             gross_expense_confirmed or tax_choices.get(invoices[0].id) == "gross"))
         if proposal:
             return proposal
+    if any(field(d, "tax_payment_no") for d in documents) and context in {"未说明", "单税种已计提并缴清"}:
+        from .intake_tax_settlement import tax_proposal, tax_issue
+        proposal = tax_proposal(db, documents) if not critical_warnings else None
+        if proposal:
+            return proposal
+        result["missing"].append(tax_issue(documents))
+        return result
+    if any(field(d, "accrual_voucher_no") for d in documents):
+        from .intake_accrual import accrual_proposal, accrual_issue
+        proposal = accrual_proposal(db, documents) if not critical_warnings else None
+        if proposal:
+            return proposal
+        result["missing"].append(accrual_issue(documents))
+        return result
     if not invoices and any(d.document_type in {"order", "contract", "tax_payment"} for d in documents):
         from .intake_support_proposal import support_proposal
         return support_proposal(db, documents, result)

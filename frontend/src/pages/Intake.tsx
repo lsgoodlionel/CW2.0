@@ -3,6 +3,8 @@ import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { http, Account } from '../api'
+import AuthorizationReview from '../components/AuthorizationReview'
+import SettlementGuide from '../components/SettlementGuide'
 
 interface CollectedDocument {
   is_red?: boolean
@@ -118,18 +120,23 @@ const claimStatusLabel: Record<string, string> = {
 }
 
 const typeLabels: Record<string, string> = {
-  expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
 const fieldLabels: Record<string, string> = {
   acceptance_no:'验收单号', acceptance_status:'验收结论', acceptance_on:'验收日期',
+  principal_name:'委托人', agent_name:'代理人', agent_account:'代理人收款账号',
+  authorization_company:'委托书付款单位', authorization_tax_id:'付款单位税号',
+  valid_from:'授权起始日', valid_until:'授权截止日', authority:'代理权限',
   claimant_name:'报销申请人', claim_items:'报销明细金额', claim_approved:'报销审批结论',
   payer_bank:'付款方开户行', payee_bank:'收款方开户行', billing_type:'计费类型', tax_display:'税额标记', bank_account_type:'银行户别', bank_kind:'回单业务',
   bank_service:'银行服务', payer_account:'付款账号', payee_account:'收款账号', receipt_no:'回单编号',
   transaction_status:'交易状态', currency:'币种', bank_account:'银行账号',
   settlement_status:'结算状态', claim_no:'报销单号',
   original_invoice_no: '原蓝票号码', original_invoice_code: '原蓝票代码', is_red: '红字标记',
+  accrual_voucher_no:'原计提凭证号', payer_tax_id:'付款方税号', payee_tax_id:'收款方税号',
+  tax_payment_no:'缴款序号', taxpayer_name:'纳税人名称', taxpayer_id:'纳税人识别号', tax_type:'税种',
   receipt_total:'小票原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
   invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
   issued_on: '开票日期', total_amount: '价税合计', net_amount: '未税金额',
@@ -602,6 +609,7 @@ export default function Intake() {
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
+      <SettlementGuide />
       {!!failedFiles.length && <Alert type="warning" showIcon message="上传不完整，本次暂未自动制证"
         description={`未收集：${failedFiles.join('、')}。请重新选择整组文件上传，系统会复用已收集的原件。`} />}
       {!!uploadItems.length && <Card title={`本次处理 · 待复核草稿 ${uploadItems.filter(i=>i.status==='draft').length} 组 · 需核对 ${uploadItems.filter(i=>i.status!=='draft').length} 组`}>
@@ -649,6 +657,13 @@ export default function Intake() {
               <Alert type="warning" message="检测到红票，请核对关联蓝票。部分冲销或证据不足须人工处理。"
                 action={<Button onClick={() => void previewReversal(selected.id)}>核对原凭证并预览红冲</Button>} />}
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
+            {selected.document_type === 'claim_authorization' &&
+              <AuthorizationReview key={selected.id + '-' + revision} id={selected.id} assigned={!!selected.voucher_id}
+                onComplete={async (match) => {
+                  await loadDocuments()
+                  setRevision(v => v + 1)
+                  if (match) await completeGroups([selected.id], true)
+                }} />}
             {!selected.voucher_id && !selected.expense_claim_id && (!selected.batch_id || batches.some(b => b.id === selected.batch_id && b.status === 'open')) &&
               <Button loading={rescanning} onClick={async () => {
                 setRescanning(true)

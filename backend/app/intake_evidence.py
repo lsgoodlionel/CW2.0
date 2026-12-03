@@ -5,18 +5,24 @@ from . import models
 from .intake_claim_group import claim_groups, claim_row, _attachment_issue
 from .intake_grouping import field, invoice_identity, is_red
 from .intake_settlement import settlement_groups, settlement_proposal, settlement_issue
-from .intake_fee_group import fee_groups, fee_proposal, fee_issues
+from .intake_fee_group import fee_groups, fee_proposal, fee_issues, pending_fee_groups
 from fastapi import HTTPException
 
 
 def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers):
+    from .intake_accrual import accrual_groups, accrual_proposal, accrual_issue
+    from .intake_tax_settlement import tax_groups, tax_proposal, tax_issue
     candidates = []
     for kind, groups in (("claim", claim_groups(db, pool, can_claim)),
-                         ("expense", settlement_groups(db, pool)), ("fee", fee_groups(db, pool))):
+                         ("expense", settlement_groups(db, pool)), ("fee", fee_groups(db, pool)),
+                         ("tax", tax_groups(db, pool)), ("accrual", accrual_groups(db, pool))):
         for group in groups:
             candidates.append((kind, group))
     used = Counter(d.id for _, docs in candidates for d in docs)
     related = {d.id for _, docs in candidates for d in docs}
+    for pending in pending_fee_groups(db, [d for d in pool if d.id not in related], selected-related):
+        candidates.append(("loose", pending))
+        related.update(d.id for d in pending)
     remaining = selected - related
     loose = [d for d in pool if d.id in remaining and not d.voucher_id and not d.expense_claim_id
              and (field(d, "bank_kind") == "企业银行收费" or
@@ -53,7 +59,7 @@ def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers
         elif any(receipts[key, field(d, key)] > 1 for key in ("transaction_no", "receipt_no") for d in docs):
             issues.append("交易流水或回单编号重复，请先查已关联付款")
         elif any(reverse.get(field(i, "invoice_no")) for i in invoices) or any(
-                field(d, "claim_no") and (d.document_type != "expense_claim" or
+                field(d, "claim_no") and (d.document_type not in {"expense_claim", "claim_authorization"} or
                 field(d, "claim_no") in claim_numbers) for d in docs):
             issues.append("已有报销线索，请先查报销单及付款归属，避免重复确认费用")
         elif any(other.id not in keys for i in invoices for group in peers[i.id] for other in group):
@@ -63,7 +69,7 @@ def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers
         elif kind == "loose":
             issues.extend(fee_issues(docs) or ["核对银行收费汇总发票覆盖的流水、金额及期间，勿重复入账"])
         else:
-            proposal = (fee_proposal if kind == "fee" else settlement_proposal)(db, docs)
+            proposal = {"fee": fee_proposal, "tax": tax_proposal, "accrual": accrual_proposal}.get(kind, settlement_proposal)(db, docs)
             if proposal:
                 row.update(proposal=proposal, context=proposal["business_context"], open_prefill=True)
                 if proposal["ready_to_save"] and not proposal["missing"]:
@@ -72,7 +78,7 @@ def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers
                 else:
                     issues.extend(proposal["missing"] or ["请复核账套规则和分录金额"])
             else:
-                issues.append(settlement_issue(docs) if kind == "expense" else "请核对银行收费期间及税额")
+                issues.append({"expense": settlement_issue,"tax": tax_issue,"accrual": accrual_issue}.get(kind, lambda d: "请核对银行收费期间及税额")(docs))
         yield row, docs
 
 

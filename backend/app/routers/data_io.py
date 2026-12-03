@@ -1274,7 +1274,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             mime_type=entry["mime_type"], size_bytes=len(content),
             status=entry.get("status", "needs_review"),
             document_type=entry.get("document_type", "unknown"),
-            extracted_fields=entry.get("extracted_fields") or {},
+            # 备份可恢复识别结果，但不得直接授予新账套委托代领权限。
+            extracted_fields={k: v for k, v in (entry.get("extracted_fields") or {}).items()
+                              if k != "_authorization_review"},
             warnings=entry.get("warnings") or [],
             voucher_id=voucher.id if voucher else None,
             expense_claim_id=claim.id if claim else None,

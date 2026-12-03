@@ -476,8 +476,14 @@ def extract_text_fields(text: str, source: str) -> dict:
             if upper:
                 _append_candidate(fields, "transaction_amount", upper, source, match[0],
                                   {"start": match.start(), "end": match.end()})
+    from .intake_authorization import extract_authorization
+    extract_authorization(fields, text, source)
     from .intake_settlement_fields import settlement_fields
     settlement_fields(fields, text, source)
+    from .intake_accrual import accrual_fields
+    accrual_fields(fields, text, source)
+    from .intake_tax_settlement import tax_fields
+    tax_fields(fields, text, source)
     compact_bill = "".join(text.split())
     if all(word in compact_bill for word in ("普通发票", "电信服务", "通信服务费")):
         for bill in re.finditer(r"账\s*期\s*[:：]\s*(20\d{2})[-年./]?(0[1-9]|1[0-2])月?[ \t]*(?=\n|$|收款人\s*[:：]|复核人\s*[:：])", text):
@@ -641,7 +647,7 @@ def extract_pdf_fields(path: Path) -> dict:
             elif fields[name]["value"] != item["value"]:
                 fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
-    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单"} and "total_amount" in fields:
+    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单", "委托代领授权书"} and "total_amount" in fields:
         return fields
     if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
             or ({"transaction_amount", "transaction_on"} <= fields.keys()
@@ -706,6 +712,11 @@ def _document_type(fields: dict, warnings: list) -> str:
     if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "委托代领授权书":
+        if invoice or "transaction_no" in fields or "transaction_amount" in fields:
+            warnings.append("委托书与其他原件混排，请拆分后上传")
+            return "unknown"
+        return "claim_authorization"
     if label == "费用报销单":
         if invoice:
             warnings.append("报销单和发票混排，请分开上传")

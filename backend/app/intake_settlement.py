@@ -11,6 +11,7 @@ from . import models
 from .financial_rules import PresetChart, match_approved, match_system_preset
 from .intake_account_rules import Evidence, classify
 from .intake_bank import bank_detail
+from .intake_authorization import TYPE as LETTER, authorization_issue
 from .intake_grouping import amount, business_date, field, invoice_identity, is_red, service_period
 from .tenant import get_current_tenant
 
@@ -45,8 +46,12 @@ def settlement_groups(db, pool):
     tenant = get_current_tenant()
     orders, invoices, claims = defaultdict(list), defaultdict(list), defaultdict(list)
     fuels, payments, acceptance = defaultdict(list), [], set()
+    letters = defaultdict(list)
     for d in pool:
         if d.tenant_id != tenant:
+            continue
+        if d.document_type == LETTER and field(d, "claim_no"):
+            letters[field(d, "claim_no")].append(d)
             continue
         order = field(d, "order_no")
         if d.document_type == "acceptance" and order:
@@ -88,7 +93,8 @@ def settlement_groups(db, pool):
                     raise HTTPException(409, "报销发票候选过多，请先核对报销金额及归属")
                 candidates = [d for value in items for d in fuels[value] if _period(d) in months]
                 if len(candidates) <= 98:
-                    groups.append([*candidates, claim, pay])
+                    linked = letters[field(claim, "claim_no")]
+                    groups.append([*candidates, claim, pay, *linked])
         else:
             if len(invoices[total]) > 100:
                 raise HTTPException(409, "同金额发票候选过多，请先核对账期及归属")
@@ -115,8 +121,10 @@ def settlement_issue(docs):
         return "油费报销请补审批单和对应的全部油费发票"
     if claims:
         claim = claims[0]
-        if not field(claim, "claimant_name") or field(claim, "claimant_name") != field(pay, "payee_name"):
-            return "申请人与实际收款人不一致，请核对委托代领证明、收款账户及审批记录"
+        letters = [d for d in docs if d.document_type == LETTER]
+        if letters or field(claim, "claimant_name") != field(pay, "payee_name"):
+            if issue := authorization_issue(claim, pay, letters):
+                return issue
         if field(claim, "claim_approved") != "已通过":
             return "请补齐部门和财务审批通过的报销凭证"
         expected, found = _items(claim), Counter(amount(d) for d in invoices)
@@ -182,7 +190,9 @@ def settlement_proposal(db, docs):
     invoices = [d for d in docs if d.document_type == "invoice"]
     claims = [d for d in docs if d.document_type == "expense_claim"]
     payments = [d for d in docs if d.document_type == "payment"]
-    if not invoices or len(payments) != 1 or len(claims) > 1 or len(docs) != len(invoices)+len(claims)+1:
+    letters = [d for d in docs if d.document_type == LETTER]
+    if (not invoices or len(payments) != 1 or len(claims) > 1 or len(letters) > 1
+            or (letters and not claims) or len(docs) != len(invoices)+len(claims)+len(letters)+1):
         return None
     pay = payments[0]
     day = business_date(pay)
@@ -248,7 +258,8 @@ def settlement_proposal(db, docs):
             return None
         claim = claims[0]
         if (not field(claim, "claim_no") or field(claim, "claim_approved") != "已通过"
-                or field(claim, "claimant_name") != field(pay, "payee_name")
+                or (letters and authorization_issue(claim, pay, letters, company))
+                or (not letters and field(claim, "claimant_name") != field(pay, "payee_name"))
                 or field(claim, "attachment_type") != "费用报销单" or "油费" not in field(claim, "description")
                 or service_period(claim) != period or amount(claim) != total
                 or _items(claim) != Counter(amount(d) for d in invoices)
@@ -320,6 +331,8 @@ def settlement_proposal(db, docs):
     if not detail:
         return None
     summary = f"{period} {purpose}（{'报销已付款，复核垫付及前期计提' if reimbursement else '付款，复核费用化及所属期'}）"
+    if letters:
+        summary += " · 已人工核对代领授权"
     entries = [dict(summary=f"{summary} · 发票 #{d.id}", account_id=expense.id, sub_account=detail,
                     debit=str(amount(d)), credit="0") for d in invoices]
     bank_name = bank_detail(db, pay, company, bank)

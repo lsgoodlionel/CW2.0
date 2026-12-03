@@ -16,6 +16,8 @@ from .auth_mw import current_user
 from .config import is_saas, settings
 from .database import get_db
 from .intake_models import IntakeBatch, IntakeDocument
+from .intake_authorization import MARKER as AUTHORIZATION_MARKER, TYPE as AUTHORIZATION_TYPE
+from .intake_authorization_router import router as authorization_router
 from .intake_service import ingest
 from .intake_grouping import is_red, group_documents
 from .intake_matching import find_target_candidates
@@ -28,12 +30,13 @@ from .intake_batch import create_batch, add_document, finish_batch, run_grouping
 from .intake_llm import suggest_account
 from .intake_feedback import FeedbackReviewIn, review_model_suggestion
 from .intake_guard import review_voucher
-from .intake_guard import IntakePostingReview
+from .intake_guard import IntakePostingReview, WRITE_OFF_MARKER, WRITE_OFF_NOTE, write_off_stamp
 from . import models
 from .schemas import VoucherCreate
 from .tenant import get_current_tenant, tenant_get
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
+router.include_router(authorization_router)
 
 
 class DocumentSelection(BaseModel):
@@ -100,10 +103,14 @@ def _document(db: Session, document_id: int) -> IntakeDocument:
 
 
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
+    visible = {k: v for k, v in (document.extracted_fields or {}).items()
+               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER)}
+    if isinstance(visible.get("agent_account"), dict):
+        visible["agent_account"] = {"value": "****" + str(visible["agent_account"].get("value", ""))[-4:]}
     return {
         "id": document.id, "status": document.status,
         "is_red": is_red(document), "document_type": document.document_type, "original_name": document.original_name,
-        "extracted_fields": document.extracted_fields, "warnings": document.warnings,
+        "extracted_fields": visible, "warnings": document.warnings,
         "duplicate": duplicate, "voucher_id": document.voucher_id,
         "expense_claim_id": document.expense_claim_id,
         "batch_id": document.batch_id,
@@ -216,6 +223,7 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
     if not incoming:
         raise HTTPException(422, "未识别到新字段，保留原结果")
     fields = deepcopy(doc.extracted_fields)
+    fields.pop(AUTHORIZATION_MARKER, None)
     for key, item in incoming.items():
         if key not in fields:
             fields[key] = item
@@ -338,6 +346,10 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
     if not proposal["ready_to_save"]:
         raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
                                   "missing": proposal["missing"]})
+    if proposal.get("origin_voucher_id") is not None:
+        from .intake_reconcile import verify_sources
+        verify_sources(documents)
+        return {**_save_reconciled_draft(db, payload.document_ids, proposal), "warnings": proposal["warnings"]}
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
                             customer_id=proposal["customer_id"], status="draft",
                             entries=proposal["entries"])
@@ -458,10 +470,47 @@ def _save_reconciled_draft(db, ids, proposal):
         raise HTTPException(409, "原件或分录尚需核对")
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
         customer_id=proposal["customer_id"], status="draft", entries=proposal["entries"])
-    return {"voucher_id": create_draft(db, ids, voucher).id, "status": "draft"}
+    origin_id = proposal.get("origin_voucher_id")
+    if origin_id is None:
+        return {"voucher_id": create_draft(db, ids, voucher).id, "status": "draft"}
+    # 锁定整张原凭证。保存草稿及其核销关联同成同败，不允许按余额推测或二次核销。
+    tenant = _tenant_id()
+    connection = db.connection()
+    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    origin = db.scalar(select(models.Voucher).where(
+        models.Voucher.tenant_id == tenant, models.Voucher.id == origin_id
+    ).with_for_update().execution_options(populate_existing=True))
+    entry = db.scalar(select(models.VoucherEntry).where(
+        models.VoucherEntry.tenant_id == tenant, models.VoucherEntry.voucher_id == origin_id,
+        models.VoucherEntry.id == proposal.get("source_entry_id")
+    ).with_for_update().execution_options(populate_existing=True))
+    if (not origin or origin.status != "posted" or origin.voucher_date > voucher.voucher_date or not entry
+            or origin.total_credit != origin.total_debit or origin.total_credit != entry.credit + entry.debit
+            or sum(line.debit for line in voucher.entries) != origin.total_credit
+            or not any(line.account_id == entry.account_id and line.sub_account == entry.sub_account
+                       and line.debit == entry.credit and line.credit == entry.debit for line in voucher.entries)):
+        raise HTTPException(409, "原凭证或核销分录已改变，请重新核对原期明细及金额")
+    link = models.VoucherLink
+    if db.scalar(select(link.id).where(link.tenant_id == tenant,
+                 link.relation_type.in_(("write_off", "reversal")),
+                 (link.source_id == origin_id) | (link.target_id == origin_id)).limit(1)):
+        raise HTTPException(409, "原凭证已有核销或冲销关联，请查原业务")
+    with Session(bind=connection, join_transaction_mode="create_savepoint") as work:
+        saved_id = create_draft(work, ids, voucher).id
+    stamp = write_off_stamp(origin, entry)
+    for doc in _load_documents(db, ids):
+        doc.extracted_fields = {**doc.extracted_fields, WRITE_OFF_MARKER: stamp}
+    db.add(link(tenant_id=tenant, source_id=saved_id, target_id=origin_id,
+                relation_type="write_off", note=WRITE_OFF_NOTE))
+    db.commit()
+    db.expire_all()
+    return {"voucher_id": saved_id, "status": "draft", "origin_voucher_id": origin_id}
 
 
 def _review_step(row, docs):
+    if any(doc.document_type == AUTHORIZATION_TYPE for doc in docs):
+        return "打开委托书核对签名或盖章、范围、报销单号、金额、期限和代理人账号，由报销审批人员核验后重新匹配。"
     if row["action"] == "claim":
         return "已匹配报销单。请在归属核对中确认补到报销单，避免另做费用凭证。"
     issues = "；".join(row["issues"])
@@ -559,9 +608,14 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         rows = reconcile(db, tenant, pending, can_claim)
     by_id = {doc.id: doc for doc in docs}
     used = Counter(key for row in rows for key in row["document_ids"])
+    origins = Counter((r.get("proposal") or {}).get("origin_voucher_id") for r in rows)
     multi = len(items) + len(rows) > 1
     for row in rows:
         keys = row["document_ids"]
+        origin_id = (row.get("proposal") or {}).get("origin_voucher_id")
+        if origin_id and origins[origin_id] > 1:
+            items.append(dict(status="review", document_ids=keys, issues=["多组业务对应同一原凭证，请核对核销归属"]))
+            continue
         if (not selected.intersection(keys) or not set(keys) <= by_id.keys() or len(keys) > 100):
             items.append(dict(status="review", document_ids=keys, issues=["归组范围已变化或过大，请重新核对"]))
             continue
@@ -585,3 +639,21 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
     count = sum(item["status"] == "draft" for item in items)
     return {"status": "batch" if count else "review", "items": items, "document_ids": ids,
             "draft_count": count, "review_count": len(items) - count}
+
+
+@router.get('/settlement-catalog')
+def settlement_catalog(db: Session = Depends(get_db), user=Depends(current_user)):
+    from .settlement_catalog import catalog
+    _guard(user, 'view')
+    return catalog(db, _tenant_id())
+
+
+from .settlement_allocation import AllocationPreview
+
+
+@router.post('/allocation-preview')
+def allocation_preview(payload: AllocationPreview, user=Depends(current_user)):
+    from .settlement_allocation import allocate
+    _guard(user, 'view')
+    _tenant_id()
+    return allocate(payload)

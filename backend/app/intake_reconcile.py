@@ -262,7 +262,7 @@ def reconcile(db, tenant, ids, can_claim):
         if len(output) >= 100:
             raise HTTPException(409, "关联候选超过 100 组，请缩小选择范围")
         covered.update(row["document_ids"])
-        if row["action"] == "draft":
+        if row["action"] == "draft" and not row.get("proposal", {}).get("origin_voucher_id"):
             for member in members:
                 if later_evidence(row, member, pool):
                     row.pop("proposal", None)
@@ -471,8 +471,11 @@ def reconcile(db, tenant, ids, can_claim):
                 "contract": "请核对合同号和履约期间，补传发票、验收或付款材料",
                 "unknown": "未识别单据类型，请补传清晰原件或手动指定用途",
             }
-            row["issues"].append("请核对原件及已有归属" if blocked else guide.get(doc.document_type,
-                payment_gap(doc)))
+            if doc.document_type == "claim_authorization" and not doc.voucher_id:
+                row["issues"].append("请补齐同报销单号的费用审批单、发票和银行回单，并由报销审批人员核验委托原件")
+            else:
+                row["issues"].append("请核对原件及已有归属" if blocked else guide.get(doc.document_type,
+                    payment_gap(doc)))
         _seal_action(row, [doc])
         output.append(row)
     return output
