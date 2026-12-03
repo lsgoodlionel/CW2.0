@@ -106,6 +106,10 @@ def preview(db,user,payload):
         proposal=dict(entries=[],ready_to_save=False,missing=[],note=f'仅补原凭证 {voucher.voucher_no} 附件，不改分录',target_voucher_id=target)
     else:
         proposal=proposal_for(db,docs,payload.reason,confirmed=True)
+        from .intake_perspective import group_perspective
+        perspective=group_perspective(db,docs)
+        if perspective['blocking']:
+            proposal={**proposal,'ready_to_save':False,'missing':list(dict.fromkeys(proposal['missing']+perspective['issues']))}
         action='draft' if proposal['ready_to_save'] and not proposal['missing'] else 'related'
     entries=[]
     for line in proposal['entries']:

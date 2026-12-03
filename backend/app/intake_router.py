@@ -329,6 +329,13 @@ def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get
     return result
 
 
+@router.post("/groups/perspective")
+def perspective_preview(payload: DocumentSelection, db: Session = Depends(get_db), user=Depends(current_user)):
+    _guard(user, "view")
+    from .intake_perspective import group_perspective
+    return group_perspective(db, _load_documents(db, payload.document_ids))
+
+
 @router.post("/groups/auto-draft", status_code=201)
 def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
                       user=Depends(current_user)):
@@ -469,6 +476,8 @@ def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user
 
 
 def _save_reconciled_draft(db, ids, proposal):
+    from .intake_perspective import assert_identity
+    assert_identity(db, _load_documents(db, ids))
     if not proposal["ready_to_save"] or proposal["missing"]:
         raise HTTPException(409, "原件或分录尚需核对")
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
@@ -545,6 +554,10 @@ def _finish_group(db, row, members, selected, include_related, overlap):
 
     keys = row["document_ids"]
     issues = list(row["issues"])
+    from .intake_perspective import group_perspective
+    perspective = group_perspective(db, members)
+    if perspective["blocking"]:
+        issues.extend(perspective["issues"])
     readonly = {"status": "review", "document_ids": keys, "issues": issues,
                 "evidence": row["evidence"], "next_step": _review_step(row, members),
                 "prior_voucher_ids": row.get("prior_voucher_ids", [])}

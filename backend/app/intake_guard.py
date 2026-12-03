@@ -175,12 +175,15 @@ def _write_off_snapshot(db, voucher, documents, source):
 
 def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDocument],
                  payload: schemas.VoucherCreate | None = None) -> str:
+    from .intake_perspective import assert_identity, VERSION
+    assert_identity(db, documents)
     from .intake_authorization import check_voucher_authority
     check_voucher_authority(db, voucher, documents, payload)
     from .intake_split import check_split_voucher
     check_split_voucher(db, voucher, documents, payload)
     source = payload or voucher
     data = {
+        "identity_rule_version": VERSION,
         "voucher_no": source.voucher_no or voucher.voucher_no,
         "voucher_date": source.voucher_date.isoformat(),
         "note": source.note,
@@ -194,6 +197,8 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
                       for document in documents],
         "attachments": [],
     }
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == voucher.tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    data["company_identity"] = (company.name, company.tax_number, company.accounting_standard) if company else None
     attachments = db.scalars(select(models.Attachment).where(
         models.Attachment.tenant_id == voucher.tenant_id,
         models.Attachment.voucher_id == voucher.id).order_by(models.Attachment.id)).all()

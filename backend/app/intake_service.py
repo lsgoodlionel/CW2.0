@@ -258,15 +258,21 @@ def extract_xml_fields(content: bytes) -> dict:
         "transaction_amount": ("transactionamount", "transaction_amount"),
         "payer_name": ("payername", "payer_name"),
         "payee_name": ("payeename", "payee_name"),
+        "payer_tax_id": ("payertaxid", "payer_tax_id"),
+        "payee_tax_id": ("payeetaxid", "payee_tax_id"),
+        "principal_name": ("principalname", "principal_name"),
+        "principal_tax_id": ("principaltaxid", "principal_tax_id"),
+        "agent_name": ("agentname", "agent_name"),
+        "agent_tax_id": ("agenttaxid", "agent_tax_id"),
         "issued_on": ("kprq", "issuedate", "issue_date", "invoicedate"),
         "total_amount": ("jshj", "totalamount", "total_amount", "amountwithtax"),
         "net_amount": ("hjje", "netamount", "amountwithouttax", "amountnotax"),
         "tax_amount": ("se", "taxamount", "tax_amount", "totaltax"),
         "tax_rate": ("sl", "taxrate", "tax_rate"),
-        "seller_tax_id": ("xfsh", "xfnsrsbh", "sellertaxid", "seller_tax_id"),
-        "buyer_tax_id": ("gfsh", "gfnsrsbh", "buyertaxid", "buyer_tax_id"),
-        "seller_name": ("xfmc", "sellername", "seller_name"),
-        "buyer_name": ("gfmc", "buyername", "buyer_name"),
+        "seller_tax_id": ("xfsh", "xfnsrsbh", "sellertaxid", "seller_tax_id", "suppliertaxid", "lessortaxid"),
+        "buyer_tax_id": ("gfsh", "gfnsrsbh", "buyertaxid", "buyer_tax_id", "purchasertaxid", "lesseetaxid"),
+        "seller_name": ("xfmc", "sellername", "seller_name", "suppliername", "lessorname"),
+        "buyer_name": ("gfmc", "buyername", "buyer_name", "purchasername", "lesseename"),
         "description": ("spmc", "xmmc", "projectname", "itemname", "goodsname"),
         "service_period": ("fwsq", "serviceperiod", "service_period"),
     }
@@ -361,6 +367,12 @@ def extract_text_fields(text: str, source: str) -> dict:
         "ticket_no": r"电子客票号(?:码)?" + number,
         "payer_name": r"付款(?:人|方|单位)(?:名称|户名)?" + line,
         "payee_name": r"收款(?:人|方|单位)(?:名称|户名)?" + line,
+        "payer_tax_id": r"付款(?:人|方|单位)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
+        "payee_tax_id": r"收款(?:人|方|单位)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
+        "principal_name": r"委托(?:方|人)(?:名称)?" + line,
+        "principal_tax_id": r"委托(?:方|人)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
+        "agent_name": r"受托(?:方|人)(?:名称)?" + line,
+        "agent_tax_id": r"受托(?:方|人)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
         "merchant": r"(?:商户名称|商家名称|酒店名称)" + line,
         "occurred_on": r"(?:乘车日期|乘机日期|出发日期|入住日期)\s*[:：]?\s*" + day,
         "transaction_amount": rf"交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
@@ -382,7 +394,7 @@ def extract_text_fields(text: str, source: str) -> dict:
         ("航空行程单", r"航空运输电子客票行程单"),
         ("验收入库", r"采购验收单|采购入库单|入库验收单"),
         ("订单", r"订单详情|订单确认单|预订确认单"),
-        ("合同", r"(?:采购|销售|服务|租赁|劳动|买卖)合同"),
+        ("合同", r"(?:采购|销售|服务|租赁|劳动|买卖|委托代理|委托|代理)合同"),
     ):
         positions = [i for i, ch in enumerate(heading) if not ch.isspace()]
         match = re.search(title, "".join(heading[i] for i in positions))
@@ -449,8 +461,16 @@ def extract_text_fields(text: str, source: str) -> dict:
             elif label in {"支付记录", "订单"}:
                 patterns["total_amount"] = r"(?:订单总额|实付金额|支付金额)\s*[:：]?\s*" + money
             if label in {"合同", "订单"}:
-                patterns["buyer_name"] = r"(?:采购方|购买方|买方|购方)(?:名称)?" + line
-                patterns["seller_name"] = r"(?:销售方|卖方|销方|供应商)(?:名称)?" + line
+                # 只采用明确经济角色；甲方/乙方本身不能说明谁采购、供货或代理。
+                # 出租/承租仅表示合同角色，不证明租金费用化或履约完成。
+                roles = {"buyer": r"(?:采购方|购买方|买方|购方|承租方|承租人)",
+                         "seller": r"(?:销售方|卖方|销方|供应商|供货方|供方|出租方|出租人)",
+                         "principal": r"委托(?:方|人)", "agent": r"受托(?:方|人)"}
+                for role, expression in roles.items():
+                    qualifier = r"(?:[（(][甲乙丙丁]方[）)])?"
+                    patterns[role + "_name"] = expression + qualifier + r"(?:名称)?" + line
+                    patterns[role + "_tax_id"] = (expression + qualifier +
+                        r"(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])")
                 patterns["occurred_on"] = r"(?:领用日期|业务日期|付款日期)\s*[:：]?\s*" + day
             break
     blue = r"(?:原(?:蓝字|蓝色)?|对应(?:蓝字|蓝色)?|蓝字|蓝色|被冲红)\s*(?:数电|电子)?发票"

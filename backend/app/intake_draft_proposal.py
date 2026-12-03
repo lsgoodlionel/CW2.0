@@ -62,6 +62,11 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
               "entries": [], "matched_rule": None, "account_candidate": None,
               "business_context": context, "warnings": warnings,
               "missing": [], "ready_to_save": False}
+    from .intake_perspective import group_perspective
+    result["perspective"] = group_perspective(db, documents)
+    if result["perspective"]["blocking"]:
+        result["missing"].extend(result["perspective"]["issues"])
+        return result
     tax_choices = tax_choices or {}
     if (set(tax_choices) - {doc.id for doc in invoices}
             or (gross_expense_confirmed and (len(invoices) != 1 or tax_choices))):
@@ -169,6 +174,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             # 原件未成组时仅取发票字段，不借用其它材料的日期或付款事实。
             partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed, tax_choices, confirmed_date, allow_model=allow_model)
             partial["document_ids"] = document_ids
+            partial["perspective"] = result["perspective"]
             partial["missing"].insert(0, "原件没有形成唯一证据组，请拆分或核对归属")
             partial["warnings"] = list(dict.fromkeys(warnings + partial["warnings"]))
             partial["ready_to_save"] = False
@@ -221,15 +227,11 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     party_tax = field(invoice, "seller_tax_id" if evidence.role == "buyer" else "buyer_tax_id")
     bank_side = bank.bank_side if bank else None
     if payment_only and not bank:
-        payer, payee = field(invoice, "payer_name"), field(invoice, "payee_name")
-        ours = company.name.strip() if company else ""
-        party_tax = ""
-        party_name = field(invoice, "merchant")
-        if ours and payer and payee and payer != payee:
-            if ours == payer:
-                party_name, bank_side = payee, "credit"
-            elif ours == payee:
-                party_name, bank_side = payer, "debit"
+        from .intake_perspective import document_perspective
+        perspective = document_perspective(invoice, company.name if company else "", company.tax_number if company else "")
+        party_name = perspective["counterparty_name"] or field(invoice, "merchant")
+        party_tax = perspective["counterparty_tax_id"]
+        bank_side = {"in":"debit", "out":"credit"}.get(perspective["cash_direction"])
         if not bank_side:
             result["missing"].append("回单收付款主体或方向待核对")
     customers = db.scalars(select(models.Customer).where(
@@ -304,10 +306,15 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             result["missing"].append("回单与发票金额未一对一匹配")
         if evidence.event in {"unpaid", "inventory_received_unpaid"}:
             result["missing"].append("回单与未付款事实冲突")
+        if evidence.role == "seller" and company:
+            from .intake_perspective import document_perspective, same_party
+            receipt = document_perspective(payments[0], company.name, company.tax_number)
+            if receipt["cash_direction"] != "in" or not same_party(invoice,"buyer",payments[0],"payer"):
+                result["missing"].append("销方收入所附回单须为本企业向同一客户收款；退款或第三方结算请使用专项流程")
         if evidence.role == "buyer" and company and evidence.event in {"payment_confirmed", "inventory_received_paid"}:
-            payer = field(payments[0], "payer_name")
-            payee = field(payments[0], "payee_name")
-            if (payer and payer != company.name.strip()) or (payee and payee != party_name):
+            from .intake_perspective import document_perspective, same_party
+            receipt = document_perspective(payments[0],company.name,company.tax_number)
+            if receipt["cash_direction"] != "out" or not same_party(invoice,"seller",payments[0],"payee"):
                 result["missing"].append("回单主体与购销方不一致")
     if rule is None:
         result["missing"].append("没有唯一适配的已批准或系统分录规则")

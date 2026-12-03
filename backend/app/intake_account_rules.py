@@ -75,22 +75,8 @@ def _tax_number(value: str) -> str:
 
 
 def _role(document: IntakeDocument, company_name: str, company_tax_id: str) -> str:
-    seller_tax = _tax_number(_field(document, "seller_tax_id"))
-    buyer_tax = _tax_number(_field(document, "buyer_tax_id"))
-    company_tax = _tax_number(company_tax_id)
-    seller_name = _field(document, "seller_name")
-    buyer_name = _field(document, "buyer_name")
-    seller = bool(company_tax and seller_tax == company_tax)
-    buyer = bool(company_tax and buyer_tax == company_tax)
-    if company_name and ((seller and buyer_name == company_name)
-                         or (buyer and seller_name == company_name)):
-        return "unknown"
-    if not (seller or buyer) and not (seller_tax or buyer_tax) and company_name:
-        seller = bool(seller_name and seller_name == company_name)
-        buyer = bool(buyer_name and buyer_name == company_name)
-    if seller == buyer:
-        return "unknown"
-    return "seller" if seller else "buyer"
+    from .intake_perspective import trade_role
+    return trade_role(document, company_name, company_tax_id)
 
 
 # 通用票面只证明消费种类，需要经办人选择用途才能进入对应报销规则。
@@ -142,6 +128,10 @@ def classify(document: IntakeDocument, company_name: str = "",
                     if any("".join(keyword.lower().split()) in compacted for keyword in keywords))
     role = _role(document, company_name, company_tax_id)
     event = _event(business_context)
+    from .intake_perspective import document_perspective
+    perspective = document_perspective(document, company_name, company_tax_id)
+    if perspective["blocking"]:
+        return Evidence(role, event, signals, tuple(perspective["issues"]), True)
     if event == "bank_interest_received":
         # 银行回单与人工确认的业务事实须同时具备；不从票面或利息字样自动认定收入。
         if document.document_type != "payment":

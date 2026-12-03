@@ -93,6 +93,8 @@ def create_draft(db: Session, document_ids: list[int],
                 return voucher
         raise HTTPException(409, "收集文件已有归属，请刷新后核对")
 
+    from .intake_perspective import assert_identity
+    assert_identity(db, documents)
     _validate_accounts(db, payload)
     _validate_customer(db, payload.customer_id)
     account_ids = {entry.account_id for entry in payload.entries}
