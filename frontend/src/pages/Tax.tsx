@@ -619,7 +619,7 @@ function keepOverride(r: OverrideRow) {
 }
 
 function fromBook(table: PrefillTable, ln: string) {
-  return table === 'A105000' ? ln === '15' : table === 'A105060' ? ln === '1'
+  return table === 'A105000' ? ['15','20'].includes(ln) : table === 'A105060' ? ln === '1'
     : ['1', '3', '4', '7', '8', '9', '10', '11'].includes(ln)
 }
 
@@ -628,6 +628,7 @@ function inputHelp(table: PrefillTable, r: OverrideRow) {
   if (r.change === 'reset') return '保存后重新取数。'
   if (!fromBook(table, r.line_no)) return origin + (table === 'A105060' && r.line_no === '2'
     ? '默认 0.15，按所属年度及行业核对资格和比例。' : '默认零，核对明细账及上年度申报记录。')
+  if(table === 'A105000' && r.line_no === '20') return origin + '按本年已过账营业外支出中税收滞纳金明细正净额取数，剔除结转。税收滞纳金不得税前扣除，全额调增。加收利息、退款及其他口径请另核。'
   return origin + '默认按本年已过账销售、管理费用中可匹配明细名称的借贷净额取正数。检查其他科目和未分类明细。' + {
     A105000: '扣除额暂取账载的60%与收入基数的5‰中较小值，差额调增。基数取营业收入加本表第2行调增，最低为零。核对业务用途、视同销售及重复计入。',
     A105050: '仅预填账载，其他栏默认零，暂全额调增。按工资表、支付凭证、结转台账及适用限额填写实际发生与税收金额。',

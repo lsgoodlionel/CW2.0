@@ -4,6 +4,8 @@ import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { http, Account } from '../api'
 import AuthorizationReview from '../components/AuthorizationReview'
+import SettlementOperationsReview from '../components/SettlementOperationsReview'
+import ExpenseSplitReview from '../components/ExpenseSplitReview'
 import SettlementGuide from '../components/SettlementGuide'
 
 interface CollectedDocument {
@@ -120,13 +122,22 @@ const claimStatusLabel: Record<string, string> = {
 }
 
 const typeLabels: Record<string, string> = {
+  expense_split:'费用分割单', split_settlement:'分割结算确认单',
   claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
 const fieldLabels: Record<string, string> = {
+  tax_items:'缴款明细',tax_includes_late_fee:'回单含税收滞纳金',
+  settlement_origin:'原往来凭证号',settlement_line:'原分录行号',settlement_kind:'结算方式',difference_type:'差额性质',
+
   acceptance_no:'验收单号', acceptance_status:'验收结论', acceptance_on:'验收日期',
-  principal_name:'委托人', agent_name:'代理人', agent_account:'代理人收款账号',
+  split_no:'分割单号', split_issuer:'开具方', split_issuer_tax:'开具方税号',
+  split_receiver:'受益方', split_receiver_tax:'受益方税号', split_invoice:'原发票号码',
+  split_seller_tax:'原票销方税号', split_gross:'原票价税合计', issuer_share:'开具方承担金额',
+  split_purpose:'费用项目', split_basis:'分摊依据', split_units:'分摊总量', receiver_units:'受益方用量',
+  split_approval:'审批结论', split_status:'分割结算状态', split_date:'确认日期', split_agreed:'双方确认',
+  split_warning:'分割资料异常', principal_name:'委托人', agent_name:'代理人', agent_account:'代理人收款账号',
   authorization_company:'委托书付款单位', authorization_tax_id:'付款单位税号',
   valid_from:'授权起始日', valid_until:'授权截止日', authority:'代理权限',
   claimant_name:'报销申请人', claim_items:'报销明细金额', claim_approved:'报销审批结论',
@@ -657,6 +668,17 @@ export default function Intake() {
               <Alert type="warning" message="检测到红票，请核对关联蓝票。部分冲销或证据不足须人工处理。"
                 action={<Button onClick={() => void previewReversal(selected.id)}>核对原凭证并预览红冲</Button>} />}
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
+            {!selected.voucher_id && !selected.expense_claim_id && !selected.is_red &&
+              (selected.document_type === 'payment' || selected.document_type === 'invoice') &&
+              <SettlementOperationsReview key={selected.id + '-' + revision} id={selected.id} invoice={selected.document_type === 'invoice'}
+                selectedIds={selectedIds} disabled={processing} />}
+            {selected.document_type === 'expense_split' &&
+              <ExpenseSplitReview key={selected.id + '-' + revision} id={selected.id} assigned={!!selected.voucher_id}
+                preview={previewDocument} onComplete={async ids => {
+                  await loadDocuments()
+                  setRevision(v => v + 1)
+                  if (ids.length) await completeGroups(ids, true)
+                }} />}
             {selected.document_type === 'claim_authorization' &&
               <AuthorizationReview key={selected.id + '-' + revision} id={selected.id} assigned={!!selected.voucher_id}
                 onComplete={async (match) => {
@@ -714,7 +736,7 @@ export default function Intake() {
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}
-              renderItem={([name, value]) => <List.Item><strong style={{ minWidth: 145 }}>{fieldLabels[name] || name}</strong>{fieldText(value)}</List.Item>} />
+              renderItem={([name, value]) => <List.Item><strong style={{ minWidth: 145 }}>{name === 'total_amount' && selected.document_type === 'expense_split' ? '本企业承担金额' : fieldLabels[name] || name}</strong>{fieldText(value)}</List.Item>} />
             {selected.voucher_id && <Button href={`/vouchers/${selected.voucher_id}`}>查看关联凭证</Button>}
             {selected.expense_claim_id && <Button onClick={() => navigate('/expense')}>前往费用报销（#{selected.expense_claim_id}）</Button>}
           </Space> : <Empty description="选择左侧文件查看识别结果" />}
