@@ -39,7 +39,7 @@ class PresetChart:
         if code not in CW_CHART:
             return None, "未知模板科目"
         expected, category, direction = CW_CHART[code]
-        names = (expected, "其他业务成本") if code == "6402" else (expected,)
+        names = tuple({n for (n, c), key in reports_cn._REPORT_KEYS.items() if c == category and key == code} | {expected})
         candidates = [p for n in names for p in self.by_name_category.get((n, category), ())]
         if len(candidates) > 1:
             return None, "同名同类父科目不唯一"
@@ -704,3 +704,20 @@ def document_preview(payload: DocumentPreviewIn, request: Request, db: Session =
                        "account_name": account_by_code[line["account_code"]].name,
                        "amount": None, "requires_manual_review": True} for line in chosen.lines],
             "warnings": list(evidence.warnings) + ["各行金额、税务和结算证据须人工核对，预览不会创建或过账凭证"]}
+
+
+class AccountMigrationIn(BaseModel):
+    token: str = Field(min_length=64, max_length=64)
+    account_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+@router.get('/account-migration', dependencies=[Depends(_admin)])
+def account_migration_preview(db: Session = Depends(get_db)):
+    from .account_migration import preview
+    return preview(db, _tenant())
+
+
+@router.post('/account-migration', dependencies=[Depends(_admin)])
+def account_migration_apply(payload: AccountMigrationIn, db: Session = Depends(get_db)):
+    from .account_migration import apply
+    return apply(db, _tenant(), payload.token, payload.account_ids)

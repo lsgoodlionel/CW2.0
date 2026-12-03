@@ -291,7 +291,7 @@ def settlement_proposal(db, docs):
         approved = match_approved(db, Evidence("buyer", "payment_confirmed", (purpose,), ()))
         if approved and (len(approved.lines) != 2 or
                          {(x["side"], x["account_code"]) for x in approved.lines}
-                         != {("debit", "6602"), ("credit", "1002")} or
+                         != {("debit", PresetChart(db).parent("6602")[0].code), ("credit", PresetChart(db).parent("1002")[0].code)} or
                          any(x.get("amount_basis") != "gross" for x in approved.lines)):
             return None
     rule = approved or _standard_rule(db, company, purpose, "reimbursement" if reimbursement else "payment_confirmed",
@@ -308,7 +308,7 @@ def settlement_proposal(db, docs):
                 "车辆租赁": ("车辆租赁费", "租赁费"), "服务器租赁": ("服务器租赁费", "租赁费")}
     detail = ""
     explicit = {x["side"]: x.get("sub_account_name", "") for x in approved.lines} if approved else {}
-    if approved and (expense.code != "6602" or bank.code != "1002"):
+    if approved and (expense.name != "管理费用" or bank.name != "银行存款"):
         return None
     for label in ([explicit["debit"]] if explicit.get("debit") else expected[purpose]):
         options = chart.details.get((expense.id, label), [])

@@ -35,6 +35,19 @@ export default function FinancialRules() {
   const setActiveTab = (tab:string) => update({tab})
   const pagination = (name:string, pageSize:number, count=Infinity) => ({pageSize, showSizeChanger:false,
     current:Math.min(Math.max(1,Math.ceil(count/pageSize)),Math.max(1, Math.floor(Number(param(name))) || 1)), onChange:(n:number) => update({[name]:String(n)},true)})
+  const [migrationPlan, setMigrationPlan] = useState<{token:string;rows:{id:number;old_code:string;old_name:string;code:string;name:string;blocked:boolean;reason:string}[]}|null>(null)
+  const [migrationIds,setMigrationIds] = useState<number[]>([])
+  const prepareMigration = async () => {
+    try { const {data}=await http.get('/financial-rules/account-migration'); setMigrationPlan(data); setMigrationIds(data.rows.filter((r:{blocked:boolean})=>!r.blocked).map((r:{id:number})=>r.id)) }
+    catch { message.error('迁移预览读取失败，请核对企业准则') }
+  }
+  const applyMigration = async () => {
+    if (!migrationPlan) return
+    setSaving(true)
+    try { await http.post('/financial-rules/account-migration',{token:migrationPlan.token,account_ids:migrationIds});setMigrationPlan(null);reload();message.success('科目及规则编码已同步，请复核报表和账簿') }
+    catch(e:any) { message.error(e.response?.data?.detail || '迁移失败，请刷新预览') }
+    finally {setSaving(false)}
+  }
   const [revision, setRevision] = useState(0)
   const reload = () => setRevision(v => v + 1)
   const [rules, setRules] = useState<Rule[]>([])
@@ -201,6 +214,12 @@ export default function FinancialRules() {
       <Card title="准则科目目录与旧账迁移预览">
         <Select value={accountStandard} style={{ width: 200, marginBottom: 12 }} options={[{ value: 'small', label: '小企业会计准则' }, { value: 'enterprise', label: '企业会计准则' }]}
           onChange={v => update({standard:v,mp:''},true)} />
+        <Button type="primary" onClick={prepareMigration}>按企业准则调整官方编号</Button>
+        <Modal title="核对官方科目调整" open={!!migrationPlan} onCancel={()=>setMigrationPlan(null)} onOk={applyMigration} confirmLoading={saving} okButtonProps={{disabled:!migrationIds.length}} okText="调整所选科目">
+          <p>默认选择全部可确定对应关系的科目，也可逐项选择。保留科目ID、明细编号和历史凭证关联，同步账套规则及模型反馈编码。目标编号占用时须同时选择关联科目。同码异义且无法确定含义的科目须先核对。</p>
+          <Table rowKey="id" size="small" dataSource={migrationPlan?.rows} rowSelection={{getCheckboxProps:r=>({disabled:r.blocked}),selectedRowKeys:migrationIds,onChange:keys=>setMigrationIds(keys as number[])}} columns={[
+            {title:'原编号',dataIndex:'old_code'},{title:'原名称',dataIndex:'old_name'},{title:'官方编号',dataIndex:'code'},{title:'官方名称',dataIndex:'name'},{title:'依据',dataIndex:'reason'}]} />
+        </Modal>
         <Button onClick={() => update({industry:'',standard:'',filter:'1',mp:''},true)}>跟随企业设置</Button>
         <Button style={{ marginLeft: 8, marginBottom: 12 }} onClick={downloadMigrationPreview} disabled={!migrationReady || migrationError}>导出只读迁移预览</Button>
         {migrationError && <Alert type="error" message="迁移对照读取失败，请重新读取" action={<Button onClick={reload}>重试</Button>}/>}
