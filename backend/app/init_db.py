@@ -259,14 +259,19 @@ def _relax_attachment_voucher(bind, inspector) -> None:
 
 
 def _seed_accounts(db) -> None:
-    existing = db.execute(select(models.Account.code, models.Account.name, models.Account.category)).all()
-    codes = {row.code for row in existing}
-    names = {(row.name, row.category) for row in existing}
+    """只初始化当前租户的空科目表，已有账套的科目由显式迁移/设置维护。
+
+    不能将旧种子差集当成升级迁移：用户可能已改名、按准则改号、停用或删除。
+    例如6402“其他业务支出”迁移后，按旧code/name补差会把旧科目重新加入。
+    """
+    from .tenant import get_current_tenant
+    from .config import DEFAULT_TENANT_ID
+    tenant = get_current_tenant() or DEFAULT_TENANT_ID
+    if db.scalar(select(models.Account.id).where(models.Account.tenant_id == tenant).limit(1)) is not None:
+        return
     for code, name, category, direction in ACCOUNTS:
-        if code in codes or (name, category) in names:
-            continue
         db.add(models.Account(
-            code=code, name=name, category=category,
+            tenant_id=tenant, code=code, name=name, category=category,
             direction=direction, is_active=True,
         ))
 
