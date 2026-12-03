@@ -5,7 +5,7 @@ from .financial_rules import FinancialRulePreset
 
 SOURCE = "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。"
 SOURCE_ENTERPRISE = "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。"
-PACK_VERSION = "2026.12.2"
+PACK_VERSION = "2026.12.3"
 
 
 def _line(side: str, code: str, note: str, sub_account_name: str = "") -> dict:
@@ -153,7 +153,18 @@ def _bank_packs():
                ())
 
 
-PACK_PRESETS = tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs())
+_SUPPORT = (
+    ("pack_purchase_advance", "采购全额预付未交付", "采购预付", "buyer", "payment_confirmed",
+     [_line("debit", "1123", "按供应商核对预付款"), _line("credit", "1002", "本次全额预付")],
+     "以全额付款、尚未交付的采购合同或订单为基础，不确认费用。",
+     "合同或订单、银行回单及未交付证明。部分付款、押金、既有应付不适用。", ()),
+    ("pack_office_accrual", "办公用品领用暂估", "办公用品暂估", "buyer", "unpaid",
+     [_line("debit", "6602", "本期办公用途", "办公费"), _line("credit", "2202", "应付供应商")],
+     "本期办公耗材全部领用且确认不抵扣，按合同或订单暂估应付款。",
+     "核对领用记录、期间及全额未付事实，发票到达后核对暂估，防止重复入账。", ()),
+)
+
+PACK_PRESETS = _SUPPORT + tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs())
 AUTO_LEGACY = {
     "bank_account_fee", "bank_transfer_fee", "server_rent_paid", "server_rent_unpaid",
     "telecom_paid", "telecom_unpaid", "office_rent_paid", "office_rent_unpaid",

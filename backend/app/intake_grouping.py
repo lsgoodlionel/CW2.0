@@ -54,6 +54,8 @@ def service_period(document: IntakeDocument) -> str:
 
 
 def is_red(document: IntakeDocument) -> bool:
+    if field(document, "original_invoice_no") or field(document, "is_red").lower() in {"true", "1", "yes"}:
+        return True
     value = amount(document)
     if value is not None and value < 0:
         return True

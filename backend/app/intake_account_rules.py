@@ -187,7 +187,8 @@ def classify(document: IntakeDocument, company_name: str = "",
         warnings.append("付款场景由经办人选择，仍须核对本次银行回单")
     if event == "production_use":
         warnings.append("生产用途需财务核定成本归属")
-    red = any(term in lowered for term in ("红字", "红冲", "冲销", "退款", "退货"))
+    from .intake_grouping import is_red
+    red = is_red(document) or any(term in lowered for term in ("红字", "红冲", "冲销", "退款", "退货"))
     try:
         amount = Decimal(_field(document, "total_amount") or "0")
         red = red or amount < 0
@@ -198,6 +199,17 @@ def classify(document: IntakeDocument, company_name: str = "",
     if red or event == "reversal":
         return Evidence(role, "reversal", signals,
                         tuple(warnings + ["红字或退款事项须关联原凭证后人工处理"]), True)
+    if business_context in {"采购全额预付未交付", "办公用品本期已领用未付款不抵扣", "单税种已计提并缴清"}:
+        if business_context == "单税种已计提并缴清":
+            if (document.document_type == "tax_payment" and company_tax_id
+                    and _tax_number(_field(document, "taxpayer_id")) == _tax_number(company_tax_id)):
+                return Evidence("neutral", "bank_transaction_confirmed", ("税费缴纳",), ())
+        elif document.document_type in {"contract", "order"} and role == "buyer":
+            if business_context == "采购全额预付未交付":
+                return Evidence(role, "payment_confirmed", ("采购预付",), ())
+            if signals == ("办公用品",):
+                return Evidence(role, "unpaid", ("办公用品暂估",), ())
+        return Evidence(role, event, signals, ("原件类型、业务项目或本企业身份与确认场景不符",), True)
     if event == "invoice_unfulfilled":
         return Evidence(role, event, signals,
                         tuple(warnings + ["仅开票未履约，需核对预收、应收及税务处理"]), True)

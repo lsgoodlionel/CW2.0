@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { http, Account } from '../api'
 
 interface CollectedDocument {
+  is_red?: boolean
   id: number
   original_name: string
   status: string
@@ -90,11 +91,13 @@ const claimStatusLabel: Record<string, string> = {
 }
 
 const typeLabels: Record<string, string> = {
-  invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
 const fieldLabels: Record<string, string> = {
+  original_invoice_no: '原蓝票号码', original_invoice_code: '原蓝票代码', is_red: '红字标记',
+  receipt_total:'小票原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
   invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
   issued_on: '开票日期', total_amount: '价税合计', net_amount: '未税金额',
   tax_amount: '税额', tax_rate: '税率', service_period: '服务期间',
@@ -107,7 +110,7 @@ const fieldLabels: Record<string, string> = {
 }
 
 const contextOptions = [
-  '未说明', '已经付款', '尚未付款', '费用报销', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
+  '未说明', '已经付款', '尚未付款', '费用报销', '采购全额预付未交付', '办公用品本期已领用未付款不抵扣', '单税种已计提并缴清', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息',
   '银行利息已入账', '退款或红冲',
   '材料已验收且已付款', '材料已验收尚未付款',
@@ -373,7 +376,26 @@ export default function Intake() {
     }
   }
 
-  const openDraft = (group: GroupPreview) => navigate(`/vouchers/new?${new URLSearchParams({
+  const previewReversal = async (id: number) => {
+    const url = `/intake/documents/${id}/reversal`
+    type Entry = { account: string; sub_account: string; debit: string; credit: string }
+    const { data } = await http.get<{ origin_id: number; origin_no: string; origin_date: string; date: string; preview_token: string; entries: Entry[] }>(url)
+    Modal.confirm({
+      title: '核对原凭证与全额冲销分录',
+      content: <div>
+        <a href={`/vouchers/${data.origin_id}`} target="_blank" rel="noreferrer">{data.origin_date} 原凭证 {data.origin_no}</a>
+        <p>草稿日期暂用红票开具日 {data.date}。请核对业务期间，并确认整张凭证均需冲销。银行分录仍需本凭证退款回单。</p>
+        {data.entries.map((e, i) => <div key={i}>{e.account} {e.sub_account} · {Number(e.debit) ? '借 '+e.debit : '贷 '+e.credit}</div>)}
+      </div>,
+      okText: '确认全额冲销并建草稿', cancelText: '取消',
+      onOk: async () => {
+        const result = await http.post<{voucher_id:number}>(url, {preview_token:data.preview_token, confirmed_full_reversal:true})
+        navigate(`/vouchers/${result.data.voucher_id}`)
+      },
+    })
+  }
+
+  const openDraft = (group: Pick<GroupPreview, 'document_ids'>) => navigate(`/vouchers/new?${new URLSearchParams({
     intakeDocumentIds: group.document_ids.join(','), businessContext,
   })}`)
 
@@ -434,18 +456,18 @@ export default function Intake() {
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
         </div>}
         <Space>
-          <Upload showUploadList={false} accept=".pdf,.ofd,.xml,.png,.jpg,.jpeg"
+          <Upload showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
             customRequest={({ file, onSuccess, onError }) => {
               void uploadFile(file as File).then((data) => {
                 onSuccess?.({})
-                if (!data.voucher_id && !data.expense_claim_id)
+                if (!data.is_red && !data.voucher_id && !data.expense_claim_id)
                   navigate(`/vouchers/new?intakeDocumentIds=${data.id}`)
               }).catch((error) => onError?.(error))
             }}>
             <Button type="primary" icon={<InboxOutlined />} loading={uploading}
               disabled={activeBatch?.status === 'finished'}>上传并预填草稿</Button>
           </Upload>
-          <Upload multiple showUploadList={false} accept=".pdf,.ofd,.xml,.png,.jpg,.jpeg"
+          <Upload multiple showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
             customRequest={({ file, onSuccess, onError }) => {
               void uploadFile(file as File).then(() => onSuccess?.({})).catch((error) => onError?.(error))
             }}>
@@ -453,6 +475,7 @@ export default function Intake() {
               disabled={activeBatch?.status === 'finished'}>收集文件</Button>
           </Upload>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
+          <Button disabled={selectedIds.length < 2} onClick={() => openDraft({document_ids:selectedIds})}>合并所选原件预填</Button>
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button>
         </Space>
       </Card>
@@ -478,6 +501,9 @@ export default function Intake() {
         <Col xs={24} lg={14}><Card title="识别与核对" >
           {selected ? <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Text strong>{selected.original_name}</Typography.Text>
+            {selected.is_red && selected.document_type === 'invoice' && !selected.voucher_id && !selected.expense_claim_id &&
+              <Alert type="warning" message="检测到红票，请核对关联蓝票。部分冲销或证据不足须人工处理。"
+                action={<Button onClick={() => void previewReversal(selected.id)}>核对原凭证并预览红冲</Button>} />}
             <Button onClick={() => void previewDocument(selected.id)}>预览原件</Button>
             {!selected.voucher_id && !selected.expense_claim_id && (!selected.batch_id || batches.some(b => b.id === selected.batch_id && b.status === 'open')) &&
               <Button loading={rescanning} onClick={async () => {

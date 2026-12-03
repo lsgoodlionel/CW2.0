@@ -140,3 +140,52 @@ def test_two_party_grouping_without_using_invoice_date_as_business_date():
     assert _link_reason(bill, bank) and business_date(bill) is None
     bank.extracted_fields["payee_name"] = _field("丙")
     assert not _link_reason(bank, bill)
+
+
+
+def test_multi_invoice_receipt_mixed_tax_cross_period_and_duplicate():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            company = CompanyInfo(tenant_id=1, name="购方公司", tax_number="BUYER123", taxpayer_kind="general")
+            db.add_all([company, Customer(tenant_id=1, name="销方公司", tax_number="SELLER123")])
+            db.add_all(Account(tenant_id=1, code=c, name=n, category=k, direction=d)
+                       for c, n, k, d in ACCOUNTS)
+            db.flush()
+            for code, name in [("6602", "办公费"), ("2221", "应交增值税（进项税额）")]:
+                parent = db.scalar(select(Account.id).where(Account.code == code))
+                db.add(SubAccount(tenant_id=1, account_id=parent, code=code+"01", name=name))
+            seed_financial_rule_presets(db)
+
+            def document(kind, key, **values):
+                doc = IntakeDocument(tenant_id=1, sha256=key*64, original_name="test.xml",
+                    stored_path="/tmp/test.xml", mime_type="application/xml", size_bytes=1,
+                    document_type=kind, warnings=[], extracted_fields={k: _field(v) for k,v in values.items()})
+                db.add(doc)
+                return doc
+
+            first, second = [document("invoice", key, invoice_no=key*20,
+                buyer_tax_id="BUYER123", seller_tax_id="SELLER123", seller_name="销方公司",
+                description="办公用品", issued_on="2026-11-15", total_amount="113.00",
+                tax_amount="13.00", net_amount="100.00") for key in ("1","2")]
+            receipt = document("payment", "3", payer_name="购方公司", payee_name="销方公司",
+                               transaction_amount="226.00", transaction_on="2026-11-16")
+            db.commit()
+            def preview():
+                db.flush()
+                return draft_proposal(db, [first.id, second.id, receipt.id], "已经付款",
+                    tax_choices={first.id: "deduct", second.id: "gross"})
+            result = preview()
+            assert result["ready_to_save"], result["missing"]
+            assert [r["debit"] for r in result["entries"]] == ["100.00","13.00","0","113.00","0"]
+            company.taxpayer_kind = "small"
+            assert not preview()["ready_to_save"]
+            company.taxpayer_kind = "general"
+            first.extracted_fields = dict(first.extracted_fields, service_period=_field("2026-10"))
+            assert any("跨期" in reason for reason in preview()["missing"])
+            second.extracted_fields = first.extracted_fields
+            assert not preview()["entries"]
+    finally:
+        set_current_tenant(None)

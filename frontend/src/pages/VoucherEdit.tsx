@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Card, Form, DatePicker, Input, Button, Table, Select, InputNumber, Space,
   message, Upload, Tag, Popconfirm, Divider, Typography, Modal, AutoComplete,
-  Alert, Checkbox,
+  Alert,
 } from 'antd'
 import {
   DeleteOutlined, PlusOutlined, UploadOutlined, SaveOutlined, EyeOutlined, RollbackOutlined,
@@ -24,12 +24,13 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
 type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null }
-type DraftProposal = { can_confirm_gross?: boolean; voucher_date: string | null; invoice_date: string | null; note: string;
+type DraftProposal = { allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
+  gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
   account_candidate: { account_id: number; account_code: string; account_name: string; reason: string; source: string } | null;
   warnings: string[]; missing: string[]; ready_to_save: boolean }
-const intakeContexts = ['未说明', '已经付款', '尚未付款', '费用报销', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
+const intakeContexts = ['未说明', '已经付款', '尚未付款', '费用报销', '采购全额预付未交付', '办公用品本期已领用未付款不抵扣', '单税种已计提并缴清', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息', '银行利息已入账',
   '材料已验收且已付款', '材料已验收尚未付款', '商品已验收且已付款',
   '商品已验收尚未付款', '银行回单业务已核实', '退款或红冲']
@@ -63,6 +64,8 @@ export default function VoucherEdit() {
   const [businessContext, setBusinessContext] = useState(searchParams.get('businessContext') || '未说明')
   const [draftProposal, setDraftProposal] = useState<DraftProposal | null>(null)
   const [analyzingDraft, setAnalyzingDraft] = useState(false)
+  const currentEntries = useRef(entries)
+  currentEntries.current = entries
   const lastAutoEntries = useRef<Entry[]>([])
   const draftAnalysisVersion = useRef(0)
   const [reviewStateReady, setReviewStateReady] = useState(!isEdit)
@@ -73,17 +76,33 @@ export default function VoucherEdit() {
   const [attachmentKindSourceCounts, setAttachmentKindSourceCounts] = useState<Record<string, Record<string, number>>>({})
 
   const intakeKey = intakeDocumentIds.join(',')
-  const [grossConfirmed, setGrossConfirmed] = useState(false)
-  const analyzeDraft = async (context: string, confirmGross = false) => {
+  const [taxChoices, setTaxChoices] = useState<Record<number,string>>({})
+  const [confirmedDate, setConfirmedDate] = useState<string | null>(null)
+  const analyzeDraft = async (context: string, choices: Record<number,string> = {}, date = confirmedDate) => {
     if (!isIntakeCreate) return
     const version = ++draftAnalysisVersion.current
     setAnalyzingDraft(true)
     try {
       const { data } = await http.post<DraftProposal>('/intake/groups/draft-proposal', {
-        document_ids: intakeDocumentIds, business_context: context, gross_expense_confirmed: confirmGross,
+        document_ids: intakeDocumentIds, business_context: context, tax_choices: choices, confirmed_date: date,
       })
       if (version !== draftAnalysisVersion.current) return
-      setGrossConfirmed(confirmGross && !!data.can_confirm_gross)
+      const incoming: Entry[] = data.entries.length ? data.entries.map((entry) => ({
+        ...entry, debit: toAmount(entry.debit), credit: toAmount(entry.credit),
+      })) : data.account_candidate ? [
+        { ...emptyEntry(), account_id: data.account_candidate.account_id, summary: data.note }, emptyEntry(),
+      ] : [emptyEntry(), emptyEntry()]
+      const previousEntries = lastAutoEntries.current
+      const signature = (rows: Entry[]) => JSON.stringify(rows.map(e =>
+        [e.account_id, e.sub_account || '', e.summary || '', toAmount(e.debit), toAmount(e.credit)]))
+      if (previousEntries.length && signature(currentEntries.current) !== signature(previousEntries)
+          && signature(incoming) !== signature(previousEntries)) {
+        message.warning('分录已有人工调整，保留原分录。请按新口径手工更新，或重新打开预填页。')
+        setDraftProposal({...data, ready_to_save:false, matched_rule:null,
+          missing:['新建议尚未应用，请核对已有人工调整', ...data.missing]})
+        return
+      }
+      setTaxChoices(choices)
       setDraftProposal(data)
       const existingNote = form.getFieldValue('note')
       const existingCustomer = form.getFieldValue('customer_id')
@@ -91,15 +110,9 @@ export default function VoucherEdit() {
       form.setFieldsValue({
         note: !existingNote || existingNote === draftProposal?.note ? data.note : existingNote,
         customer_id: existingCustomer || data.customer_id || undefined,
-        voucher_date: data.voucher_date && (!existingDate || dayjs(existingDate).isSame(dayjs(), 'day'))
+        voucher_date: data.voucher_date && (!existingDate || !form.isFieldTouched('voucher_date'))
           ? dayjs(data.voucher_date) : existingDate,
       })
-      const incoming: Entry[] = data.entries.length ? data.entries.map((entry) => ({
-        ...entry, debit: toAmount(entry.debit), credit: toAmount(entry.credit),
-      })) : data.account_candidate ? [
-        { ...emptyEntry(), account_id: data.account_candidate.account_id, summary: data.note }, emptyEntry(),
-      ] : [emptyEntry(), emptyEntry()]
-      const previousEntries = lastAutoEntries.current
       setEntries((current) => Array.from({ length: Math.max(current.length, incoming.length) }, (_, index) => {
         const entry = current[index] || emptyEntry()
         const next = incoming[index]
@@ -121,7 +134,7 @@ export default function VoucherEdit() {
   }
 
   useEffect(() => {
-    if (isIntakeCreate) void analyzeDraft(businessContext)
+    if (isIntakeCreate) { setConfirmedDate(null); void analyzeDraft(businessContext, {}, null) }
   }, [intakeKey, isIntakeCreate])
 
   useEffect(() => {
@@ -432,16 +445,36 @@ export default function VoucherEdit() {
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
+      <PrepaidSchedule accounts={accounts} original={() => isEdit ? form.getFieldValue('voucher_no') : ''} />
       {isIntakeCreate && <Alert type="info" showIcon style={{ marginBottom: 16 }}
         message={`智能收集原件 ${intakeDocumentIds.length} 份`}
         description="请核对业务期间、原件、是否已经付款和借贷分录。保存后仅生成草稿，须再次人工复核才能过账。" />}
       {isIntakeCreate && <Card size="small" title="原件识别与草稿预填" style={{ marginBottom: 16 }}>
         <Space wrap><Select value={businessContext} style={{ width: 220 }} options={intakeContexts.map((value) => ({ value, label: value }))}
-          onChange={v => { setBusinessContext(v); void analyzeDraft(v) }} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext, grossConfirmed)}>重新分析并补全空白项</Button></Space>
-        {draftProposal?.can_confirm_gross && <p><Checkbox disabled={analyzingDraft} checked={grossConfirmed}
-          onChange={e => void analyzeDraft(businessContext, e.target.checked)}>已核实本票进项税不抵扣，按价税合计计入费用或存货</Checkbox></p>}
+          onChange={v => { setBusinessContext(v); void analyzeDraft(v) }} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext, taxChoices)}>重新分析并补全空白项</Button></Space>
+        {draftProposal?.allocations?.map(ticket => (
+          <Space wrap key={ticket.document_id} style={{display:'flex', marginTop:8}}>
+            <span>#{ticket.document_id} {ticket.invoice_no} · 开票 {ticket.issued_on || '待核'} · 所属期 {ticket.service_period || '待核'} · 含税 {ticket.gross ?? '待核'} · 税额 {ticket.tax ?? '待核'}</span>
+            {ticket.can_gross && <Select style={{width:310}} disabled={analyzingDraft}
+              placeholder="请逐票确认税务口径" allowClear value={taxChoices[ticket.document_id]}
+              options={[{value:'gross', label:'已核实不抵扣，按含税金额计入'},
+                {value:'deduct', label:'已核实扣税凭证、用途及本期全额抵扣', disabled:!ticket.can_deduct}]}
+              onChange={value => { const next = {...taxChoices}
+                if (value) next[ticket.document_id] = value
+                else delete next[ticket.document_id]
+                void analyzeDraft(businessContext, next)
+              }} />}
+          </Space>
+        ))}
+        {draftProposal?.allocations?.some(t => t.can_gross && !t.can_deduct) && <p>抵扣预填需一般纳税人、匹配的购方税号、完整票号和税价数据，以及启用的 2221 应交增值税（进项税额）明细。特殊用途或部分抵扣请单独核算。</p>}
+        {draftProposal?.allocations?.length ? <Button style={{marginTop:8}} disabled={analyzingDraft}
+          onClick={() => {
+            const date = form.getFieldValue('voucher_date')?.format('YYYY-MM-DD')
+            if (!date) return message.warning('请先选择凭证日期')
+            setConfirmedDate(date); void analyzeDraft(businessContext, taxChoices, date)
+          }}>确认下方凭证日期为本组业务日</Button> : null}
         {draftProposal && <Alert style={{ marginTop: 12 }} type={draftProposal.ready_to_save ? 'success' : 'warning'} showIcon
-          message={draftProposal.matched_rule ? `已按${draftProposal.matched_rule.source === 'system' ? '系统' : '账套'}规则预填：${draftProposal.matched_rule.name}` : '已预填可确认字段，分录仍需补充'}
+          message={draftProposal.matched_rule ? `已按${draftProposal.matched_rule.source === 'system' ? '系统' : '账套'}规则预填：${draftProposal.matched_rule.name}` : draftProposal.ready_to_save ? '已按票面金额逐票预填' : '已预填可确认字段，分录仍需补充'}
           description={<Space direction="vertical" size={0}>
             {draftProposal.customer_name && <span>票面往来单位：{draftProposal.customer_name}</span>}
             {draftProposal.invoice_date && <span>开票日期：{draftProposal.invoice_date}（不自动作为凭证日期）</span>}
@@ -456,7 +489,9 @@ export default function VoucherEdit() {
       <Form form={form} layout="inline" initialValues={{ voucher_date: dayjs() }}
         style={{ marginBottom: 16, rowGap: 12 }}>
         <Form.Item name="voucher_date" label="凭证日期" rules={[{ required: true }]}>
-          <DatePicker />
+          <DatePicker onChange={() => {
+            if (isIntakeCreate) { setConfirmedDate(null); void analyzeDraft(businessContext, {}, null) }
+          }} />
         </Form.Item>
         <Form.Item name="voucher_no" label="凭证号">
           <Input placeholder="留空自动生成" allowClear />
@@ -634,4 +669,53 @@ export default function VoucherEdit() {
         onClose={() => setPreviewing(null)} />
     </Card>
   )
+}
+
+type Schedule = { voucher_no:string; voucher_id:number; debit:string; credit:string; amount:string;
+  lines:{month:string; amount:string; remaining:string}[] }
+
+function PrepaidSchedule({accounts, original}: {accounts:Account[]; original:()=>string}) {
+  const [open, setOpen] = useState(false)
+  const [result, setResult] = useState<Schedule>()
+  const [loading, setLoading] = useState(false)
+  const [form] = Form.useForm()
+  const download = () => {
+    if (!result) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], {type:'application/json'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = '预付分摊底稿-' + result.voucher_id + '.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+  return <>
+    <Button style={{marginBottom:12}} onClick={() => {
+      form.resetFields(); form.setFieldValue('voucher_no', original()); setResult(undefined); setOpen(true)
+    }}>预付服务按月分摊</Button>
+    <Modal open={open} forceRender title="预付服务分摊底稿" footer={null} onCancel={() => !loading && setOpen(false)}>
+      <p>仅适用于服务逐月均匀受益。请先核对合同、已摊金额和可抵扣税额，仅填实际待摊费用。系统按整月均摊并调平分币尾差，不查验剩余预付余额，也不生成凭证或过账。</p>
+      <Form form={form} disabled={loading} onValuesChange={() => setResult(undefined)}
+        onFinish={async ({months, ...values}) => {
+          setLoading(true); setResult(undefined)
+          try {
+            const {data} = await http.post<Schedule>('/intake/prepaid-schedule', {
+              ...values, first:months[0].format('YYYY-MM'), last:months[1].format('YYYY-MM'),
+            })
+            setResult(data)
+          } finally { setLoading(false) }
+        }}>
+        <Form.Item name="voucher_no" label="原预付凭证号" rules={[{required:true}]}><Input maxLength={40}/></Form.Item>
+        <Form.Item name="amount" label="待摊金额" rules={[{required:true}]}><InputNumber stringMode min="0.01" step="0.01" style={{width:'100%'}} /></Form.Item>
+        <Form.Item name="months" label="服务起止月" rules={[{required:true}]}><DatePicker.RangePicker picker="month"/></Form.Item>
+        <Form.Item name="expense_id" label="费用科目" rules={[{required:true}]}><Select options={accounts
+          .filter(a => ['管理费用','销售费用'].includes(a.name)).map(a => ({value:a.id,label:a.code+' '+a.name}))}/></Form.Item>
+        <Space><Button htmlType="submit" loading={loading}>计算分摊</Button>
+          {result && <Button onClick={download}>下载底稿 JSON</Button>}</Space>
+      </Form>
+      {result && <><p>借 {result.debit} / 贷 {result.credit} · 合计 {result.amount}</p>
+        <Table rowKey="month" size="small" pagination={{pageSize:6}} dataSource={result.lines} columns={[
+          {title:'所属月',dataIndex:'month'}, {title:'本月摊销',dataIndex:'amount'}, {title:'计划剩余',dataIndex:'remaining'},
+        ]}/></>}
+    </Modal>
+  </>
 }

@@ -1,4 +1,7 @@
 """将原件和已启用规则合成为可反复补充的凭证草稿预填，不写账。"""
+from datetime import date
+
+from fastapi import HTTPException
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
@@ -23,7 +26,8 @@ def _money(document, name: str) -> Decimal | None:
 
 
 def draft_proposal(db: Session, document_ids: list[int], context: str = "未说明",
-                   gross_expense_confirmed: bool = False) -> dict:
+                   gross_expense_confirmed: bool = False,
+                   tax_choices: dict[int, str] | None = None, confirmed_date: date | None = None) -> dict:
     documents = _load_documents(db, document_ids)
     tenant_id = get_current_tenant() or 1
     warnings = [warning for doc in documents for warning in (doc.warnings or [])]
@@ -33,7 +37,7 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     # 旧账附件可能没有智能收集记录。按大小缩小范围，再核对原件哈希。
     import hashlib
     from pathlib import Path
-    pending = [d for d in documents if not d.voucher_id and d.document_type in {"invoice", "payment"}]
+    pending = [d for d in documents if not d.voucher_id and d.document_type in {"invoice", "payment", "order", "contract", "tax_payment"}]
     hashes = {d.sha256 for d in pending}
     linked = set()
     if hashes:
@@ -56,6 +60,25 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
               "entries": [], "matched_rule": None, "account_candidate": None,
               "business_context": context, "warnings": warnings,
               "missing": [], "ready_to_save": False}
+    tax_choices = tax_choices or {}
+    if (set(tax_choices) - {doc.id for doc in invoices}
+            or (gross_expense_confirmed and (len(invoices) != 1 or tax_choices))):
+        raise HTTPException(422, "请逐张发票指定唯一的税务口径")
+    if not invoices and any(d.document_type in {"order", "contract", "tax_payment"} for d in documents):
+        from .intake_support_proposal import support_proposal
+        return support_proposal(db, documents, result)
+    if len(invoices) > 1:
+        return _multiple(db, invoices, payments, result, tax_choices, confirmed_date)
+    return _single(db, documents, invoices, payments, result, critical_warnings,
+                   gross_expense_confirmed, tax_choices, confirmed_date)
+
+
+def _single(db, documents, invoices, payments, result, critical_warnings, gross_expense_confirmed,
+            tax_choices, confirmed_date, *, allocated=False):
+    tenant_id = get_current_tenant() or 1
+    warnings = result["warnings"]
+    context = result["business_context"]
+    document_ids = result["document_ids"]
     payment_only = len(documents) == len(payments) == 1
     if not payment_only and len(invoices) != 1:
         if len(documents) == 1:
@@ -74,7 +97,7 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
         groups = group_documents(db, document_ids)
         if len(groups) != 1 or set(groups[0].document_ids) != set(document_ids):
             # 原件未成组时仅取发票字段，不借用其它材料的日期或付款事实。
-            partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed)
+            partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed, tax_choices, confirmed_date)
             partial["document_ids"] = document_ids
             partial["missing"].insert(0, "原件没有形成唯一证据组，请拆分或核对归属")
             partial["warnings"] = list(dict.fromkeys(warnings + partial["warnings"]))
@@ -139,10 +162,18 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     dates = {business_date(doc) for doc in payments if business_date(doc)}
     if not payments and business_date(invoice):
         dates.add(business_date(invoice))
+    if confirmed_date:
+        dates.add(confirmed_date)
     if len(dates) == 1:
         result["voucher_date"] = next(iter(dates)).isoformat()
     else:
         result["missing"].append("业务日期待确认；开票日不能代替业务发生日")
+    periods = {value[:7] for value in (result["invoice_date"], field(invoice, "service_period"),
+                                       str(business_date(invoice) or ""), result["voucher_date"]) if value}
+    if len(periods) > 1:
+        result["missing"].append("涉及跨期，请核对原期计提或预付凭证；已入账请补件，需调整请另建调整分录")
+    if len(dates) > 1:
+        result["missing"].append("确认日期与交易日期不同，请分开核对结算和业务确认")
     description = field(invoice, "description") or field(invoice, "item_summary")
     if description:
         result["note"] = (f'{party_name} {description}' if party_name else description)[:200]
@@ -180,7 +211,7 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
                 result["missing"].append("回单主体与购销方不一致")
     if rule is None:
         result["missing"].append("没有唯一适配的已批准或系统分录规则")
-        if not payment_only and context != "未说明" and not evidence.blocked:
+        if not allocated and not payment_only and context != "未说明" and not evidence.blocked:
             candidate = suggest_account(db, invoice.id, context)
             if candidate is not None:
                 result["account_candidate"] = {
@@ -191,7 +222,7 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     else:
         result["matched_rule"] = {"name": rule.name, "source": "system" if hasattr(rule, "pack_version") else "tenant"}
         codes = {line["account_code"] for line in rule.lines}
-        if "1002" in codes and not payments:
+        if "1002" in codes and not payments and not allocated:
             result["missing"].append("银行存款分录须补齐银行回单")
         accounts = db.scalars(select(models.Account).where(
             models.Account.tenant_id == tenant_id, models.Account.code.in_(codes),
@@ -205,7 +236,30 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
             and all(line.get("amount_basis", "manual") == "manual" for line in rule.lines)
             and any(line["side"] == "debit" and line["account_code"] in
                     {"6601", "6602", "6603", "1403", "1405"} for line in rule.lines))
-        confirmed = result["can_confirm_gross"] and gross_expense_confirmed
+        choice = tax_choices.get(invoice.id, "gross" if gross_expense_confirmed else "")
+        confirmed = result["can_confirm_gross"] and choice == "gross"
+        vat = None
+        if (result["can_confirm_gross"] and company and company.taxpayer_kind == "general"
+                and net and field(invoice, "invoice_no") and company.tax_number
+                and field(invoice, "buyer_tax_id").upper() == company.tax_number.strip().upper()
+                and not any(word in description + context + rule.signal for word in ("餐饮", "娱乐", "福利", "招待", "贷款"))):
+            vat = db.scalar(select(models.Account).join(models.SubAccount,
+                models.SubAccount.account_id == models.Account.id).where(
+                models.Account.tenant_id == tenant_id, models.Account.code == "2221",
+                models.Account.name == "应交税费", models.Account.category == "liability",
+                models.Account.direction == "credit", models.Account.is_active.is_(True),
+                models.SubAccount.tenant_id == tenant_id, models.SubAccount.is_active.is_(True),
+                models.SubAccount.name == "应交增值税（进项税额）"))
+        split = choice == "deduct" and vat is not None
+        if choice and not (confirmed or split):
+            result["missing"].append("本票当前不能使用所选税务口径，请重新核对")
+        if not payment_only:
+            result["allocations"] = [dict(document_id=invoice.id, invoice_no=field(invoice, "invoice_no"),
+                issued_on=result["invoice_date"], service_period=field(invoice, "service_period"),
+                gross=str(total) if total is not None else None, tax=str(tax) if tax is not None else None,
+                can_gross=result["can_confirm_gross"], can_deduct=vat is not None)]
+        if split:
+            result["note"] = result["note"][:185] + "（已核实全额抵扣）"
         if confirmed:
             result["note"] = result["note"][:185] + "（含税计入，不抵扣）"
         manual_gross = len(rule.lines) == 2 and (payment_only or tax == 0 or confirmed)
@@ -220,6 +274,8 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
                 break
             basis = line.get("amount_basis", "manual")
             amount = total if basis == "manual" and manual_gross else values.get(basis)
+            if split:
+                amount = net if line["side"] == "debit" else total
             if amount is None or amount <= 0:
                 result["missing"].append("规则金额依据不足，需核对税额及分录")
                 amount = Decimal("0")
@@ -228,6 +284,9 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
                             "debit": str(amount if line["side"] == "debit" else 0),
                             "credit": str(amount if line["side"] == "credit" else 0)})
         else:
+            if split:
+                entries.insert(1, dict(summary=result["note"], account_id=vat.id,
+                    sub_account="应交增值税（进项税额）", debit=str(tax), credit="0"))
             result["entries"] = entries
             debits = sum(Decimal(row["debit"]) for row in entries)
             if total is not None and debits != total:
@@ -238,4 +297,77 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     result["missing"] = list(dict.fromkeys(result["missing"]))
     result["ready_to_save"] = bool(result["entries"] and not result["missing"]
                                    and not critical_warnings)
+    return result
+
+def _multiple(db, invoices, payments, result, tax_choices, confirmed_date):
+    """同一购销双方的多票，按每票实额分行，不按比例猜测部分付款。"""
+    missing = result["missing"]
+    tenant = get_current_tenant() or 1
+    company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant))
+    buyers = {field(d, "buyer_tax_id").upper() for d in invoices}
+    sellers = {(field(d, "seller_tax_id").upper(), field(d, "seller_name")) for d in invoices}
+    numbers = {field(d, "invoice_no") for d in invoices}
+    if (not company or not company.tax_number or buyers != {company.tax_number.strip().upper()}
+            or len(sellers) != 1 or not all(next(iter(sellers))) or next(iter(sellers))[0] in buyers
+            or "" in numbers or len(numbers) != len(invoices) or any(is_red(d) for d in invoices)):
+        missing.append("合并须为本企业购方、同一销方且票号齐全无重复的蓝字发票")
+        return result
+    if len(payments) > 1 or len(invoices) + len(payments) != len(result["document_ids"]):
+        missing.append("多票请单独选择发票或配一张全额回单，其余材料另行补件")
+        return result
+    amounts = [_money(d, "total_amount") for d in invoices]
+    if not all(amounts):
+        missing.append("多票金额不齐，请先核对各票金额")
+        return result
+    when = confirmed_date
+    if payments:
+        receipt = payments[0]
+        if (not company.name.strip() or field(receipt, "payer_name") != company.name.strip()
+                or field(receipt, "payee_name") != next(iter(sellers))[1]
+                or _money(receipt, "transaction_amount") != sum(amounts)
+                or not business_date(receipt)):
+            missing.append("回单主体、日期或金额与多票合计不匹配")
+            return result
+        if result["business_context"] not in {"已经付款", "材料已验收且已付款", "商品已验收且已付款"}:
+            missing.append("请核实同一笔付款覆盖全部发票并选择已付款场景")
+            return result
+        if when and when != business_date(receipt):
+            missing.append("确认日期与付款日期不同，请区分业务确认和结算")
+        when = business_date(receipt)
+    elif result["business_context"] not in {"尚未付款", "材料已验收尚未付款", "商品已验收尚未付款",
+                                          "费用报销", "管理差旅报销", "公务用车报销", "业务招待报销"}:
+        missing.append("请选择已核实的未付或报销场景，付款业务须配银行回单")
+        return result
+    if not when:
+        missing.append("请核实并选择本组共同业务日期")
+    if any(not field(d, "issued_on") for d in invoices):
+        missing.append("部分开票日期缺失，无法核对期间")
+    parts = []
+    for doc in invoices:
+        part = dict(result, document_ids=[doc.id], entries=[], warnings=[], missing=[])
+        parts.append(_single(db, [doc], [doc], [], part, [], False, tax_choices, when, allocated=True))
+    result["allocations"] = []
+    ready = not result["warnings"]
+    bank_id = db.scalar(select(models.Account.id).where(models.Account.tenant_id == tenant,
+                                                         models.Account.code == "1002"))
+    for doc, part in zip(invoices, parts):
+        prefix = f"发票 #{doc.id} "
+        missing.extend(prefix + reason for reason in part["missing"])
+        result["warnings"].extend(part["warnings"])
+        result["allocations"].extend(part.get("allocations", []))
+        bank_rows = [line for line in part["entries"] if line["account_id"] == bank_id]
+        if (payments and (len(bank_rows) != 1 or Decimal(bank_rows[0]["credit"]) != _money(doc, "total_amount"))
+                or not payments and bank_rows):
+            missing.append(prefix + "银行分录与回单不符")
+        for row in part["entries"]:
+            row["summary"] = prefix + row["summary"][-(200-len(prefix)):]
+            result["entries"].append(row)
+    if not all(p["entries"] for p in parts):
+        result["entries"] = []
+    result["warnings"] = list(dict.fromkeys(result["warnings"]))
+    result["note"] = f"{len(invoices)} 张发票 · {next(iter(sellers))[1]}"[:200]
+    result["customer_id"] = parts[0]["customer_id"]
+    result["customer_name"] = parts[0]["customer_name"]
+    result["voucher_date"] = when.isoformat() if when else None
+    result["ready_to_save"] = bool(ready and not missing and all(p["ready_to_save"] for p in parts))
     return result

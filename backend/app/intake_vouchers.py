@@ -66,7 +66,7 @@ def attach_to_voucher(db: Session, document_ids: list[int], voucher_id: int) -> 
 
 
 def create_draft(db: Session, document_ids: list[int],
-                 payload: schemas.VoucherCreate) -> models.Voucher:
+                 payload: schemas.VoucherCreate, *, reversal_of: int | None = None) -> models.Voucher:
     """显式分录经财务确认后制成草稿；重试返回原草稿。"""
     if payload.status != "draft":
         raise HTTPException(400, "智能制证仅允许生成草稿")
@@ -115,6 +115,9 @@ def create_draft(db: Session, document_ids: list[int],
     _build_entries(db, voucher, payload)
     db.add(voucher)
     db.flush()
+    if reversal_of is not None:
+        db.add(models.VoucherLink(tenant_id=voucher.tenant_id, source_id=voucher.id,
+                                  target_id=reversal_of, relation_type="reversal", note="智能收集全额红冲"))
     db.add(IntakePostingReview(tenant_id=get_current_tenant() or 1,
                                voucher_id=voucher.id, fingerprint=""))
     _attach(db, documents, voucher)

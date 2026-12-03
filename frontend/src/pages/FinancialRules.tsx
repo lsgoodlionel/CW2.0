@@ -16,7 +16,7 @@ type PackCatalog = { standard: string | null; industry: string; pack_version: st
 type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number;
   accounts: { code: string; name: string; active: boolean; auto_candidate: boolean;
     subaccounts: { code: string; name: string; active: boolean }[] }[] }
-const signals = ['审计服务', '财务代理', '公务用车', '业务招待', '银行账户管理费', '银行手续费', '银行利息', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品', '物业服务', '办公电费', '办公水费', '差旅服务', '办公维修', '广告推广', '销售运输', '借款利息', '生产材料', '库存商品采购', '股东出资', '短期借款到账', '短期借款归还', '客户回款', '供应商付款', '工资发放', '税费缴纳', '备用金借支', '报销款支付']
+const signals = ['采购预付', '办公用品暂估', '审计服务', '财务代理', '公务用车', '业务招待', '银行账户管理费', '银行手续费', '银行利息', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品', '物业服务', '办公电费', '办公水费', '差旅服务', '办公维修', '广告推广', '销售运输', '借款利息', '生产材料', '库存商品采购', '股东出资', '短期借款到账', '短期借款归还', '客户回款', '供应商付款', '工资发放', '税费缴纳', '备用金借支', '报销款支付']
 const events = [{ value: 'invoice_only', label: '仅取得发票' }, { value: 'payment_confirmed', label: '已核实付款' }, { value: 'unpaid', label: '尚未付款' }, { value: 'reimbursement', label: '费用报销' }, { value: 'service_fulfilled', label: '服务已履约' }, { value: 'advance_fulfilled', label: '预收服务已履约' }, { value: 'bank_interest_received', label: '银行利息已入账' }, { value: 'inventory_received_paid', label: '存货验收入库且已付款' }, { value: 'inventory_received_unpaid', label: '存货验收入库尚未付款' }, { value: 'bank_transaction_confirmed', label: '银行回单用途已核实' }]
 const statusLabel: Record<string, string> = { draft: '待审批', approved: '已批准', retired: '已停用' }
 

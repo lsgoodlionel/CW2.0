@@ -155,6 +155,10 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         from .voucher_attachments import parse_required_attachment_kinds
         data["required_attachment_kinds"] = sorted(parse_required_attachment_kinds(
             voucher.required_attachment_kinds))
+    from .intake_reversal import verify_reversal
+    token = verify_reversal(db, voucher, documents, payload)
+    if token:
+        data["reversal"] = token
     encoded = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 

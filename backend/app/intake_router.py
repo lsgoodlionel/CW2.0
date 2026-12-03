@@ -1,5 +1,6 @@
 """需接入 CW main.py 的受权智能收集路由。"""
 from pathlib import Path
+from datetime import date
 from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -14,10 +15,11 @@ from .config import is_saas, settings
 from .database import get_db
 from .intake_models import IntakeBatch, IntakeDocument
 from .intake_service import ingest
-from .intake_grouping import group_documents
+from .intake_grouping import is_red, group_documents
 from .intake_matching import find_target_candidates
 from .intake_vouchers import _load_documents, attach_to_voucher, create_draft
 from .intake_draft_proposal import draft_proposal
+from .intake_prepaid import ServiceSchedule, schedule
 from .intake_claims import attach_to_claim
 from .intake_batch import create_batch, add_document, finish_batch, run_grouping_task, batch_status, list_batches
 from .intake_llm import suggest_account
@@ -48,6 +50,8 @@ class DraftSelection(DocumentSelection):
 
 
 class ProposalSelection(DocumentSelection):
+    tax_choices: dict[int, Literal["gross", "deduct"]] = Field(default_factory=dict, max_length=100)
+    confirmed_date: date | None = None
     gross_expense_confirmed: bool = Field(default=False, strict=True)
     business_context: str = Field(default="未说明", max_length=40)
 
@@ -58,7 +62,7 @@ class BatchCreate(BaseModel):
 
 class AccountContext(BaseModel):
     business_context: Literal[
-        "未说明", "已经付款", "尚未付款", "费用报销", "管理差旅报销", "公务用车报销", "业务招待报销", "服务已经完成",
+        "未说明", "已经付款", "尚未付款", "费用报销", "采购全额预付未交付", "办公用品本期已领用未付款不抵扣", "单税种已计提并缴清", "管理差旅报销", "公务用车报销", "业务招待报销", "服务已经完成",
         "预收服务已经完成", "仅开票尚未履约", "银行手续费", "银行利息",
         "银行利息已入账", "材料已验收且已付款", "材料已验收尚未付款",
         "商品已验收且已付款", "商品已验收尚未付款", "退款或红冲",
@@ -90,7 +94,7 @@ def _document(db: Session, document_id: int) -> IntakeDocument:
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
     return {
         "id": document.id, "status": document.status,
-        "document_type": document.document_type, "original_name": document.original_name,
+        "is_red": is_red(document), "document_type": document.document_type, "original_name": document.original_name,
         "extracted_fields": document.extracted_fields, "warnings": document.warnings,
         "duplicate": duplicate, "voucher_id": document.voucher_id,
         "expense_claim_id": document.expense_claim_id,
@@ -287,13 +291,21 @@ def confirm_draft(payload: DraftSelection, db: Session = Depends(get_db),
     return {"voucher_id": voucher.id, "status": voucher.status}
 
 
+@router.post("/prepaid-schedule")
+def preview_prepaid(payload: ServiceSchedule, db: Session = Depends(get_db),
+                    user=Depends(current_user)):
+    _guard(user, "view")
+    return schedule(db, _tenant_id(), payload)
+
+
 @router.post("/groups/draft-proposal")
 def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get_db),
                            user=Depends(current_user)):
     _guard(user, "view")
     if payload.business_context not in get_args(AccountContext.model_fields["business_context"].annotation):
         raise HTTPException(422, "业务场景不受支持")
-    return draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed)
+    return draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
+                          payload.tax_choices, payload.confirmed_date)
 
 
 @router.post("/groups/auto-draft", status_code=201)
@@ -311,7 +323,8 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
             return {"voucher_id": existing.id, "status": "draft", "warnings": ["已存在同一原件草稿"]}
     if any(document.voucher_id or document.expense_claim_id for document in documents):
         raise HTTPException(409, "部分原件已归属其他凭证或报销单")
-    proposal = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed)
+    proposal = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
+                          payload.tax_choices, payload.confirmed_date)
     if not proposal["ready_to_save"]:
         raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
                                   "missing": proposal["missing"]})
@@ -361,3 +374,34 @@ def voucher_review_state(voucher_id: int, db: Session = Depends(get_db),
         IntakePostingReview.voucher_id == voucher_id))
     return {"is_intake_voucher": marker is not None,
             "reviewed_at": marker.reviewed_at if marker else None}
+
+
+class ReversalConfirmation(BaseModel):
+    preview_token: str = Field(min_length=64, max_length=64)
+    confirmed_full_reversal: Literal[True]
+
+
+@router.get("/documents/{document_id}/reversal")
+def preview_reversal(document_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    from .intake_reversal import reversal_plan
+    _guard(user, "view")
+    origin, draft, token = reversal_plan(db, _document(db, document_id))
+    return {"origin_id": origin.id, "origin_no": origin.voucher_no, "preview_token": token,
+            "origin_date": origin.voucher_date, "date": draft.voucher_date,
+            "entries": [dict(line.model_dump(mode="json"), account=old.account.code+" "+old.account.name)
+                        for line, old in zip(draft.entries, origin.entries)]}
+
+
+@router.post("/documents/{document_id}/reversal", status_code=201)
+def confirm_reversal(document_id: int, confirmation: ReversalConfirmation,
+                     db: Session = Depends(get_db), user=Depends(current_user)):
+    from .intake_reversal import reversal_plan
+    _guard(user, "view")
+    _guard(user, "create")
+    _tenant_id()
+    red = _load_documents(db, [document_id])[0]
+    origin, payload, token = reversal_plan(db, red)
+    if token != confirmation.preview_token:
+        raise HTTPException(409, "凭证或原件已变化，请重新预览")
+    draft = create_draft(db, [document_id], payload, reversal_of=origin.id)
+    return {"voucher_id": draft.id, "status": draft.status}
