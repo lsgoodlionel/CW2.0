@@ -61,6 +61,11 @@ def reversal_plan(db, red, draft_id=None):
     origin = db.scalar(select(models.Voucher).where(
         models.Voucher.tenant_id == tenant, models.Voucher.id == blue.voucher_id).with_for_update())
     _require(origin and origin.status == "posted" and origin.total_debit > 0, "原凭证须已过账且金额为正")
+    system_settlement = db.scalar(select(models.VoucherLink.id).where(
+        models.VoucherLink.tenant_id == tenant,
+        models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")),
+        or_(models.VoucherLink.source_id == origin.id, models.VoucherLink.target_id == origin.id)))
+    _require(not system_settlement, "原凭证已有系统核销，请核对原结算和退款，不可直接整笔冲销")
     links = db.scalars(select(models.VoucherLink).where(
         models.VoucherLink.tenant_id == tenant, models.VoucherLink.relation_type == "reversal",
         or_(models.VoucherLink.source_id == origin.id, models.VoucherLink.target_id == origin.id))).all()

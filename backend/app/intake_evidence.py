@@ -10,12 +10,14 @@ from fastapi import HTTPException
 
 
 def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers):
+    from .intake_installment import installment_groups, installment_proposal, installment_issue
+    from .intake_split import split_groups, split_proposal, split_issue
     from .intake_accrual import accrual_groups, accrual_proposal, accrual_issue
     from .intake_tax_settlement import tax_groups, tax_proposal, tax_issue
     candidates = []
     for kind, groups in (("claim", claim_groups(db, pool, can_claim)),
                          ("expense", settlement_groups(db, pool)), ("fee", fee_groups(db, pool)),
-                         ("tax", tax_groups(db, pool)), ("accrual", accrual_groups(db, pool))):
+                         ("installment", installment_groups(db, pool)), ("split", split_groups(db, pool)), ("tax", tax_groups(db, pool)), ("accrual", accrual_groups(db, pool))):
         for group in groups:
             candidates.append((kind, group))
     used = Counter(d.id for _, docs in candidates for d in docs)
@@ -69,7 +71,7 @@ def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers
         elif kind == "loose":
             issues.extend(fee_issues(docs) or ["核对银行收费汇总发票覆盖的流水、金额及期间，勿重复入账"])
         else:
-            proposal = {"fee": fee_proposal, "tax": tax_proposal, "accrual": accrual_proposal}.get(kind, settlement_proposal)(db, docs)
+            proposal = {"installment": installment_proposal, "split": split_proposal, "fee": fee_proposal, "tax": tax_proposal, "accrual": accrual_proposal}.get(kind, settlement_proposal)(db, docs)
             if proposal:
                 row.update(proposal=proposal, context=proposal["business_context"], open_prefill=True)
                 if proposal["ready_to_save"] and not proposal["missing"]:
@@ -78,7 +80,7 @@ def joint_rows(db, tenant, pool, selected, can_claim, identities, reverse, peers
                 else:
                     issues.extend(proposal["missing"] or ["请复核账套规则和分录金额"])
             else:
-                issues.append({"expense": settlement_issue,"tax": tax_issue,"accrual": accrual_issue}.get(kind, lambda d: "请核对银行收费期间及税额")(docs))
+                issues.append({"installment": installment_issue, "split": split_issue,"expense": settlement_issue,"tax": tax_issue,"accrual": accrual_issue}.get(kind, lambda d: "请核对银行收费期间及税额")(docs))
         yield row, docs
 
 

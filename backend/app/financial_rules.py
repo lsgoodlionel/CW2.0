@@ -365,7 +365,8 @@ def _detail_plan(db, lock=False):
     for group in dict.fromkeys(("general", industry)):
         details = dict(DETAIL_PACKS.get(group, {}))
         if group == "general":
-            details["2221"] = "应交企业所得税 应交个人所得税 应交印花税 应交城市维护建设税 应交教育费附加 应交地方教育费附加"
+            details["6711"] = "税收滞纳金"
+            details["2221"] = "应交企业所得税 应交个人所得税 应交印花税 应交城市维护建设税 应交教育费附加 应交地方教育费附加 应交消费税 应交房产税 应交城镇土地使用税 应交车船税 应交资源税 应交土地增值税 应交契税 应交环境保护税"
             if company and company.taxpayer_kind == "small":
                 details["2221"] += " 应交增值税"
             if company and company.taxpayer_kind == "general":

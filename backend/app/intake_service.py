@@ -321,6 +321,10 @@ def _bank_upper_amount(raw: str) -> str | None:
 def extract_text_fields(text: str, source: str) -> dict:
     """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
     text = text[:100_000]
+    from .intake_split import split_fields
+    split = split_fields(text, source)
+    if split is not None:
+        return split
     money = r"(?:CNY|RMB|[¥￥])?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,.])"
     day = r"(20\d{2}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)"
     number = r"\s*[:：]?\s*([a-z0-9][a-z0-9_-]{3,79})(?![a-z0-9_-])"
@@ -391,6 +395,7 @@ def extract_text_fields(text: str, source: str) -> dict:
             elif label == "验收入库":
                 patterns["total_amount"] = r"(?:验收含税金额|入库含税金额|价税合计)\s*[:：]?\s*" + money
             elif label == "银行回单":
+                patterns["split_no"] = r"分割单(?:编号|号)" + number
                 patterns.update({
                     "transaction_no": r"(?:交易流水号?|交易单号|交易编号|银行流水号)" + number,
                     "receipt_no": r"回单(?:编号|号)" + number,
@@ -482,6 +487,8 @@ def extract_text_fields(text: str, source: str) -> dict:
     settlement_fields(fields, text, source)
     from .intake_accrual import accrual_fields
     accrual_fields(fields, text, source)
+    from .intake_installment import installment_fields
+    installment_fields(fields, text, source)
     from .intake_tax_settlement import tax_fields
     tax_fields(fields, text, source)
     compact_bill = "".join(text.split())
@@ -647,7 +654,7 @@ def extract_pdf_fields(path: Path) -> dict:
             elif fields[name]["value"] != item["value"]:
                 fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
-    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单", "委托代领授权书"} and "total_amount" in fields:
+    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单", "委托代领授权书", "费用分割单", "分割结算确认单"} and "total_amount" in fields:
         return fields
     if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
             or ({"transaction_amount", "transaction_on"} <= fields.keys()
@@ -712,6 +719,11 @@ def _document_type(fields: dict, warnings: list) -> str:
     if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label in {"费用分割单", "分割结算确认单"}:
+        if invoice or "transaction_no" in fields or "transaction_amount" in fields:
+            warnings.append("分割资料与其他原件混排，请分开上传")
+            return "unknown"
+        return "expense_split" if label == "费用分割单" else "split_settlement"
     if label == "委托代领授权书":
         if invoice or "transaction_no" in fields or "transaction_amount" in fields:
             warnings.append("委托书与其他原件混排，请拆分后上传")

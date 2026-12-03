@@ -104,7 +104,7 @@ def _document(db: Session, document_id: int) -> IntakeDocument:
 
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
     visible = {k: v for k, v in (document.extracted_fields or {}).items()
-               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER)}
+               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER, "_split_review", "_settlement_operations", "_settlement_plan")}
     if isinstance(visible.get("agent_account"), dict):
         visible["agent_account"] = {"value": "****" + str(visible["agent_account"].get("value", ""))[-4:]}
     return {
@@ -224,6 +224,9 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
         raise HTTPException(422, "未识别到新字段，保留原结果")
     fields = deepcopy(doc.extracted_fields)
     fields.pop(AUTHORIZATION_MARKER, None)
+    fields.pop("_split_review", None)
+    fields.pop("_settlement_operations", None)
+    fields.pop("_settlement_plan", None)
     for key, item in incoming.items():
         if key not in fields:
             fields[key] = item
@@ -346,7 +349,7 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
     if not proposal["ready_to_save"]:
         raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
                                   "missing": proposal["missing"]})
-    if proposal.get("origin_voucher_id") is not None:
+    if proposal.get("origin_voucher_id") is not None or proposal.get("settlement_operations"):
         from .intake_reconcile import verify_sources
         verify_sources(documents)
         return {**_save_reconciled_draft(db, payload.document_ids, proposal), "warnings": proposal["warnings"]}
@@ -470,6 +473,9 @@ def _save_reconciled_draft(db, ids, proposal):
         raise HTTPException(409, "原件或分录尚需核对")
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
         customer_id=proposal["customer_id"], status="draft", entries=proposal["entries"])
+    if proposal.get("settlement_operations"):
+        from .settlement_operations import save
+        return save(db, ids, proposal)
     origin_id = proposal.get("origin_voucher_id")
     if origin_id is None:
         return {"voucher_id": create_draft(db, ids, voucher).id, "status": "draft"}
@@ -657,3 +663,11 @@ def allocation_preview(payload: AllocationPreview, user=Depends(current_user)):
     _guard(user, 'view')
     _tenant_id()
     return allocate(payload)
+
+
+from .intake_split_router import router as split_router
+router.include_router(split_router)
+
+
+from .settlement_operations_router import router as settlement_operations_router
+router.include_router(settlement_operations_router)

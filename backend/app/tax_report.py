@@ -914,6 +914,9 @@ def _expense_prefill(db, year):
     amounts = {k: max(Z, sum((dr - cr for (code, detail), (dr, cr) in sub.items()
                                if code in ("6601", "6602") and detail.strip() in names), Z))
                for k, names in _EXPENSE_NAMES.items()}
+    # 只取明确的税收滞纳金，普通合同违约金、未过账草稿及独立损益结转均不计入。
+    amounts["tax_late_fee"] = max(Z, sum((dr - cr for (code, detail), (dr, cr) in sub.items()
+                                         if code == "6711" and detail.strip() == "税收滞纳金"), Z))
     deemed = db.scalar(select(models.TaxAdjustment.add_amount).where(
         models.TaxAdjustment.year == year, models.TaxAdjustment.line_no == "2")) or Z
     amounts["base"] = max(Z, -mv["6001"] - mv["6051"] + deemed)
@@ -942,6 +945,9 @@ def compute_a105000(db: Session, year: int):
         tax = min(book * Decimal(".60"), amounts["base"] * Decimal(".005")).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP)
         vals["15"] = dict(book=book, tax=tax, add=book-tax, reduce=Z)
+    if "20" not in recs:
+        late_fee = amounts["tax_late_fee"]
+        vals["20"] = dict(book=late_fee, tax=Z, add=late_fee, reduce=Z)
     salary = compute_a105050(db, year, amounts)[-1]
     vals["14"] = dict(_linked(salary[6]), book=salary[2], tax=salary[5])
     ad = {r[0]: r[2] for r in compute_a105060(db, year, amounts)}
@@ -1757,6 +1763,7 @@ def build_cit_quarterly_xlsx(db: Session, year: int, quarter: int) -> bytes:
 
 ANNUAL_SOURCE = "https://12366.chinatax.gov.cn/bzds/056/056.html"
 ANNUAL_WARNINGS = [
+    "A105000第20行按营业外支出中税收滞纳金明细本年正净额全额调增（企业所得税法第十条第三项）。另核加收利息、退回及其他明细，手工行优先。",
     "A105000第15行、A105050及A105060仅预填销售、管理费用明确明细正净额。请补核成本、研发、其他明细及负数。手工行覆盖自动值。",
     "招待费按发生额60%与基数5‰孰低暂算，广宣费默认15%。基数为营业收入加A105000第2行调增，最低零。核实视同销售、支出关联性、扣除资格及特殊行业比例。",
     "薪酬只预填账载，未填实际及税收金额时全额暂调增，请核对支付时间、扣除限额及结转资格后更正。",
@@ -1872,6 +1879,8 @@ def build_cit_annual_xlsx(db: Session, year: int, preview_token=None) -> bytes:
         info = snapshot["basis"][line]
         ws.append([line, label, value, info["source"], info["formula"], info["review"]])
     ws.append([snapshot["source_url"]])
+    ws.append(["税收滞纳金不得扣除", "https://tianjin.chinatax.gov.cn/11200000000/0300/030004/03000418/20240123165804638.shtml"])
+    ws.append(["A105000 填报说明", "https://12366.chinatax.gov.cn/bzds/053/053.html"])
     ws.append(["招待费及扣除基数", "https://www.chinatax.gov.cn/chinatax/n810356/n3010387/c5240872/content.html"])
     for model, form in (("TaxAdjustment", "A105000"), ("TaxSalaryAdjust", "A105050"), ("TaxAdMedia", "A105060")):
         ws.append([form, "已保存手工行 " + ("、".join(snapshot["overrides"][model]) or "无")])

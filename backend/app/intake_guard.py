@@ -177,6 +177,8 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
                  payload: schemas.VoucherCreate | None = None) -> str:
     from .intake_authorization import check_voucher_authority
     check_voucher_authority(db, voucher, documents, payload)
+    from .intake_split import check_split_voucher
+    check_split_voucher(db, voucher, documents, payload)
     source = payload or voucher
     data = {
         "voucher_no": source.voucher_no or voucher.voucher_no,
@@ -210,6 +212,10 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         from .voucher_attachments import parse_required_attachment_kinds
         data["required_attachment_kinds"] = sorted(parse_required_attachment_kinds(
             voucher.required_attachment_kinds))
+    from .settlement_operations import guard as settlement_guard
+    settlement_state = settlement_guard(db, voucher, documents, payload)
+    if settlement_state:
+        data["settlements"] = settlement_state
     write_off = _write_off_snapshot(db, voucher, documents, source)
     if write_off:
         data["write_off"] = write_off

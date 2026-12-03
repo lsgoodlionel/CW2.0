@@ -76,6 +76,9 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
             gross_expense_confirmed or tax_choices.get(invoices[0].id) == "gross"))
         if proposal:
             return proposal
+    if any(field(d,"settlement_origin") for d in documents):
+        from .intake_installment import installment_proposal
+        return installment_proposal(db,documents)
     if any(field(d, "tax_payment_no") for d in documents) and context in {"未说明", "单税种已计提并缴清"}:
         from .intake_tax_settlement import tax_proposal, tax_issue
         proposal = tax_proposal(db, documents) if not critical_warnings else None

@@ -35,6 +35,14 @@ def tax_fields(fields, text, source):
     for key, regex in patterns.items():
         for m in re.finditer(regex, text):
             _append_candidate(fields, key, m[1].strip(), source, m[0])
+    from .intake_tax_mixed import mixed_tax_fields
+    if mixed_tax_fields(fields, text, source):
+        return
+    if (label == "银行回单" and fields.get("tax_payment_no")
+            and re.search(r"(?m)^(?:交易摘要|摘要|用途)[：:]\s*(?:税款及滞纳金|税款及税收滞纳金|税收滞纳金)\s*$", text)
+            and not re.search(r"罚款|部分缴|分期缴|冲正|退款|退税|缴款失败|未缴清|作废|撤销|退库|减免", text)):
+        _append_candidate(fields, "tax_includes_late_fee", "含税收滞纳金", source, "含税收滞纳金")
+        return
     if re.search(r"滞纳金|罚款|分期缴|部分缴|退税|冲正|缴款失败|未缴清", text):
         _append_candidate(fields, "tax_review", "需拆分或核对缴款状态", source, "需拆分或核对缴款状态")
 
@@ -107,6 +115,9 @@ def _origin(db, tenant, account_id, detail, dates, day, total, tax_type):
 
 
 def tax_proposal(db, docs):
+    if any(field(d, "tax_items") or field(d, "tax_includes_late_fee") for d in docs):
+        from .intake_tax_mixed import mixed_tax_proposal
+        return mixed_tax_proposal(db, docs)
     if sorted(d.document_type for d in docs) != ["payment", "tax_payment"]:
         return None
     tenant = get_current_tenant() or 1

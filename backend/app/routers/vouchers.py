@@ -392,6 +392,12 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    system_link = db.scalar(select(models.VoucherLink).where(
+        models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")),
+        or_(models.VoucherLink.target_id == voucher_id,
+            (models.VoucherLink.source_id == voucher_id) & (voucher.status != "draft"))))
+    if system_link:
+        raise HTTPException(409,"该凭证涉及系统核销，请先核对关联结算；仅可删除尚未过账的结算草稿释放占用")
     # 红冲凭证与原凭证互为抵消,须成对存在;禁止单独删除任一方,避免账簿失衡
     rev = db.scalar(select(models.VoucherLink).where(
         models.VoucherLink.relation_type == "reversal",
@@ -411,6 +417,22 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
             models.ContractVoucherLink.voucher_id == voucher_id)) is not None:
         raise HTTPException(status_code=409,
                             detail="该凭证已关联合同,请先解除合同关联再删除")
+    if voucher.status == "draft":
+        from ..intake_models import IntakeDocument
+        from ..intake_guard import IntakePostingReview
+        for review in db.scalars(select(IntakePostingReview).where(IntakePostingReview.voucher_id == voucher_id)):
+            db.delete(review)
+        system_sources = db.scalars(select(models.VoucherLink).where(
+            models.VoucherLink.source_id == voucher_id,
+            models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")))).all()
+        for relation in system_sources:
+            db.delete(relation)
+        for document in db.scalars(select(IntakeDocument).where(
+                IntakeDocument.voucher_id == voucher_id)):
+            document.voucher_id = None
+            document.status = "assigned" if document.expense_claim_id else "needs_review"
+            document.extracted_fields = {k:v for k,v in document.extracted_fields.items()
+                if k not in ("_settlement_operations", "_settlement_plan", "_intake_write_off")}
     db.delete(voucher)
     db.commit()
 
@@ -448,6 +470,8 @@ def delete_link(link_id: int, db: Session = Depends(get_db)):
     link = tenant_get(db, models.VoucherLink, link_id)
     if link is None:
         raise HTTPException(status_code=404, detail="关联不存在")
+    if link.note in ("智能分次核销", "智能收集整笔核销"):
+        raise HTTPException(409,"系统核销关联不能单独删除，未过账请删除结算草稿后重新办理")
     db.delete(link)
     db.commit()
 
@@ -466,6 +490,10 @@ def reverse_voucher(
     if origin is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
 
+    if db.scalar(select(models.VoucherLink.id).where(
+            models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")),
+            or_(models.VoucherLink.source_id == voucher_id, models.VoucherLink.target_id == voucher_id))):
+        raise HTTPException(409,"该凭证存在系统核销，须先核对原结算及退款，不能直接整笔红冲")
     vdate = reverse_date or datetime.now(ZoneInfo("Asia/Shanghai")).date()
     reversal = models.Voucher(
         voucher_no=_next_voucher_no(db, vdate),
