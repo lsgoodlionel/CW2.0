@@ -1,8 +1,10 @@
+import AnnualEntries from './AnnualEntries'
+import { AnnualAmount, EditorAmount, type AnnualEvidence } from './AnnualAmount'
 import VatReview from './VatReview'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Table, Tag, Button, Space, Modal, Form, Input, Select, InputNumber, DatePicker,
-  Popconfirm, message, Tabs, Card, Divider, Alert, Segmented, Collapse,
+  Tooltip, Popconfirm, message, Tabs, Card, Divider, Alert, Segmented, Collapse, Checkbox,
 } from 'antd'
 import { PlusOutlined, DownloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
@@ -32,9 +34,9 @@ interface TaxAudit {
   filings: TaxFilingAudit[]
 }
 interface Meta { tax_type: Record<string, string>; taxpayer_type: Record<string, string>; status: Record<string, string>; approval_enabled?: boolean }
-interface CitRow { line_no: string; label: string; amount: number; level: number; category?: string }
+interface CitRow extends AnnualEvidence { line_no: string; label: string; amount: number; level: number; category?: string }
 interface A104Row { line_no: string; label: string; sell: number; admin: number; fin: number }
-interface A105Row {
+interface A105Row extends OverrideRow {
   line_no: string; label: string; level: number; editable: boolean
   book: number; tax: number; add: number; reduce: number
 }
@@ -49,11 +51,11 @@ interface A105080Row {
 interface A107Row {
   line_no: string; item: string; amount: number; level: number; editable: boolean
 }
-interface A105050Row {
+interface A105050Row extends OverrideRow {
   line_no: string; item: string; level: number; editable: boolean
   book: number; actual: number; prev: number; tax: number; adjust: number; carry: number
 }
-interface A105060Row { line_no: string; item: string; amount: number; editable: boolean }
+interface A105060Row extends OverrideRow { line_no: string; item: string; amount: number; editable: boolean }
 interface A201020Row {
   line_no: string; item: string; level: number; editable: boolean
   orig: number; book: number; normal: number; accel: number; reduce: number; benefit: number
@@ -67,6 +69,10 @@ interface SmallMicroCheck { mode: string; effective: boolean; qualified: boolean
 interface TaxpayerCheck { sales_12m: number; limit: number; should_be: string; current: string; mismatch: boolean; reason: string }
 interface Reconcile { annual_taxable: number; q4_prepay_profit: number; diff: number; note: string }
 interface ReportChecks { small_micro: SmallMicroCheck; taxpayer: TaxpayerCheck; reconcile?: Reconcile }
+interface AnnualPreview {
+  rows: CitRow[]; schedules: Schedules; checks: ReportChecks
+  warnings: string[]; source_url: string; preview_token: string
+}
 interface Schedules { A101010: CitRow[]; A102010: CitRow[]; A104000: A104Row[] }
 
 const STATUS_COLOR: Record<string, string> = { pending: 'default', filed: 'processing', paid: 'success' }
@@ -368,6 +374,9 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
   const [year, setYear] = useState<number>(now.year())
   const [quarter, setQuarter] = useState<number>(Math.floor((now.month()) / 3) + 1)
   const [preview, setPreview] = useState<CitRow[]>([])
+  const [annual, setAnnual] = useState<(AnnualPreview & {year: number}) | null>(null)
+  const [verified, setVerified] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [sched, setSched] = useState<Schedules | null>(null)
   const [checks, setChecks] = useState<ReportChecks | null>(null)
   const [vatRate, setVatRate] = useState<number>(0.01)
@@ -379,17 +388,19 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
   const [failure, setFailure] = useState('')
   const [small, setSmall] = useState(false)
   useEffect(() => { http.get('/company').then(r => setSmall(r.data.taxpayer_kind === 'small')).catch(() => setSmall(false)) }, [])
-  const unavailable = !(isVat ? vatRows : preview)?.length
+  const unavailable = exporting || !(isVat ? vatRows : preview)?.length ||
+    (isAnnual && (!verified || !annual?.preview_token || annual.year !== year))
   const loadPreview = useCallback(() => {
     const id = ++request.current
+    setAnnual(null); setVerified(false)
     setPreview([]); setSched(null); setChecks(null); setVatRows([]); setFailure('')
     const fail = (err: {response?: {data?: {detail?: unknown}}}) => {
       const detail = err.response?.data?.detail
       if (request.current === id) setFailure(typeof detail === 'string' ? detail : '测算失败，请检查企业信息与科目覆盖')
     }
     if (reportType === 'annual') {
-      http.get<{ rows: CitRow[]; schedules: Schedules; checks: ReportChecks }>('/tax/report/cit-annual/preview', { params: { year } })
-        .then((r) => { if (id !== request.current) return; setPreview(r.data.rows); setSched(r.data.schedules); setChecks(r.data.checks) }).catch(fail)
+      http.get<AnnualPreview>('/tax/report/cit-annual/preview', { params: { year } })
+        .then((r) => { if (id !== request.current) return; setPreview(r.data.rows); setAnnual({...r.data, year}); setSched(r.data.schedules); setChecks(r.data.checks) }).catch(fail)
     } else if (reportType === 'vat') {
       http.get<{ rows: VatRow[] }>('/tax/report/vat-small/preview', { params: { year, quarter, rate: vatRate } })
         .then((r) => { if (id === request.current) setVatRows(r.data.rows) }).catch(fail)
@@ -400,24 +411,50 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
   }, [reportType, year, quarter, vatRate])
   useEffect(() => { loadPreview() }, [loadPreview])
 
-  const download = () => {
+  const download = async () => {
+    if (unavailable) return
+    if (isAnnual && annual) {
+      const version = request.current
+      setExporting(true)
+      try {
+        const { data } = await http.get<Blob>('/tax/report/cit-annual', {
+          params: {year, preview_token: annual.preview_token}, responseType: 'blob',
+        })
+        if (version !== request.current) return
+        const href = URL.createObjectURL(data)
+        const link = document.createElement('a')
+        link.href = href
+        link.download = year + '年度企业所得税汇算核对底稿.xlsx'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(href), 30000)
+      } catch {
+        if (version === request.current) {
+          message.warning('年度底稿未导出，请重新核对刷新后的结果')
+          loadPreview()
+        }
+      } finally { setExporting(false) }
+      return
+    }
     let url = ''
-    if (reportType === 'annual') url = `/api/tax/report/cit-annual?year=${year}`
-    else if (reportType === 'vat') url = `/api/tax/report/vat-small?year=${year}&quarter=${quarter}&rate=${vatRate}`
+    if (reportType === 'vat') url = `/api/tax/report/vat-small?year=${year}&quarter=${quarter}&rate=${vatRate}`
     else url = `/api/tax/report/cit-quarterly?year=${year}&quarter=${quarter}`
     window.open(withToken(url), '_blank')
   }
   const createPending = async () => {
+    if (unavailable) return
+    const version = request.current
     try {
       const r = await http.post<TaxFiling>('/tax/filings/from-report', {
         report_type: reportType, year, quarter: isAnnual ? null : quarter,
         rate: isVat ? vatRate : null,
+        ...(isAnnual && annual ? {preview_token: annual.preview_token} : {}),
       })
       message.success(`已生成 ${r.data.period} 待申报记录，请核对后申报`)
       onCreated()
     } catch (error: unknown) {
       const detail = (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      if (detail) message.warning(detail)
+      if (typeof detail === "string") message.warning(detail)
+      if (isAnnual && version === request.current) loadPreview()
     }
   }
 
@@ -430,12 +467,14 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
     { title: '行次', dataIndex: 'line_no', width: 60 },
     { title: '类别', dataIndex: 'category', width: 120 },
     { title: '项目', dataIndex: 'label', render: renderLabel },
-    { title: '本年金额', dataIndex: 'amount', width: 160, align: 'right' as const, render: renderAmount },
+    { title: '本年金额', dataIndex: 'amount', width: 160, align: 'right' as const,
+      render: (v: number, row: CitRow) => <AnnualAmount table="A100000" row={row} value={v} /> },
   ]
-  const scheduleCols = [
+  const scheduleCols = (table: 'A101010' | 'A102010') => [
     { title: '行次', dataIndex: 'line_no', width: 60 },
     { title: '项目', dataIndex: 'label', render: renderLabel },
-    { title: '本年金额', dataIndex: 'amount', width: 160, align: 'right' as const, render: renderAmount },
+    { title: '本年金额', dataIndex: 'amount', width: 160, align: 'right' as const,
+      render: (v: number, row: CitRow) => <AnnualAmount table={table} row={row} value={v} /> },
   ]
 
   const title = isVat
@@ -474,8 +513,25 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
         message={isVat
           ? '以已记账主营及其他业务收入估算，假定按季、单一征收率。2023–2025 年含 30 万元，2026–2027 年须低于 30 万元才按门槛免税。请核对当期身份、计税销售额、专票、差额、免税、城建税率与附加减免资格，不能直接申报。'
           : isAnnual
-            ? '年报按账套全年数据自动计算利润总额及应纳税额;境外所得、纳税调整、各类优惠、预缴税额及总分机构分摊等行次默认 0,导出后可结合各附表按实际手工调整再报送。'
+            ? '悬停或点开带下划线的数字，可看取数来源、公式及核验方法。底稿只使用已保存资料，暂列零的项目仍需核对。'
             : '本表按账套数据自动计算本年累计(年初→季末);优惠、预缴、纳税调整等行次默认 0,导出后可在 Excel 中按实际手工调整再报送。'} />
+      {isAnnual && annual && <Card size="small" title={year+' 年度核对事项'}
+        extra={annual.source_url && <a href={annual.source_url} target="_blank" rel="noreferrer">核对官方填报说明</a>}
+        style={{ marginBottom: 12 }}>
+        {annual.warnings?.length > 0 && <Alert type="warning" showIcon message="本年度测算提示"
+          description={<ul style={{margin:0, paddingLeft:18}}>{annual.warnings.map((w,i) => <li key={i}>{w}</li>)}</ul>} />}
+        <Collapse ghost size="small" items={[{key:'entries',label:'查看当年损益来源凭证（需凭证查看权限）',
+          children:<AnnualEntries year={year} key={annual.preview_token}/>}, { key:'review', label:'按主表行次查看风险与核验方法',
+          children:<div style={{maxHeight:300, overflowY:'auto'}}>{annual.rows.filter(r=>r.review).map(r=>
+            <p key={r.line_no}><b>第 {r.line_no} 行 {r.label}</b>　{r.review}</p>)}</div>,
+        }]} />
+        <Space wrap>
+          <Checkbox checked={verified} disabled={!annual.preview_token} onChange={e=>setVerified(e.target.checked)}>
+            我已保存附表，核对本年度取数及风险提示，同意导出底稿或生成待申报记录
+          </Checkbox>
+          <Button size="small" onClick={loadPreview}>重新测算</Button>
+        </Space>
+      </Card>}
       {checks && !isVat && <ReportCheckPanel checks={checks} isAnnual={isAnnual} />}
       {isVat && (
         <Table rowKey="item" size="small" pagination={false} dataSource={vatRows}
@@ -500,30 +556,30 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
         ]} />
       )}
       {isAnnual && (
-        <Tabs size="small" items={[
+        <div key={year} onChangeCapture={() => setVerified(false)}><Tabs size="small" items={[
           { key: 'main', label: 'A100000 主表', children: (
             <Table rowKey="line_no" size="small" pagination={false} dataSource={preview} columns={annualCols} />
           ) },
           { key: 'a101', label: 'A101010 收入', children: (
             <Table rowKey="line_no" size="small" pagination={false} dataSource={sched?.A101010 || []}
-              columns={scheduleCols} />
+              columns={scheduleCols('A101010')} />
           ) },
           { key: 'a102', label: 'A102010 成本', children: (
             <Table rowKey="line_no" size="small" pagination={false} dataSource={sched?.A102010 || []}
-              columns={scheduleCols} />
+              columns={scheduleCols('A102010')} />
           ) },
           { key: 'a104', label: 'A104000 期间费用', children: (
             <Table rowKey="line_no" size="small" pagination={false} dataSource={sched?.A104000 || []}
               columns={[
                 { title: '行次', dataIndex: 'line_no', width: 60 },
                 { title: '项目', dataIndex: 'label' },
-                { title: '销售费用', dataIndex: 'sell', width: 120, align: 'right' as const, render: (v: number) => formatYuan(v) },
-                { title: '管理费用', dataIndex: 'admin', width: 120, align: 'right' as const, render: (v: number) => formatYuan(v) },
-                { title: '财务费用', dataIndex: 'fin', width: 120, align: 'right' as const, render: (v: number) => formatYuan(v) },
+                { title: '销售费用', dataIndex: 'sell', width: 120, align: 'right' as const, render: (v: number, row: A104Row) => <AnnualAmount table="A104000" row={row} value={v} code="6601" /> },
+                { title: '管理费用', dataIndex: 'admin', width: 120, align: 'right' as const, render: (v: number, row: A104Row) => <AnnualAmount table="A104000" row={row} value={v} code="6602" /> },
+                { title: '财务费用', dataIndex: 'fin', width: 120, align: 'right' as const, render: (v: number, row: A104Row) => <AnnualAmount table="A104000" row={row} value={v} code="6603" /> },
               ]} />
           ) },
           { key: 'a105', label: 'A105000 纳税调整', children: (
-            <A105Editor year={year} onSaved={loadPreview} />
+            <A105Editor token={annual?.preview_token} key={year} year={year} onSaved={loadPreview} />
           ) },
           { key: 'a106', label: 'A106000 弥补亏损', children: (
             <A106Editor year={year} onSaved={loadPreview} />
@@ -535,38 +591,94 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
             <A107Editor year={year} onSaved={loadPreview} />
           ) },
           { key: 'a105050', label: 'A105050 职工薪酬', children: (
-            <A105050Editor year={year} onSaved={loadPreview} />
+            <A105050Editor token={annual?.preview_token} key={year} year={year} onSaved={loadPreview} />
           ) },
           { key: 'a105060', label: 'A105060 广宣费', children: (
-            <A105060Editor year={year} onSaved={loadPreview} />
+            <A105060Editor token={annual?.preview_token} key={year} year={year} onSaved={loadPreview} />
           ) },
           { key: 'pref', label: '税收优惠', children: (
             <PrefEditor year={year} onSaved={loadPreview} />
           ) },
-        ]} />
+        ]} /></div>
       )}
     </Card>
   )
 }
 
+interface OverrideRow {
+  line_no: string
+  editable: boolean
+  override: boolean
+  level?: number
+  change?: 'manual' | 'reset'
+}
+type PrefillTable = 'A105000' | 'A105050' | 'A105060'
+
+function keepOverride(r: OverrideRow) {
+  return r.editable && (r.change ? r.change === 'manual' : r.override)
+}
+
+function fromBook(table: PrefillTable, ln: string) {
+  return table === 'A105000' ? ln === '15' : table === 'A105060' ? ln === '1'
+    : ['1', '3', '4', '7', '8', '9', '10', '11'].includes(ln)
+}
+
+function inputHelp(table: PrefillTable, r: OverrideRow) {
+  const origin = keepOverride(r) ? '手工整行覆盖。恢复默认并保存可重新取数。' : ''
+  if (r.change === 'reset') return '保存后重新取数。'
+  if (!fromBook(table, r.line_no)) return origin + (table === 'A105060' && r.line_no === '2'
+    ? '默认 0.15，按所属年度及行业核对资格和比例。' : '默认零，核对明细账及上年度申报记录。')
+  return origin + '默认按本年已过账销售、管理费用中可匹配明细名称的借贷净额取正数。检查其他科目和未分类明细。' + {
+    A105000: '扣除额暂取账载的60%与收入基数的5‰中较小值，差额调增。基数取营业收入加本表第2行调增，最低为零。核对业务用途、视同销售及重复计入。',
+    A105050: '仅预填账载，其他栏默认零，暂全额调增。按工资表、支付凭证、结转台账及适用限额填写实际发生与税收金额。',
+    A105060: '核实广告合同、发票、结转及适用比例。基数取营业收入加A105000第2行调增，最低为零，检查重复计入。',
+  }[table]
+}
+
+function OverrideLabel({label, table, row, saving, onChange}: {
+  label: string; table: PrefillTable; row: OverrideRow; saving: boolean
+  onChange: (v: 'reset' | 'manual') => void
+}) {
+  const title = renderLabel(label, {level: row.level ?? 0})
+  if (!row.editable) return title
+  const manual = keepOverride(row)
+  const book = fromBook(table, row.line_no)
+  const reset = row.change === 'reset'
+  return <>{title}
+    <div>
+      <Tooltip title={inputHelp(table, row)} trigger={['hover','click']}>
+        <Tag color={row.change ? 'orange' : manual ? 'purple' : book ? 'blue' : undefined}>
+          {reset ? '待恢复' : row.change ? '手工待保存' : manual ? '手工' : book ? '账载预填' : '默认'}
+        </Tag>
+      </Tooltip>
+      {(manual || reset || book) && <Button type="link" size="small" disabled={saving}
+        onClick={() => onChange(manual ? 'reset' : 'manual')}>
+        {reset ? '保留手工数' : manual ? '恢复默认' : '固定此行'}
+      </Button>}
+    </div>
+  </>
+}
+
 // A105000 纳税调整明细录入:明细行可编辑账载/税收/调增/调减,小计合计自动汇总并联动主表
-function A105Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
+function A105Editor({ year, onSaved, token }: { token?: string; year: number; onSaved: () => void }) {
   const [rows, setRows] = useState<A105Row[]>([])
   const [saving, setSaving] = useState(false)
 
-  const load = useCallback(() => {
+  useEffect(() => {
+    let current = true
     http.get<{ rows: A105Row[] }>('/tax/adjustments', { params: { year } })
-      .then((r) => setRows(r.data.rows))
-  }, [year])
-  useEffect(() => { load() }, [load])
-
+      .then((r) => {
+        if (current) setRows(rs => rs.some(x => x.change) ? rs : r.data.rows)
+      })
+    return () => { current = false }
+  }, [year, token])
   const setCell = (lineNo: string, key: 'book' | 'tax' | 'add' | 'reduce', v: number | null) =>
-    setRows((rs) => rs.map((r) => (r.line_no === lineNo ? { ...r, [key]: v ?? 0 } : r)))
+    setRows((rs) => rs.map((r) => (r.line_no === lineNo ? { ...r, change: 'manual', [key]: v ?? 0 } : r)))
 
   const save = async () => {
     setSaving(true)
     try {
-      const items = rows.filter((r) => r.editable).map((r) => ({
+      const items = rows.filter(keepOverride).map((r) => ({
         line_no: r.line_no, book_amount: r.book, tax_amount: r.tax,
         add_amount: r.add, reduce_amount: r.reduce,
       }))
@@ -577,20 +689,23 @@ function A105Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
 
   const numCell = (key: 'book' | 'tax' | 'add' | 'reduce') =>
     (v: number, r: A105Row) => (r.editable
-      ? <InputNumber size="small" value={v} controls={false} precision={2} style={{ width: 118 }}
-          onChange={(nv) => setCell(r.line_no, key, nv as number | null)} />
-      : formatYuan(v))
+      ? <Tooltip trigger={['hover', 'focus']} title={inputHelp('A105000', r)}><InputNumber disabled={saving || r.change === 'reset'} size="small" value={r.change === 'reset' ? null : v} controls={false} precision={2} style={{ width: 118 }}
+          onChange={(nv) => setCell(r.line_no, key, nv as number | null)} /></Tooltip>
+      : <EditorAmount table="A105000" row={r} value={v} column={key} />)
 
   return (
     <>
       <Space style={{ marginBottom: 8 }} wrap>
-        <Button type="primary" loading={saving} onClick={save}>保存纳税调整</Button>
+        <Button type="primary" loading={saving} disabled={!rows.some(r => r.change) || rows.some(r => r.editable && typeof r.override !== "boolean")} onClick={save}>保存纳税调整</Button>
         <span style={{ color: '#888' }}>明细行可录入账载/税收/调增/调减;小计、合计自动汇总,并联动主表行20/21。</span>
       </Space>
+      <p>悬停金额查看依据。修改任一栏后，整行按手工数保存。恢复默认在保存后生效。</p>
       <Table rowKey="line_no" size="small" pagination={false} dataSource={rows} scroll={{ x: 720 }}
         columns={[
           { title: '行次', dataIndex: 'line_no', width: 56 },
-          { title: '项目', dataIndex: 'label', render: renderLabel },
+          { title: '项目', dataIndex: 'label', render: (label: string, r: A105Row) =>
+            <OverrideLabel label={label} table="A105000" row={r} saving={saving} onChange={(change) =>
+              setRows((rs) => rs.map((x) => x.line_no === r.line_no ? { ...x, change } : x))} /> },
           { title: '账载金额', dataIndex: 'book', width: 130, align: 'right' as const, render: numCell('book') },
           { title: '税收金额', dataIndex: 'tax', width: 130, align: 'right' as const, render: numCell('tax') },
           { title: '调增金额', dataIndex: 'add', width: 130, align: 'right' as const, render: numCell('add') },
@@ -629,7 +744,7 @@ function A106Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
     (v: number, r: A106Row) => (r.editable
       ? <InputNumber size="small" value={v} controls={false} precision={2} style={{ width: 118 }}
           onChange={(nv) => setCell(r.line_no, key, nv as number | null)} />
-      : formatYuan(v))
+      : <EditorAmount table="A106000" row={r} value={v} column={key} />)
 
   return (
     <>
@@ -645,7 +760,7 @@ function A106Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
           { title: '当年亏损额', dataIndex: 'loss', width: 130, align: 'right' as const, render: numCell('loss') },
           { title: '当年待弥补的亏损额', dataIndex: 'pending', width: 150, align: 'right' as const, render: numCell('pending') },
           { title: '用本年度所得额弥补的以前年度亏损额', dataIndex: 'offset', width: 180, align: 'right' as const, render: numCell('offset') },
-          { title: '可结转以后年度弥补的亏损额', dataIndex: 'carry', width: 160, align: 'right' as const, render: (v: number) => formatYuan(v) },
+          { title: '可结转以后年度弥补的亏损额', dataIndex: 'carry', width: 160, align: 'right' as const, render: (v: number, r: A106Row) => <EditorAmount table="A106000" row={r} value={v} column="carry" /> },
         ]} />
     </>
   )
@@ -681,7 +796,7 @@ function A105080Editor({ year, onSaved }: { year: number; onSaved: () => void })
     (v: number, r: A105080Row) => (r.editable
       ? <InputNumber size="small" value={v} controls={false} precision={2} style={{ width: 110 }}
           onChange={(nv) => setCell(r.line_no, key, nv as number | null)} />
-      : formatYuan(v))
+      : <EditorAmount table="A105080" row={r} value={v} column={key} />)
 
   return (
     <>
@@ -697,7 +812,7 @@ function A105080Editor({ year, onSaved }: { year: number; onSaved: () => void })
           { title: '账载本年折旧摊销额', dataIndex: 'book_dep', width: 140, align: 'right' as const, render: numCell('book_dep') },
           { title: '资产计税基础', dataIndex: 'tax_basis', width: 120, align: 'right' as const, render: numCell('tax_basis') },
           { title: '税收折旧摊销额', dataIndex: 'tax_dep', width: 130, align: 'right' as const, render: numCell('tax_dep') },
-          { title: '纳税调整金额', dataIndex: 'adjust', width: 120, align: 'right' as const, render: (v: number) => formatYuan(v) },
+          { title: '纳税调整金额', dataIndex: 'adjust', width: 120, align: 'right' as const, render: (v: number, r: A105080Row) => <EditorAmount table="A105080" row={r} value={v} column="adjust" /> },
         ]} />
     </>
   )
@@ -745,7 +860,7 @@ function A107Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
             render: (v: number, r: A107Row) => (r.editable
               ? <InputNumber size="small" value={v} controls={false} precision={2} style={{ width: 130 }}
                   onChange={(nv) => setAmount(r.line_no, nv as number | null)} />
-              : formatYuan(v)) },
+              : <EditorAmount table="A107012" row={r} value={v} />) },
         ]} />
     </>
   )
@@ -851,20 +966,23 @@ function PrefEditor({ year, onSaved }: { year: number; onSaved: () => void }) {
 }
 
 // A105050 职工薪酬录入:明细行录入账载/实际发生/以前结转/税收金额,纳税调整=账载−税收,联动 A105000 行14
-function A105050Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
+function A105050Editor({ year, onSaved, token }: { token?: string; year: number; onSaved: () => void }) {
   const [rows, setRows] = useState<A105050Row[]>([])
   const [saving, setSaving] = useState(false)
-  const load = useCallback(() => {
+  useEffect(() => {
+    let current = true
     http.get<{ rows: A105050Row[] }>('/tax/salary-adjusts', { params: { year } })
-      .then((r) => setRows(r.data.rows))
-  }, [year])
-  useEffect(() => { load() }, [load])
+      .then((r) => {
+        if (current) setRows(rs => rs.some(x => x.change) ? rs : r.data.rows)
+      })
+    return () => { current = false }
+  }, [year, token])
   const setCell = (ln: string, key: 'book' | 'actual' | 'prev' | 'tax', v: number | null) =>
-    setRows((rs) => rs.map((r) => (r.line_no === ln ? { ...r, [key]: v ?? 0 } : r)))
+    setRows((rs) => rs.map((r) => (r.line_no === ln ? { ...r, change: 'manual', [key]: v ?? 0 } : r)))
   const save = async () => {
     setSaving(true)
     try {
-      const items = rows.filter((r) => r.editable).map((r) => ({
+      const items = rows.filter(keepOverride).map((r) => ({
         line_no: r.line_no, book_amount: r.book, actual_amount: r.actual,
         prev_carry: r.prev, tax_amount: r.tax,
       }))
@@ -874,45 +992,51 @@ function A105050Editor({ year, onSaved }: { year: number; onSaved: () => void })
   }
   const numCell = (key: 'book' | 'actual' | 'prev' | 'tax') =>
     (v: number, r: A105050Row) => (r.editable
-      ? <InputNumber size="small" value={v} controls={false} precision={2} style={{ width: 100 }}
-          onChange={(nv) => setCell(r.line_no, key, nv as number | null)} />
-      : formatYuan(v))
+      ? <Tooltip trigger={['hover', 'focus']} title={inputHelp('A105050', r)}><InputNumber disabled={saving || r.change === 'reset'} size="small" value={r.change === 'reset' ? null : v} controls={false} precision={2} style={{ width: 100 }}
+          onChange={(nv) => setCell(r.line_no, key, nv as number | null)} /></Tooltip>
+      : <EditorAmount table="A105050" row={r} value={v} column={key} />)
   return (
     <>
       <Space style={{ marginBottom: 8 }} wrap>
-        <Button type="primary" loading={saving} onClick={save}>保存职工薪酬</Button>
+        <Button type="primary" loading={saving} disabled={!rows.some(r => r.change) || rows.some(r => r.editable && typeof r.override !== "boolean")} onClick={save}>保存职工薪酬</Button>
         <span style={{ color: '#888' }}>录入各项账载/实际发生/税收金额;纳税调整=账载−税收,合计联动 A105000 行14、主表纳税调整。</span>
       </Space>
+      <p>悬停金额查看依据。修改任一栏后，整行按手工数保存。恢复默认在保存后生效。</p>
       <Table rowKey="line_no" size="small" pagination={false} dataSource={rows} scroll={{ x: 880 }}
         columns={[
           { title: '行次', dataIndex: 'line_no', width: 50 },
-          { title: '项目', dataIndex: 'item', render: renderLabel },
+          { title: '项目', dataIndex: 'item', render: (label: string, r: A105050Row) =>
+            <OverrideLabel label={label} table="A105050" row={r} saving={saving} onChange={(change) =>
+              setRows((rs) => rs.map((x) => x.line_no === r.line_no ? { ...x, change } : x))} /> },
           { title: '账载金额', dataIndex: 'book', width: 104, align: 'right' as const, render: numCell('book') },
           { title: '实际发生额', dataIndex: 'actual', width: 104, align: 'right' as const, render: numCell('actual') },
           { title: '以前年度结转', dataIndex: 'prev', width: 110, align: 'right' as const, render: numCell('prev') },
           { title: '税收金额', dataIndex: 'tax', width: 104, align: 'right' as const, render: numCell('tax') },
-          { title: '纳税调整', dataIndex: 'adjust', width: 104, align: 'right' as const, render: (v: number) => formatYuan(v) },
-          { title: '结转以后', dataIndex: 'carry', width: 104, align: 'right' as const, render: (v: number) => formatYuan(v) },
+          { title: '纳税调整', dataIndex: 'adjust', width: 104, align: 'right' as const, render: (v: number, r: A105050Row) => <EditorAmount table="A105050" row={r} value={v} column="adjust" /> },
+          { title: '结转以后', dataIndex: 'carry', width: 104, align: 'right' as const, render: (v: number, r: A105050Row) => <EditorAmount table="A105050" row={r} value={v} column="carry" /> },
         ]} />
     </>
   )
 }
 
 // A105060 广宣费录入:行1本年支出、行2扣除率、行4以前结转 可录入;限额/扣除/调整/结转自动,纳税调整联动 A105000 行16
-function A105060Editor({ year, onSaved }: { year: number; onSaved: () => void }) {
+function A105060Editor({ year, onSaved, token }: { token?: string; year: number; onSaved: () => void }) {
   const [rows, setRows] = useState<A105060Row[]>([])
   const [saving, setSaving] = useState(false)
-  const load = useCallback(() => {
+  useEffect(() => {
+    let current = true
     http.get<{ rows: A105060Row[] }>('/tax/ad-medias', { params: { year } })
-      .then((r) => setRows(r.data.rows))
-  }, [year])
-  useEffect(() => { load() }, [load])
+      .then((r) => {
+        if (current) setRows(rs => rs.some(x => x.change) ? rs : r.data.rows)
+      })
+    return () => { current = false }
+  }, [year, token])
   const setAmount = (ln: string, v: number | null) =>
-    setRows((rs) => rs.map((r) => (r.line_no === ln ? { ...r, amount: v ?? 0 } : r)))
+    setRows((rs) => rs.map((r) => (r.line_no === ln ? { ...r, change: 'manual', amount: v ?? 0 } : r)))
   const save = async () => {
     setSaving(true)
     try {
-      const items = rows.filter((r) => r.editable).map((r) => ({ line_no: r.line_no, amount: r.amount }))
+      const items = rows.filter(keepOverride).map((r) => ({ line_no: r.line_no, amount: r.amount }))
       const res = await http.put<{ rows: A105060Row[] }>('/tax/ad-medias', { report_year: year, items })
       setRows(res.data.rows); message.success('广宣费已保存'); onSaved()
     } finally { setSaving(false) }
@@ -920,18 +1044,21 @@ function A105060Editor({ year, onSaved }: { year: number; onSaved: () => void })
   return (
     <>
       <Space style={{ marginBottom: 8 }} wrap>
-        <Button type="primary" loading={saving} onClick={save}>保存广宣费</Button>
-        <span style={{ color: '#888' }}>录入本年支出、扣除率(默认0.15)、以前年度结转;扣除限额=营业收入×扣除率,纳税调整联动 A105000 行16。</span>
+        <Button type="primary" loading={saving} disabled={!rows.some(r => r.change) || rows.some(r => r.editable && typeof r.override !== "boolean")} onClick={save}>保存广宣费</Button>
+        <span style={{ color: '#888' }}>录入本年支出、扣除率(默认0.15)、以前年度结转;扣除限额按营业收入与视同销售调增额合计（最低为零）乘扣除率,纳税调整联动 A105000 行16。</span>
       </Space>
+      <p>悬停金额查看依据。修改任一栏后，整行按手工数保存。恢复默认在保存后生效。</p>
       <Table rowKey="line_no" size="small" pagination={false} dataSource={rows} scroll={{ x: 560 }}
         columns={[
           { title: '行次', dataIndex: 'line_no', width: 56 },
-          { title: '项目', dataIndex: 'item' },
+          { title: '项目', dataIndex: 'item', render: (label: string, r: A105060Row) =>
+            <OverrideLabel label={label} table="A105060" row={r} saving={saving} onChange={(change) =>
+              setRows((rs) => rs.map((x) => x.line_no === r.line_no ? { ...x, change } : x))} /> },
           { title: '金额', dataIndex: 'amount', width: 160, align: 'right' as const,
             render: (v: number, r: A105060Row) => (r.editable
-              ? <InputNumber size="small" value={v} controls={false} precision={r.line_no === '2' ? 4 : 2}
-                  style={{ width: 130 }} onChange={(nv) => setAmount(r.line_no, nv as number | null)} />
-              : formatYuan(v)) },
+              ? <Tooltip trigger={['hover', 'focus']} title={inputHelp('A105060', r)}><InputNumber disabled={saving || r.change === 'reset'} size="small" value={r.change === 'reset' ? null : v} controls={false} precision={r.line_no === '2' ? 4 : 2}
+                  style={{ width: 130 }} onChange={(nv) => setAmount(r.line_no, nv as number | null)} /></Tooltip>
+              : <EditorAmount table="A105060" row={r} value={v} />) },
         ]} />
     </>
   )

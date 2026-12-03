@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
@@ -91,6 +91,7 @@ def create_filing(payload: schemas.TaxFilingIn, db: Session = Depends(get_db),
 
 
 class FilingFromReport(BaseModel):
+    preview_token: str | None = Field(default=None, max_length=64)
     report_type: str
     year: int = Field(ge=2000, le=2100)
     quarter: int | None = Field(default=None, ge=1, le=4)
@@ -106,10 +107,13 @@ def create_filing_from_report(payload: FilingFromReport, db: Session = Depends(g
     if payload.report_type != "annual" and quarter is None:
         raise HTTPException(status_code=400, detail="请选择季度")
     if payload.report_type == "annual":
-        rows = {line: amount for line, _, _, amount, _ in tax_report.compute_annual_rows(db, year)}
+        if not payload.preview_token:
+            raise HTTPException(409, "请先核对本年度汇算预览")
+        snapshot = tax_report.annual_snapshot(db, year, payload.preview_token)
+        rows = {line: amount for line, _, _, amount, _ in snapshot["compute_annual_rows"]}
         tax_type, period = "cit", str(year)
         start, end = date(year, 1, 1), date(year, 12, 31)
-        basis, amount = rows["28"], rows["38"]
+        basis, amount = rows["28"], rows["45"]
         origin = "企业所得税年度申报表 A100000"
     elif payload.report_type == "quarterly":
         rows = {line: amount for line, _, amount, _ in tax_report.compute_rows(db, year, quarter)}
@@ -230,10 +234,10 @@ def _a201020_rows(db: Session, year: int) -> list[dict]:
             for ln, it, ov, bk, nm, ac, rd, bn, lv, ed in tax_report.compute_a201020(db, year)]
 
 
-def _pref_rows(db: Session, year: int) -> list[dict]:
+def _pref_rows(db: Session, year: int, snapshot=None) -> list[dict]:
     return [{"category": cat, "category_label": cl, "code": code, "name": name,
              "amount": float(amt), "editable": ed}
-            for cat, cl, code, name, amt, ed in tax_report.compute_preferences(db, year)]
+            for cat, cl, code, name, amt, ed in (snapshot["compute_preferences"] if snapshot else tax_report.compute_preferences(db, year))]
 
 
 @router.get("/preference-options")
@@ -253,7 +257,7 @@ def save_preferences(payload: schemas.TaxPreferenceSave, db: Session = Depends(g
     """按年保存税收优惠事项金额(整表覆盖)。免税/减计→行22,所得减免→行25/季报23,减免所得税→行31/季报28。"""
     valid = {code for _cat, code, _name in tax_report._PREF_OPTIONS}
     db.execute(
-        models.TaxPreference.__table__.delete().where(
+        delete(models.TaxPreference).where(
             models.TaxPreference.report_year == payload.report_year))
     for it in payload.items:
         if it.code not in valid or not it.amount:
@@ -265,9 +269,11 @@ def save_preferences(payload: schemas.TaxPreferenceSave, db: Session = Depends(g
 
 
 @router.get("/report/cit-annual")
-def cit_annual(year: int = Query(...), db: Session = Depends(get_db)):
+def cit_annual(year: int = Query(..., ge=2000, le=2100), db: Session = Depends(get_db), preview_token: str | None = None):
     """企业所得税年度纳税申报表(A类)A100000 主表,按账套年度数据自动计算并导出 Excel。"""
-    content = tax_report.build_cit_annual_xlsx(db, year)
+    if not preview_token:
+        raise HTTPException(409, "请先核对本年度汇算预览")
+    content = tax_report.build_cit_annual_xlsx(db, year, preview_token)
     fname = f"企业所得税年度纳税申报表-{year}年度.xlsx"
     return StreamingResponse(
         iter([content]),
@@ -301,63 +307,70 @@ def vat_small_preview(year: int = Query(...), quarter: int = Query(..., ge=1, le
 
 
 @router.get("/report/cit-annual/preview")
-def cit_annual_preview(year: int = Query(...), db: Session = Depends(get_db)):
+def cit_annual_preview(year: int = Query(..., ge=2000, le=2100), db: Session = Depends(get_db)):
     """年报主表 + 附表行次的结构化预览(供页面展示,不下载)。"""
-    main = [{"line_no": ln, "category": cat, "label": lb, "amount": float(amt), "level": lv}
-            for ln, cat, lb, amt, lv in tax_report.compute_annual_rows(db, year)]
+    snapshot = tax_report.annual_snapshot(db, year)
+    main = [{**snapshot["basis"][ln], "line_no": ln, "category": cat, "label": lb, "amount": float(amt), "level": lv}
+            for ln, cat, lb, amt, lv in snapshot["compute_annual_rows"]]
     a101010 = [{"line_no": ln, "label": lb, "amount": float(amt), "level": lv}
-               for ln, lb, amt, lv in tax_report.compute_a101010(db, year)]
+               for ln, lb, amt, lv in snapshot["compute_a101010"]]
     a102010 = [{"line_no": ln, "label": lb, "amount": float(amt), "level": lv}
-               for ln, lb, amt, lv in tax_report.compute_a102010(db, year)]
+               for ln, lb, amt, lv in snapshot["compute_a102010"]]
     a104000 = [{"line_no": ln, "label": lb, "sell": float(s), "admin": float(a), "fin": float(f)}
-               for ln, lb, s, a, f in tax_report.compute_a104000(db, year)]
-    a105000 = _a105_rows(db, year)
-    a106000 = _a106_rows(db, year)
-    a105080 = _a105080_rows(db, year)
-    a107012 = _a107_rows(db, year)
+               for ln, lb, s, a, f in snapshot["compute_a104000"]]
+    a105000 = _a105_rows(db, year, snapshot)
+    a106000 = _a106_rows(db, year, snapshot)
+    a105080 = _a105080_rows(db, year, snapshot)
+    a107012 = _a107_rows(db, year, snapshot)
     return {"year": year, "rows": main,
             "schedules": {"A101010": a101010, "A102010": a102010,
                           "A104000": a104000, "A105000": a105000,
                           "A106000": a106000, "A105080": a105080, "A107012": a107012,
-                          "A105050": _a105050_rows(db, year), "A105060": _a105060_rows(db, year),
-                          "preferences": _pref_rows(db, year)},
-            "checks": tax_report.annual_report_checks(db, year)}
+                          "A105050": _a105050_rows(db, year, snapshot), "A105060": _a105060_rows(db, year, snapshot),
+                          "preferences": _pref_rows(db, year, snapshot)},
+            **{k: snapshot[k] for k in ("checks", "warnings", "preview_token", "source_url")}}
 
 
-def _a105050_rows(db: Session, year: int) -> list[dict]:
-    return [{"line_no": ln, "item": it, "book": float(bk), "actual": float(ac),
+def _a105050_rows(db: Session, year: int, snapshot=None) -> list[dict]:
+    overrides = (snapshot["overrides"]["TaxSalaryAdjust"] if snapshot else
+                 set(db.scalars(select(models.TaxSalaryAdjust.line_no).where(models.TaxSalaryAdjust.report_year == year))))
+    return [{"override": ln in overrides, "line_no": ln, "item": it, "book": float(bk), "actual": float(ac),
              "prev": float(pv), "tax": float(tx), "adjust": float(aj), "carry": float(cy),
              "level": lv, "editable": ed}
-            for ln, it, bk, ac, pv, tx, aj, cy, lv, ed in tax_report.compute_a105050(db, year)]
+            for ln, it, bk, ac, pv, tx, aj, cy, lv, ed in (snapshot["compute_a105050"] if snapshot else tax_report.compute_a105050(db, year))]
 
 
-def _a105060_rows(db: Session, year: int) -> list[dict]:
-    return [{"line_no": ln, "item": it, "amount": float(am), "editable": ed}
-            for ln, it, am, ed in tax_report.compute_a105060(db, year)]
+def _a105060_rows(db: Session, year: int, snapshot=None) -> list[dict]:
+    overrides = (snapshot["overrides"]["TaxAdMedia"] if snapshot else
+                 set(db.scalars(select(models.TaxAdMedia.line_no).where(models.TaxAdMedia.report_year == year))))
+    return [{"override": ln in overrides, "line_no": ln, "item": it, "amount": float(am), "editable": ed}
+            for ln, it, am, ed in (snapshot["compute_a105060"] if snapshot else tax_report.compute_a105060(db, year))]
 
 
-def _a107_rows(db: Session, year: int) -> list[dict]:
+def _a107_rows(db: Session, year: int, snapshot=None) -> list[dict]:
     return [{"line_no": ln, "item": it, "amount": float(am), "level": lv, "editable": ed}
-            for ln, it, am, lv, ed in tax_report.compute_a107012(db, year)]
+            for ln, it, am, lv, ed in (snapshot["compute_a107012"] if snapshot else tax_report.compute_a107012(db, year))]
 
 
-def _a106_rows(db: Session, year: int) -> list[dict]:
+def _a106_rows(db: Session, year: int, snapshot=None) -> list[dict]:
     return [{"line_no": ln, "item": it, "occur_year": oy, "loss": float(ls),
              "pending": float(pd), "offset": float(of), "carry": float(cy), "editable": ed}
-            for ln, it, oy, ls, pd, of, cy, ed in tax_report.compute_a106000(db, year)]
+            for ln, it, oy, ls, pd, of, cy, ed in (snapshot["compute_a106000"] if snapshot else tax_report.compute_a106000(db, year))]
 
 
-def _a105080_rows(db: Session, year: int) -> list[dict]:
+def _a105080_rows(db: Session, year: int, snapshot=None) -> list[dict]:
     return [{"line_no": ln, "item": it, "orig": float(ov), "book_dep": float(bd),
              "tax_basis": float(tb), "tax_dep": float(td), "adjust": float(aj),
              "level": lv, "editable": ed}
-            for ln, it, ov, bd, tb, td, aj, lv, ed in tax_report.compute_a105080(db, year)]
+            for ln, it, ov, bd, tb, td, aj, lv, ed in (snapshot["compute_a105080"] if snapshot else tax_report.compute_a105080(db, year))]
 
 
-def _a105_rows(db: Session, year: int) -> list[dict]:
-    return [{"line_no": ln, "label": lb, "book": float(bk), "tax": float(tx),
+def _a105_rows(db: Session, year: int, snapshot=None) -> list[dict]:
+    overrides = (snapshot["overrides"]["TaxAdjustment"] if snapshot else
+                 set(db.scalars(select(models.TaxAdjustment.line_no).where(models.TaxAdjustment.year == year))))
+    return [{"override": ln in overrides, "line_no": ln, "label": lb, "book": float(bk), "tax": float(tx),
              "add": float(ad), "reduce": float(rd), "level": lv, "editable": ed}
-            for ln, lb, bk, tx, ad, rd, lv, ed in tax_report.compute_a105000(db, year)]
+            for ln, lb, bk, tx, ad, rd, lv, ed in (snapshot["compute_a105000"] if snapshot else tax_report.compute_a105000(db, year))]
 
 
 @router.get("/adjustments")
@@ -371,12 +384,10 @@ def save_adjustments(payload: schemas.TaxAdjustmentSave, db: Session = Depends(g
     """按年保存纳税调整明细录入(整表覆盖:先删该年记录再写入非零项)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A105_ROWS if kind in ("detail", "memo")}
     db.execute(
-        models.TaxAdjustment.__table__.delete().where(
+        delete(models.TaxAdjustment).where(
             models.TaxAdjustment.year == payload.year))
     for it in payload.items:
         if it.line_no not in editable:
-            continue
-        if not (it.book_amount or it.tax_amount or it.add_amount or it.reduce_amount or it.note):
             continue
         db.add(models.TaxAdjustment(
             year=payload.year, line_no=it.line_no, book_amount=it.book_amount,
@@ -397,7 +408,7 @@ def save_losses(payload: schemas.TaxLossSave, db: Session = Depends(get_db)):
     """按年保存弥补亏损明细录入(行1..11;整表覆盖)。"""
     valid = {ln for ln, _it in tax_report._A106_ITEMS}
     db.execute(
-        models.TaxLossCarryover.__table__.delete().where(
+        delete(models.TaxLossCarryover).where(
             models.TaxLossCarryover.report_year == payload.report_year))
     for it in payload.items:
         if it.line_no not in valid:
@@ -423,7 +434,7 @@ def save_depreciations(payload: schemas.TaxDepreciationSave, db: Session = Depen
     """按年保存资产折旧摊销明细录入(明细行;整表覆盖)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A105080_ROWS if kind == "detail"}
     db.execute(
-        models.TaxAssetDepreciation.__table__.delete().where(
+        delete(models.TaxAssetDepreciation).where(
             models.TaxAssetDepreciation.report_year == payload.report_year))
     for it in payload.items:
         if it.line_no not in editable:
@@ -449,7 +460,7 @@ def save_rd(payload: schemas.TaxRdSave, db: Session = Depends(get_db)):
     """按年保存研发费用加计扣除录入(明细行与加计比例;整表覆盖)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A107_ROWS if kind in tax_report._RD_INPUT}
     db.execute(
-        models.TaxRdDeduction.__table__.delete().where(
+        delete(models.TaxRdDeduction).where(
             models.TaxRdDeduction.report_year == payload.report_year))
     for it in payload.items:
         if it.line_no not in editable or not it.amount:
@@ -471,7 +482,7 @@ def save_accel(payload: schemas.TaxAccelSave, db: Session = Depends(get_db)):
     """按年保存资产加速折旧优惠录入(明细行;整表覆盖)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A201020_ROWS if kind == "detail"}
     db.execute(
-        models.TaxAccelDepr.__table__.delete().where(
+        delete(models.TaxAccelDepr).where(
             models.TaxAccelDepr.year == payload.year))
     for it in payload.items:
         if it.line_no not in editable:
@@ -496,12 +507,10 @@ def list_salary(year: int = Query(...), db: Session = Depends(get_db)):
 def save_salary(payload: schemas.TaxSalarySave, db: Session = Depends(get_db)):
     """按年保存职工薪酬录入(明细行;整表覆盖)。"""
     editable = {ln for ln, _i, _l, kind in tax_report._A105050_ROWS if kind in ("detail", "memo")}
-    db.execute(models.TaxSalaryAdjust.__table__.delete().where(
+    db.execute(delete(models.TaxSalaryAdjust).where(
         models.TaxSalaryAdjust.report_year == payload.report_year))
     for it in payload.items:
         if it.line_no not in editable:
-            continue
-        if not (it.book_amount or it.actual_amount or it.prev_carry or it.tax_amount):
             continue
         db.add(models.TaxSalaryAdjust(
             report_year=payload.report_year, line_no=it.line_no, book_amount=it.book_amount,
@@ -520,10 +529,10 @@ def list_ad(year: int = Query(...), db: Session = Depends(get_db)):
 def save_ad(payload: schemas.TaxAdMediaSave, db: Session = Depends(get_db)):
     """按年保存广宣费录入(行1本年支出、行2扣除率、行4以前结转;整表覆盖)。"""
     editable = {ln for ln, _i, kind in tax_report._A105060_ROWS if kind in ("detail", "ratio")}
-    db.execute(models.TaxAdMedia.__table__.delete().where(
+    db.execute(delete(models.TaxAdMedia).where(
         models.TaxAdMedia.report_year == payload.report_year))
     for it in payload.items:
-        if it.line_no not in editable or not it.amount:
+        if it.line_no not in editable:
             continue
         db.add(models.TaxAdMedia(
             report_year=payload.report_year, line_no=it.line_no, amount=it.amount))
@@ -534,3 +543,24 @@ def save_ad(payload: schemas.TaxAdMediaSave, db: Session = Depends(get_db)):
 @router.post("/report/vat-general/review")
 def general_review(payload: vat_review.VatReview, db: Session = Depends(get_db)):
     return vat_review.review(db, payload)
+
+
+@router.get("/report/cit-annual/entries")
+def annual_entries(year: int = Query(..., ge=2000, le=2100),
+                   page: int = Query(1, ge=1), search: str = Query("", max_length=100),
+                   db: Session = Depends(get_db), user=Depends(current_user)):
+    """当前账簿的年度损益来源。与汇算共享结转排除规则。"""
+    if not user or not all(auth_svc.user_has(user, mod, "view") for mod in ("voucher", "tax")):
+        raise HTTPException(403, "逐笔取数需同时具备税务和凭证查看权限")
+    rows = []
+    count, balance = 0, Decimal(0)
+    for row, _, detail in tax_report.cit_entries(db, date(year, 1, 1), date(year, 12, 31)):
+        if search.strip() not in " ".join([row.code, row.name, detail, row.voucher_no, row.summary or ""]):
+            continue
+        if (page-1)*20 <= count < page*20:
+            rows.append(dict(key=row.entry_id, voucher_id=row.id, no=row.voucher_no,
+                             date=str(row.voucher_date), account=f"{row.code} {row.name}", detail=detail,
+                             summary=row.summary, debit=str(row.debit), credit=str(row.credit)))
+        balance += row.credit - row.debit
+        count += 1
+    return dict(rows=rows, count=count, balance=str(balance))

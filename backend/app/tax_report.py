@@ -24,7 +24,7 @@ SMALL_MICRO_RELIEF = Decimal("0.20")
 
 
 _Q_TITLE = "中华人民共和国企业所得税月(季)度预缴纳税申报表(A类)"
-_A_TITLE = "中华人民共和国企业所得税年度纳税申报表(A类)"
+_A_TITLE = "A100000 企业所得税年度纳税申报主表（核对稿）"
 Z = Decimal("0")
 
 # 小型微利企业判断标准(2023-2027):同时满足以下条件
@@ -178,15 +178,33 @@ def _avg_headcount(db: Session, year: int, as_of: date) -> Decimal:
 
 
 def _prepaid_cit(db: Session, year: int) -> Decimal:
-    """本年累计已预缴企业所得税额:汇总「税务申报记录」中该年度企业所得税(cit)的已缴税额。"""
-    total = Z
-    for r in db.scalars(select(models.TaxFiling).where(models.TaxFiling.tax_type == "cit")).all():
-        y = r.period_start.year if r.period_start else None
-        if y is None and r.period:
-            digits = "".join(ch for ch in str(r.period)[:4] if ch.isdigit())
-            y = int(digits) if len(digits) == 4 else None
-        if y == year:
-            total += r.paid_amount or Z
+    """只计本年企业月/季已申报实缴，排除年度汇算本身。"""
+    import re
+    from fastapi import HTTPException
+
+    total, months = Z, set()
+    for r in db.scalars(select(models.TaxFiling).where(
+            models.TaxFiling.tax_type == "cit", models.TaxFiling.taxpayer_type == "enterprise",
+            models.TaxFiling.status.in_(("paid", "filed")))):
+        if not r.paid_amount or r.period == str(year):
+            continue
+        if r.period_start and r.period_end:
+            if r.period_start.year != year or r.period_end.year != year:
+                continue
+            lo, hi = r.period_start.month, r.period_end.month
+            if hi-lo not in (0, 2):
+                continue
+        else:
+            period = re.fullmatch(str(year)+r"(?:Q([1-4])|-(0[1-9]|1[0-2]))", r.period or "")
+            if not period:
+                continue
+            hi = int(period[1])*3 if period[1] else int(period[2])
+            lo = hi-2 if period[1] else hi
+        window = set(range(lo, hi+1))
+        if window & months:
+            raise HTTPException(409, "月季企业所得税实缴记录期间重叠，请先核对是否重复预缴")
+        months.update(window)
+        total += r.paid_amount
     return total
 
 
@@ -311,10 +329,60 @@ def _level(line_no: str) -> int:
     return line_no.count(".")
 
 
+def cit_entries(db, start, end):
+    """税表损益发生额排除独立结转，保留跨准则名称映射。"""
+    from .tenant import get_current_tenant
+    from itertools import groupby
+    from fastapi import HTTPException
+
+    v, e, a = models.Voucher, models.VoucherEntry, models.Account
+    extra = {"其他收益": "other_gain", "信用减值损失": "credit_loss",
+             "资产处置收益": "disposal", "资产处置损益": "disposal",
+             "净敞口套期损益": "hedge", "研发费用": "6602"}
+    tenant = get_current_tenant() or 1
+    query = (select(v.id, v.voucher_date, v.voucher_no, e.id.label("entry_id"), e.summary, a.code, a.category, a.name, e.sub_account, e.debit, e.credit)
+             .select_from(v).join(e, e.voucher_id == v.id).join(a, a.id == e.account_id)
+             .where(v.tenant_id == tenant, e.tenant_id == tenant, a.tenant_id == tenant,
+                    v.status == "posted", v.voucher_date <= end).order_by(v.id, e.id))
+    for ident, records in groupby(db.execute(query), lambda r: r.id):
+        rows = list(records)
+        closing = any(r.category == "equity" and r.name == "本年利润" for r in rows)
+        for row in rows:
+            key = reports_cn.report_key(row.name, row.category)
+            if row.category == "profit":
+                key = extra.get(row.name, key)
+            if not key:
+                raise HTTPException(409, f"已过账科目 {row.code} 缺少税表归集映射")
+            if row.voucher_date < start or row.category != "profit":
+                continue
+            if closing:
+                if not all(r.category == "profit" or r.name == "本年利润" for r in rows):
+                    raise HTTPException(409, f"凭证 #{ident} 混合损益结转与经营事项，请核对")
+                continue
+            detail = "研发费用" if row.name == "研发费用" else row.sub_account or ""
+            yield row, key, detail
+
+
+def _cit_movement(db, start, end):
+    from collections import defaultdict
+
+    cache = db.info.get("annual_cit_movements")
+    if cache is not None and (start, end) in cache:
+        return cache[start, end]
+    mv, sub = defaultdict(Decimal), defaultdict(lambda: [Z, Z])
+    for row, key, detail in cit_entries(db, start, end):
+        mv[key] += row.debit-row.credit
+        sub[key, detail][0] += row.debit
+        sub[key, detail][1] += row.credit
+    if cache is not None:
+        cache[start, end] = (mv, sub)
+    return mv, sub
+
+
 def _core_amounts(db: Session, start: date, end: date) -> dict:
     """按利润表口径从账套汇总核心金额(利润总额及其构成)。"""
-    reports_cn.require_mapping(db, end)
-    b = reports_cn.Balances(reports_cn._movement(db, start, end))
+    mv, sub = _cit_movement(db, start, end)
+    b = reports_cn.Balances(mv)
     a = {
         "revenue": b.net_credit("6001", "6051"),
         "cost": b.net_debit("6401", "6402"),
@@ -329,7 +397,12 @@ def _core_amounts(db: Session, start: date, end: date) -> dict:
         "non_op_income": b.net_credit("6301"),
         "non_op_expense": b.net_debit("6711"),
     }
-    a["op_profit"] = (a["revenue"] - a["cost"] - a["tax_surcharge"] - a["sell"]
+    d, c = sub["6602", "研发费用"]
+    a["rd"] = d - c
+    a["admin"] -= a["rd"]
+    gains = ("other_gain", "credit_loss", "disposal", "hedge")
+    a.update({key: -mv[key] for key in gains})
+    a["op_profit"] = sum(a[k] for k in gains) + (a["revenue"] - a["cost"] - a["tax_surcharge"] - a["sell"]
                       - a["admin"] - a["rd"] - a["fin"] + a["fair_value"]
                       + a["invest"] - a["asset_impair"])
     a["total_profit"] = a["op_profit"] + a["non_op_income"] - a["non_op_expense"]
@@ -462,15 +535,15 @@ def compute_rows(db: Session, year: int, quarter: int):
         ("5", "减:管理费用", a["admin"]),
         ("6", "减:研发费用", a["rd"]),
         ("7", "减:财务费用", a["fin"]),
-        ("8", "加:其他收益", Z),
+        ("8", "加:其他收益", a["other_gain"]),
         ("9", "加:投资收益(9.1+9.2)(损失以-号填列)", a["invest"]),
         ("9.1", "其中:股权投资确认的处置收益", Z),
         ("9.2", "其他投资收益", Z),
-        ("10", "加:净敞口套期收益(损失以-号填列)", Z),
+        ("10", "加:净敞口套期收益(损失以-号填列)", a["hedge"]),
         ("11", "加:公允价值变动收益(损失以-号填列)", a["fair_value"]),
-        ("12", "加:信用减值损失(损失以-号填列)", Z),
+        ("12", "加:信用减值损失(损失以-号填列)", a["credit_loss"]),
         ("13", "加:资产减值损失(损失以-号填列)", -a["asset_impair"]),
-        ("14", "加:资产处置收益(损失以-号填列)", Z),
+        ("14", "加:资产处置收益(损失以-号填列)", a["disposal"]),
         ("15", "营业利润(亏损以-号填列)", a["op_profit"]),
         ("16", "加:营业外收入", a["non_op_income"]),
         ("17", "减:营业外支出", a["non_op_expense"]),
@@ -511,7 +584,11 @@ def compute_annual_rows(db: Session, year: int):
     income_relief = pref["income_relief"]                # 25 所得减免
     adj_after = profit + adj_add - adj_reduce - exempt    # 24 纳税调整后所得(19/23=0)
     loss_offset = a106_offset_total(db, year)             # 26 弥补以前年度亏损(A106000)
-    taxable = adj_after - income_relief - loss_offset     # 28 应纳税所得额(27=0),可为负(亏损)
+    from fastapi import HTTPException
+    if (any(r[5] < 0 or r[5] > r[4] or (r[0] == "11" and r[5]) for r in compute_a106000(db, year)[:-1])
+            or loss_offset > max(Z, adj_after-income_relief)):
+        raise HTTPException(409, "A106000 本年弥补超出待弥补亏损或本年可用所得，请核对")
+    taxable = max(Z, adj_after - income_relief - loss_offset)     # 28 应纳税所得额(27=0),亏损按零填列
     taxable_tax = taxable if taxable > 0 else Z           # 计税基数:亏损按 0
     tax_amount = (taxable_tax * RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)   # 30 应纳所得税额
     sm = small_micro_status(db, taxable_tax, end, year)  # 小型微利复核(应纳税所得额口径)
@@ -520,6 +597,8 @@ def compute_annual_rows(db: Session, year: int):
         from fastapi import HTTPException
         raise HTTPException(409, "小微与其他所得税减免同时存在，请先核对优惠可否叠加及重复填报")
     relief = micro + pref["tax_relief"]                  # 31 减免所得税额(小微+其他优惠)
+    if not Z <= relief <= tax_amount:
+        raise HTTPException(409, "减免所得税额超出本年应纳所得税额，请核对优惠")
     payable = tax_amount - relief                         # 33 应纳税额=36 实际应纳(32/34/35=0)
     prepaid = _prepaid_cit(db, year)                     # 37 本年累计已预缴(税务申报记录汇总)
     net_pay = payable - prepaid                          # 38/45 本年应补(退)所得税额
@@ -533,13 +612,13 @@ def compute_annual_rows(db: Session, year: int):
         ("5", "", "减:管理费用(填写A104000)", a["admin"]),
         ("6", "", "减:研发费用(填写A104000)", a["rd"]),
         ("7", "", "减:财务费用(填写A104000)", a["fin"]),
-        ("8", "", "加:其他收益", Z),
+        ("8", "", "加:其他收益", a["other_gain"]),
         ("9", "", "加:投资收益(损失以-号填列)", a["invest"]),
-        ("10", "", "加:净敞口套期收益(损失以-号填列)", Z),
+        ("10", "", "加:净敞口套期收益(损失以-号填列)", a["hedge"]),
         ("11", "", "加:公允价值变动收益(损失以-号填列)", a["fair_value"]),
-        ("12", "", "加:信用减值损失(损失以-号填列)", Z),
+        ("12", "", "加:信用减值损失(损失以-号填列)", a["credit_loss"]),
         ("13", "", "加:资产减值损失(损失以-号填列)", -a["asset_impair"]),
-        ("14", "", "加:资产处置收益(损失以-号填列)", Z),
+        ("14", "", "加:资产处置收益(损失以-号填列)", a["disposal"]),
         ("15", "", "二、营业利润(亏损以-号填列)", a["op_profit"]),
         ("16", "", "加:营业外收入(填写A101010/101020/103000)", a["non_op_income"]),
         ("17", "", "减:营业外支出(填写A102010/102020/103000)", a["non_op_expense"]),
@@ -547,7 +626,7 @@ def compute_annual_rows(db: Session, year: int):
         ("19", C2, "减:境外所得(填写A108010)", Z),
         ("20", "", "加:纳税调整增加额(填写A105000)", adj_add),
         ("21", "", "减:纳税调整减少额(填写A105000)", adj_reduce),
-        ("22", "", "减:免税、减计收入及加计扣除(填写A107010)", exempt),
+        ("22", "", "减:免税、减计收入及加计扣除(优惠事项汇总)", exempt),
         ("23", "", "加:境外应税所得抵减境内亏损(填写A108000)", Z),
         ("24", "", "四、纳税调整后所得(18-19+20-21-22+23)", adj_after),
         ("25", "", "减:所得减免(填写A107020)", income_relief),
@@ -556,7 +635,7 @@ def compute_annual_rows(db: Session, year: int):
         ("28", "", "五、应纳税所得额(24-25-26-27)", taxable),
         ("29", C3, "税率(25%)", RATE),
         ("30", "", "六、应纳所得税额(28×29)", tax_amount),
-        ("31", "", "减:减免所得税额(填写A107040)", relief),
+        ("31", "", "减:减免所得税额(优惠事项汇总)", relief),
         ("32", "", "减:抵免所得税额(填写A107050)", Z),
         ("33", "", "七、应纳税额(30-31-32)", payable),
         ("34", "", "加:境外所得应纳所得税额(填写A108000)", Z),
@@ -567,6 +646,9 @@ def compute_annual_rows(db: Session, year: int):
         ("39", "", "其中:总机构分摊本年应补(退)所得税额(填写A109000)", Z),
         ("40", "", "财政集中分配本年应补(退)所得税额(填写A109000)", Z),
         ("41", "", "总机构主体生产经营部门分摊本年应补(退)所得税额(填写A109000)", Z),
+        ("42", "", "减:民族自治地区企业所得税地方分享部分", Z),
+        ("43", "", "减:稽查查补(退)所得税额", Z),
+        ("44", "", "减:特别纳税调整补(退)所得税额", Z),
         ("45", "", "十、本年实际应补(退)所得税额", net_pay),
     ]
     return [(n, cat, lb, v, _level(n)) for n, cat, lb, v in rows]
@@ -574,23 +656,45 @@ def compute_annual_rows(db: Session, year: int):
 
 # ---------- 附表 A101010 一般企业收入明细表 ----------
 
+def _main_split(sub, code):
+    """只按明确的二级名称分流，不能判别的列其他待复核。"""
+    portions = {k: Z for k in (3, 5, 6, 7, 8)}
+    for (key, name), (debit, credit) in sub.items():
+        if key != code:
+            continue
+        if name in {"商品销售收入", "销售商品收入", "商品销售成本", "销售商品成本"}:
+            line = 3
+        elif name in {"工程收入", "工程成本", "建造合同收入", "建造合同成本"}:
+            line = 6
+        elif name in {"经营租赁收入", "经营租赁成本", "让渡资产使用权收入", "让渡资产使用权成本"}:
+            line = 7
+        elif name in {"劳务收入", "劳务成本", "服务收入", "技术服务收入", "技术咨询收入",
+                      "运输收入", "运输成本", "住宿收入", "客房成本", "仓储收入", "仓储成本"}:
+            line = 5
+        else:
+            line = 8
+        portions[line] += credit-debit if code == "6001" else debit-credit
+    return portions
+
+
 def compute_a101010(db: Session, year: int):
     """收入明细:返回 (行次, 项目, 金额, 层级)。主营/其他/营业外收入自动取数。"""
     start, end = date(year, 1, 1), date(year, 12, 31)
-    reports_cn.require_mapping(db, end)
-    b = reports_cn.Balances(reports_cn._movement(db, start, end))
+    mv, sub = _cit_movement(db, start, end)
+    b = reports_cn.Balances(mv)
     main = b.net_credit("6001")       # 主营业务收入
     other = b.net_credit("6051")      # 其他业务收入
     nonop = b.net_credit("6301")      # 营业外收入
+    split = _main_split(sub, "6001")
     return [
         ("1", "一、营业收入(2+9)", main + other, 0),
         ("2", "(一)主营业务收入(3+5+6+7+8)", main, 1),
-        ("3", "1.销售商品收入", main, 2),
+        ("3", "1.销售商品收入", split[3], 2),
         ("4", "其中:非货币性资产交换收入", Z, 3),
-        ("5", "2.提供劳务收入", Z, 2),
-        ("6", "3.建造合同收入", Z, 2),
-        ("7", "4.让渡资产使用权收入", Z, 2),
-        ("8", "5.其他", Z, 2),
+        ("5", "2.提供劳务收入", split[5], 2),
+        ("6", "3.建造合同收入", split[6], 2),
+        ("7", "4.让渡资产使用权收入", split[7], 2),
+        ("8", "5.其他", split[8], 2),
         ("9", "(二)其他业务收入(10+12+13+14+15)", other, 1),
         ("10", "1.销售材料收入", Z, 2),
         ("11", "其中:非货币性资产交换收入", Z, 3),
@@ -617,20 +721,21 @@ def compute_a101010(db: Session, year: int):
 def compute_a102010(db: Session, year: int):
     """成本支出明细:返回 (行次, 项目, 金额, 层级)。主营/其他/营业外支出自动取数。"""
     start, end = date(year, 1, 1), date(year, 12, 31)
-    reports_cn.require_mapping(db, end)
-    b = reports_cn.Balances(reports_cn._movement(db, start, end))
+    mv, sub = _cit_movement(db, start, end)
+    b = reports_cn.Balances(mv)
     main = b.net_debit("6401")        # 主营业务成本
     other = b.net_debit("6402")       # 其他业务成本
     nonop = b.net_debit("6711")       # 营业外支出
+    split = _main_split(sub, "6401")
     return [
         ("1", "一、营业成本(2+9)", main + other, 0),
         ("2", "(一)主营业务成本(3+5+6+7+8)", main, 1),
-        ("3", "1.销售商品成本", main, 2),
+        ("3", "1.销售商品成本", split[3], 2),
         ("4", "其中:非货币性资产交换成本", Z, 3),
-        ("5", "2.提供劳务成本", Z, 2),
-        ("6", "3.建造合同成本", Z, 2),
-        ("7", "4.让渡资产使用权成本", Z, 2),
-        ("8", "5.其他", Z, 2),
+        ("5", "2.提供劳务成本", split[5], 2),
+        ("6", "3.建造合同成本", split[6], 2),
+        ("7", "4.让渡资产使用权成本", split[7], 2),
+        ("8", "5.其他", split[8], 2),
         ("9", "(二)其他业务成本(10+12+13+14+15)", other, 1),
         ("10", "1.材料销售成本", Z, 2),
         ("11", "其中:非货币性资产交换成本", Z, 3),
@@ -696,8 +801,7 @@ def compute_a104000(db: Session, year: int):
     """期间费用明细:返回 (行次, 项目, 销售费用, 管理费用, 财务费用)。
     按二级科目名称关键字归集到标准行,未匹配或无二级的差额计入「其他」,列合计=各费用发生额。"""
     start, end = date(year, 1, 1), date(year, 12, 31)
-    mv = reports_cn._movement(db, start, end)
-    sub = reports_cn._movement_by_sub(db, start, end)
+    mv, sub = _cit_movement(db, start, end)
     totals = {code: mv.get(code, Z) for code in _A104_FEE_CODES}
     grid = {rno: {c: Z for c in _A104_FEE_CODES} for rno, _l, _k in _A104_ROWS}
     matched = {c: Z for c in _A104_FEE_CODES}
@@ -793,6 +897,29 @@ _A105_SUBTOTALS = [
 _A105_COLS = ("book", "tax", "add", "reduce")
 
 
+# 仅按销售、管理费用明确明细名称取数，避免把应付职工薪酬结算、代扣及成本结转重复计入。
+_EXPENSE_NAMES = {
+    "hospitality": ("业务招待费", "招待费"),
+    "ad": ("广告费", "广告宣传费", "业务宣传费", "广告费和业务宣传费"),
+    "1": ("工资", "工资薪金", "工资薪金支出", "职工工资"),
+    "3": ("职工福利费", "福利费"), "4": ("职工教育经费",),
+    "7": ("工会经费",), "8": ("基本社会保险费", "社会保险费", "社保费", "社保"),
+    "9": ("住房公积金",), "10": ("补充养老保险", "补充养老保险费"),
+    "11": ("补充医疗保险", "补充医疗保险费"),
+}
+
+
+def _expense_prefill(db, year):
+    mv, sub = _cit_movement(db, date(year, 1, 1), date(year, 12, 31))
+    amounts = {k: max(Z, sum((dr - cr for (code, detail), (dr, cr) in sub.items()
+                               if code in ("6601", "6602") and detail.strip() in names), Z))
+               for k, names in _EXPENSE_NAMES.items()}
+    deemed = db.scalar(select(models.TaxAdjustment.add_amount).where(
+        models.TaxAdjustment.year == year, models.TaxAdjustment.line_no == "2")) or Z
+    amounts["base"] = max(Z, -mv["6001"] - mv["6051"] + deemed)
+    return amounts
+
+
 def compute_a105000(db: Session, year: int):
     """纳税调整明细:返回 (行次, 项目, 账载, 税收, 调增, 调减, 层级, 可录入)。
     明细行取用户录入值,小计/合计自动汇总。"""
@@ -809,8 +936,16 @@ def compute_a105000(db: Session, year: int):
     # 行14/16/32 由专表带出(账载−税收:>0 调增,<0 调减)
     def _linked(adj):
         return {"book": Z, "tax": Z, "add": adj if adj > 0 else Z, "reduce": -adj if adj < 0 else Z}
-    vals["14"] = _linked(a105050_adjust_total(db, year))   # 职工薪酬 A105050
-    vals["16"] = _linked(a105060_adjust_total(db, year))   # 广宣费 A105060
+    amounts = _expense_prefill(db, year)
+    if "15" not in recs:
+        book = amounts["hospitality"]
+        tax = min(book * Decimal(".60"), amounts["base"] * Decimal(".005")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP)
+        vals["15"] = dict(book=book, tax=tax, add=book-tax, reduce=Z)
+    salary = compute_a105050(db, year, amounts)[-1]
+    vals["14"] = dict(_linked(salary[6]), book=salary[2], tax=salary[5])
+    ad = {r[0]: r[2] for r in compute_a105060(db, year, amounts)}
+    vals["16"] = dict(_linked(ad["6"]), book=ad["1"], tax=ad["5"])
     vals["32"] = _linked(a105080_adjust_total(db, year))   # 资产折旧摊销 A105080
     for total, members in _A105_SUBTOTALS:
         for k in _A105_COLS:
@@ -1071,7 +1206,7 @@ _A105050_ROWS = [
 _A105050_SUM_MEMBERS = ["1", "3", "4", "7", "8", "9", "10", "11", "12"]
 
 
-def compute_a105050(db: Session, report_year: int):
+def compute_a105050(db: Session, report_year: int, amounts=None):
     """职工薪酬纳税调整:返回 (行次, 项目, 账载, 实际发生, 以前结转, 税收金额, 纳税调整, 结转以后, 层级, 可录入)。
     纳税调整=账载−税收;结转以后=实际+以前结转−税收;合计联动 A105000 行14。"""
     recs = {r.line_no: r for r in db.scalars(
@@ -1086,6 +1221,10 @@ def compute_a105050(db: Session, report_year: int):
                         "prev": r.prev_carry, "tax": r.tax_amount}
         else:
             vals[ln] = {k: Z for k in cols}
+    amounts = amounts or _expense_prefill(db, report_year)
+    for line in _A105050_SUM_MEMBERS:
+        if line not in recs:
+            vals[line]["book"] = amounts.get(line, Z)
     for k in cols:
         vals["13"][k] = sum((vals[m][k] for m in _A105050_SUM_MEMBERS), Z)
     out = []
@@ -1117,14 +1256,14 @@ _A105060_ROWS = [
 ]
 
 
-def compute_a105060(db: Session, report_year: int):
+def compute_a105060(db: Session, report_year: int, amounts=None):
     """广宣费跨年度纳税调整:返回 (行次, 项目, 金额, 可录入)。行6纳税调整联动 A105000 行16。"""
     recs = {r.line_no: r.amount for r in db.scalars(
         select(models.TaxAdMedia).where(models.TaxAdMedia.report_year == report_year)).all()}
-    start, end = date(report_year, 1, 1), date(report_year, 12, 31)
-    revenue = _core_amounts(db, start, end)["revenue"]           # 营业收入基数
+    amounts = amounts or _expense_prefill(db, report_year)
+    revenue = amounts["base"]
     v = {}
-    v["1"] = recs.get("1", Z)
+    v["1"] = recs.get("1", amounts["ad"])
     v["2"] = recs.get("2") if recs.get("2") is not None else Decimal("0.15")  # 扣除率默认15%;显式0(如烟草不得扣除)须保留
     v["3"] = (revenue * v["2"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)        # 扣除限额
     v["4"] = recs.get("4", Z)
@@ -1610,35 +1749,132 @@ def build_cit_quarterly_xlsx(db: Session, year: int, quarter: int) -> bytes:
     return _save(wb)
 
 
-def build_cit_annual_xlsx(db: Session, year: int) -> bytes:
+ANNUAL_SOURCE = "https://12366.chinatax.gov.cn/bzds/056/056.html"
+ANNUAL_WARNINGS = [
+    "A105000第15行、A105050及A105060仅预填销售、管理费用明确明细正净额。请补核成本、研发、其他明细及负数。手工行覆盖自动值。",
+    "招待费按发生额60%与基数5‰孰低暂算，广宣费默认15%。基数为营业收入加A105000第2行调增，最低零。核实视同销售、支出关联性、扣除资格及特殊行业比例。",
+    "薪酬只预填账载，未填实际及税收金额时全额暂调增，请核对支付时间、扣除限额及结转资格后更正。",
+    "按国家税务总局2025年第1号主表编制的核对稿，适用于2024年度起查账征收一般居民企业，不能直接报送。",
+    "金额以本年已过账凭证为基础，剔除独立损益结转。收入成本附表按明确主营明细分商品、劳务、建造及使用权，未匹配列其他，须复核分类。",
+    "调整与优惠按本账套录入附表联动，未录入不等于无调整。请核实招待费、工资、广告、研发归集、亏损年限及优惠资格。",
+    "月季预缴仅汇总明确所属期、已申报或已缴纳的企业所得税实缴金额。请核对电子税务局、跨期和历史记录。",
+    "境外、分支机构、地方减免、稽查和特别纳税调整等未自动归集。涉及此类业务或其他税率须另行核算。",
+]
+
+
+def annual_basis(line):
+    accounts = {
+        1: "主营业务收入＋其他业务收入", 2: "主营业务成本＋其他业务成本",
+        3: "税金及附加", 4: "销售费用", 5: "管理费用剔除研发费用明细",
+        6: "研发费用及管理费用下同名明细", 7: "财务费用", 8: "其他收益",
+        9: "投资收益", 10: "净敞口套期损益", 11: "公允价值变动损益",
+        12: "信用减值损失", 13: "资产减值损失", 14: "资产处置损益或资产处置收益",
+        16: "营业外收入", 17: "营业外支出",
+    }
+    formulas = {15:"1－2－3－4－5－6－7＋8＋9＋10＋11＋12＋13＋14", 18:"15＋16－17",
+                24:"18－19＋20－21－22＋23", 28:"max(0, 24－25－26－27)", 30:"28×29，四舍五入到分",
+                33:"30－31－32", 36:"33＋34－35", 38:"36－37", 45:"38－42－43－44"}
+    external = {20:("A105000", "合计调增"), 21:("A105000", "合计调减"),
+                22:("A107012 与税收优惠", "研发加计扣除＋免税、减计及其他加计事项"),
+                25:("税收优惠", "所得减免合计"), 26:("A106000", "以前年度本年弥补额合计"),
+                29:("企业所得税法第四条", "基本税率25%"),
+                31:("小微复核与税收优惠", "适用优惠期小微按28×20%测算，否则取录入减免"),
+                37:("本账套企业所得税申报记录", "本年月季实缴合计，排除年度汇算")}
+    n = int(line)
+    if n in accounts:
+        return dict(source="已过账 · "+accounts[n], formula="借－贷" if n in {2,3,4,5,6,7,17} else "贷－借",
+                    review="核对账面归集和明细拆分")
+    if n in formulas:
+        return dict(source="主表行次", formula=formulas[n], review="")
+    if n in external:
+        source, formula = external[n]
+        return dict(source=source, formula=formula, review="核对适用资格、所属年度及实际金额")
+    return dict(source="未自动归集", formula="暂列0", review="须确认是否发生，发生时另行核算")
+
+
+def annual_snapshot(db, year, token=None):
+    # 同次预览或导出的主附表复用损益发生额。下次请求必须重新取数。
+    db.info["annual_cit_movements"] = {}
+    try:
+        return _annual_snapshot(db, year, token)
+    finally:
+        db.info.pop("annual_cit_movements", None)
+
+
+def _annual_snapshot(db, year, token):
+    import hashlib
+    import json
+    from fastapi import HTTPException
+    from .tenant import get_current_tenant
+
+    company = db.scalar(select(models.CompanyInfo).limit(1))
+    warnings = list(ANNUAL_WARNINGS)
+    if year < 2024:
+        warnings.append("所选年度早于本版主表适用期间，请改用当年口径。")
+    data = dict(year=year, tenant=get_current_tenant() or 1,
+                company=[company.name, company.tax_number] if company else [],
+                checks=annual_report_checks(db, year), warnings=warnings, source_url=ANNUAL_SOURCE)
+    for fn in (compute_annual_rows, compute_a101010, compute_a102010, compute_a104000, compute_a105000,
+               compute_a106000, compute_a105080, compute_a107012, compute_a105050, compute_a105060,
+               compute_preferences):
+        data[fn.__name__] = fn(db, year)
+    data["overrides"] = {model.__name__: sorted(db.scalars(select(model.line_no).where(col == year)))
+                         for model, col in ((models.TaxAdjustment, models.TaxAdjustment.year),
+                                            (models.TaxSalaryAdjust, models.TaxSalaryAdjust.report_year),
+                                            (models.TaxAdMedia, models.TaxAdMedia.report_year))}
+    data["basis"] = {r[0]: annual_basis(r[0]) for r in data["compute_annual_rows"]}
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+    if token is not None and digest != token:
+        raise HTTPException(409, "年度汇算数据已变化，请刷新预览并重新核对")
+    data["preview_token"] = digest
+    return data
+
+
+def build_cit_annual_xlsx(db: Session, year: int, preview_token=None) -> bytes:
     """年报导出:A100000 主表 + A101010/A102010/A104000 附表(多 sheet)。"""
     company = db.scalar(select(models.CompanyInfo).limit(1))
+    snapshot = annual_snapshot(db, year, preview_token)
     period = f"{year}-01-01 至 {year}-12-31"
     wb = Workbook()
     ws = wb.active
     ws.title = "A100000"
-    _write_kv(ws, _A_TITLE, company, period, compute_annual_rows(db, year),
+    _write_kv(ws, _A_TITLE, company, period, snapshot["compute_annual_rows"],
               has_category=True)
     _write_kv(wb.create_sheet("A101010"), "A101010 一般企业收入明细表",
-              company, period, compute_a101010(db, year), has_category=False)
+              company, period, snapshot["compute_a101010"], has_category=False)
     _write_kv(wb.create_sheet("A102010"), "A102010 一般企业成本支出明细表",
-              company, period, compute_a102010(db, year), has_category=False)
+              company, period, snapshot["compute_a102010"], has_category=False)
     _write_a104(wb.create_sheet("A104000"), "A104000 期间费用明细表",
-                company, period, compute_a104000(db, year))
+                company, period, snapshot["compute_a104000"])
     _write_a105(wb.create_sheet("A105000"), "A105000 纳税调整项目明细表",
-                company, period, compute_a105000(db, year))
+                company, period, snapshot["compute_a105000"])
     _write_a106(wb.create_sheet("A106000"), "A106000 企业所得税弥补亏损明细表",
-                company, period, compute_a106000(db, year))
+                company, period, snapshot["compute_a106000"])
     _write_a105080(wb.create_sheet("A105080"), "A105080 资产折旧、摊销及纳税调整明细表",
-                   company, period, compute_a105080(db, year))
+                   company, period, snapshot["compute_a105080"])
     _write_a107(wb.create_sheet("A107012"), "A107012 研发费用加计扣除优惠明细表",
-                company, period, compute_a107012(db, year))
+                company, period, snapshot["compute_a107012"])
     _write_a105050(wb.create_sheet("A105050"), "A105050 职工薪酬支出及纳税调整明细表",
-                   company, period, compute_a105050(db, year))
+                   company, period, snapshot["compute_a105050"])
     _write_a105060(wb.create_sheet("A105060"), "A105060 广告费和业务宣传费跨年度纳税调整明细表",
-                   company, period, compute_a105060(db, year))
+                   company, period, snapshot["compute_a105060"])
     _write_preferences(wb.create_sheet("税收优惠"), "税收优惠事项明细表",
-                       company, period, compute_preferences(db, year))
+                       company, period, snapshot["compute_preferences"])
+    ws = wb.create_sheet("主表取数依据")
+    ws.append(["行次", "项目", "金额/税率", "来源", "计算依据", "人工核验"])
+    for line, _, label, value, _ in snapshot["compute_annual_rows"]:
+        info = snapshot["basis"][line]
+        ws.append([line, label, value, info["source"], info["formula"], info["review"]])
+    ws.append([snapshot["source_url"]])
+    ws.append(["招待费及扣除基数", "https://www.chinatax.gov.cn/chinatax/n810356/n3010387/c5240872/content.html"])
+    for model, form in (("TaxAdjustment", "A105000"), ("TaxSalaryAdjust", "A105050"), ("TaxAdMedia", "A105060")):
+        ws.append([form, "已保存手工行 " + ("、".join(snapshot["overrides"][model]) or "无")])
+    for warning in snapshot["warnings"]:
+        ws.append([warning])
+        ws.merge_cells(start_row=ws.max_row, end_row=ws.max_row, start_column=1, end_column=6)
+    ws.freeze_panes = "C2"
+    for column, width in zip("ABCDEF", (10, 58, 18, 46, 52, 40)):
+        ws.column_dimensions[column].width = width
     return _save(wb)
 
 
