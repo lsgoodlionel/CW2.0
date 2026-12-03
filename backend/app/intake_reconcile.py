@@ -1,0 +1,344 @@
+"""跨批次强证据核对，执行时重建计划；没有模型调用或自动过账。"""
+
+from collections import Counter, defaultdict
+from datetime import date
+from decimal import Decimal
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from . import models
+from .intake_account_rules import classify
+from .intake_grouping import field, amount, business_date, invoice_identity, is_red
+from .intake_models import IntakeDocument
+
+
+def _party_key(doc):
+    names = (
+        ("payer_name", "payee_name")
+        if doc.document_type == "payment"
+        else ("buyer_name", "seller_name")
+    )
+    return (*(field(doc, name) for name in names), amount(doc))
+
+
+def payment_match(invoice, receipt):
+    key = _party_key(invoice)
+    if (
+        not all(key)
+        or key[-1] <= 0
+        or key != _party_key(receipt)
+        or key[0] == key[1]
+        or not business_date(receipt)
+        or is_red(receipt)
+    ):
+        return False
+    order, other = field(invoice, "order_no"), field(receipt, "order_no")
+    if order and other:
+        return order == other and len(order) >= 6
+    try:
+        issued = date.fromisoformat(field(invoice, "issued_on"))
+    except ValueError:
+        return False
+    return abs((issued - business_date(receipt)).days) <= 3
+
+
+def acceptance_context(invoice, receipt, record, company):
+    """只接受同订单、双方、同含税金额和明确合格结论的整笔采购。"""
+    order = field(invoice, "order_no")
+    key = _party_key(invoice)
+    try:
+        when = date.fromisoformat(field(record, "acceptance_on"))
+        issued = date.fromisoformat(field(invoice, "issued_on"))
+    except ValueError:
+        raise ValueError("验收日或开票日期缺失")
+    if (
+        not company
+        or not company.tax_number
+        or field(invoice, "buyer_tax_id") != company.tax_number
+        or not all(key)
+        or key[0] != company.name
+        or key[-1] <= 0
+        or key != _party_key(record)
+        or len(order) < 6
+        or order != field(record, "order_no")
+        or not field(record, "acceptance_no")
+        or is_red(record)
+        or field(record, "acceptance_status")
+        not in {"合格", "验收合格", "全部验收合格"}
+        or any(
+            field(record, k) and field(record, k) != field(invoice, k)
+            for k in ("buyer_tax_id", "seller_tax_id")
+        )
+    ):
+        raise ValueError(
+            "验收单须有编号、合格结论，且订单、购销双方和价税合计均与发票一致"
+        )
+    if when.strftime("%Y-%m") != issued.strftime("%Y-%m"):
+        raise ValueError("验收与开票跨期，请核对暂估或原期入库")
+    settlement = field(record, "settlement_status")
+    if receipt:
+        if not payment_match(invoice, receipt) or settlement not in {
+            "",
+            "已付款",
+            "已付清",
+        }:
+            raise ValueError("回单与验收结算状态或购销双方不一致")
+        if when != business_date(receipt):
+            raise ValueError("验收与付款不同日，请分别确认入库和结算")
+    elif settlement not in {"未付款", "尚未付款"}:
+        raise ValueError("缺少付款回单或明确未付款记录")
+    evidence = classify(invoice, company.name, company.tax_number)
+    prefix = {("生产材料",): "材料", ("库存商品采购",): "商品"}.get(evidence.signals)
+    if not prefix:
+        raise ValueError("无法唯一确定材料或商品采购用途")
+    return prefix + ("已验收且已付款" if receipt else "已验收尚未付款"), when
+
+
+def reconcile(db, tenant, ids, can_claim):
+    from .intake_draft_proposal import draft_proposal
+
+    pool = db.scalars(
+        select(IntakeDocument)
+        .where(IntakeDocument.tenant_id == tenant)
+        .order_by(IntakeDocument.id)
+        .limit(5001)
+    ).all()
+    if len(pool) > 5000:
+        raise HTTPException(409, "本账套原件超过自动核对上限，请使用所选原件人工归组")
+    selected = set(ids)
+    if selected - {d.id for d in pool}:
+        raise HTTPException(404, "收集原件不存在")
+    company = db.scalar(
+        select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant)
+    )
+    invoices = [d for d in pool if d.document_type == "invoice"]
+    identities = Counter(invoice_identity(d) for d in invoices)
+    claim_refs = Counter(field(d, "claim_no") for d in invoices)
+    # 历史报销单没有结构化发票外键。仅识别显式标注的完整票号，
+    # 并要求单据文字同时包含销方税号；不能使用金额或模糊摘要归属。
+    claims_by_invoice = defaultdict(list)
+    for claim in db.scalars(
+        select(models.ExpenseClaim).where(models.ExpenseClaim.tenant_id == tenant)
+    ):
+        content = " ".join([claim.reason or "", claim.note or ""])
+        numbers = set(
+            re.findall(
+                r"(?:发票号码|发票号|票号)\s*[:：]?\s*([0-9]{8,20})(?![0-9])", content
+            )
+        )
+        for number in numbers:
+            claims_by_invoice[number].append((claim, content, len(numbers)))
+    records, banks = defaultdict(list), defaultdict(list)
+    for doc in pool:
+        if doc.document_type == "payment":
+            banks[_party_key(doc)].append(doc)
+        elif doc.document_type == "acceptance":
+            records[field(doc, "order_no")].append(doc)
+    serials = Counter(
+        (doc.document_type, field(doc, k))
+        for doc in pool
+        for k in ("transaction_no", "acceptance_no")
+        if field(doc, k)
+    )
+    peers, used = {}, Counter()
+    for invoice in invoices:
+        records_for = (
+            records.get(field(invoice, "order_no"), [])
+            if field(invoice, "order_no")
+            else []
+        )
+        possible = (
+            banks.get(_party_key(invoice), []) if all(_party_key(invoice)) else []
+        )
+        if len(possible) + len(records_for) > 100:
+            raise HTTPException(409, "同主体同金额或订单候选过多，请人工核对")
+        matched = [d for d in possible if payment_match(invoice, d)]
+        peers[invoice.id] = matched, records_for
+        used.update(d.id for d in matched + records_for)
+    output, covered = [], set()
+    for invoice in invoices:
+        matched, records_for = peers[invoice.id]
+        docs = [invoice] + matched + records_for
+        keys = [d.id for d in docs]
+        if not selected.intersection(keys):
+            continue
+        covered.update(keys)
+        issues = []
+        row = dict(
+            invoice_id=invoice.id,
+            document_ids=keys,
+            issues=issues,
+            action=None,
+            context="未说明",
+            claim_id=None,
+            evidence=[],
+        )
+        output.append(row)
+        if len(output) > 100:
+            raise HTTPException(409, "关联候选超过 100 组，请缩小选择范围")
+        if any(d.voucher_id or d.expense_claim_id for d in docs):
+            issues.append("关联原件已有归属，请核对原业务")
+        if (
+            len(matched) > 1
+            or len(records_for) > 1
+            or any(used[d.id] > 1 for d in docs)
+        ):
+            issues.append("存在多笔相近业务，不能唯一关联")
+        if (
+            not invoice_identity(invoice)
+            or identities[invoice_identity(invoice)] != 1
+            or is_red(invoice)
+        ):
+            issues.append("发票身份不完整、重复或红冲")
+        if any(
+            d.warnings
+            or any(
+                isinstance(v, dict) and v.get("conflicts")
+                for v in (d.extracted_fields or {}).values()
+            )
+            for d in docs
+        ):
+            issues.append("原件含校验提醒或冲突字段")
+        if (
+            not company
+            or not company.tax_number
+            or field(invoice, "buyer_tax_id") != company.tax_number
+        ):
+            issues.append("未确认本企业购方身份")
+        if any(
+            serials[(d.document_type, field(d, k))] > 1
+            for d in docs
+            for k in ("transaction_no", "acceptance_no")
+            if field(d, k)
+        ):
+            issues.append("银行流水号或验收单号重复")
+        if company and (field(invoice, "buyer_name") != company.name
+                        or field(invoice, "seller_tax_id") == company.tax_number):
+            issues.append("购销双方身份冲突或购方名称不符")
+        try:
+            date.fromisoformat(field(invoice, "issued_on"))
+        except ValueError:
+            issues.append("缺少明确开票日，无法核对期间")
+        if issues:
+            continue
+        claim_no = field(invoice, "claim_no")
+        reverse = claims_by_invoice[field(invoice, "invoice_no")]
+        if reverse:
+            seller = re.escape(field(invoice, "seller_tax_id"))
+            if (
+                len(reverse) != 1
+                or reverse[0][2] != 1
+                or not can_claim
+                or not re.search(
+                    r"(?<![A-Za-z0-9])" + seller + r"(?![A-Za-z0-9])", reverse[0][1]
+                )
+                or (claim_no and reverse[0][0].claim_no != claim_no)
+                or (not claim_no and claim_refs[reverse[0][0].claim_no])
+            ):
+                issues.append("报销单引用票号，须核对唯一归属和销方税号")
+                continue
+            claim_no = reverse[0][0].claim_no
+        if any(field(d, "claim_no") and field(d, "claim_no") != claim_no for d in docs):
+            issues.append("报销编号不一致")
+        elif claim_no:
+            claims = (
+                db.scalars(
+                    select(models.ExpenseClaim).where(
+                        models.ExpenseClaim.tenant_id == tenant,
+                        models.ExpenseClaim.claim_no == claim_no,
+                    )
+                ).all()
+                if can_claim
+                else []
+            )
+            if (
+                len(claims) != 1
+                or claim_refs[claim_no] > 1
+                or not amount(invoice)
+                or amount(invoice) <= 0
+                or claims[0].total_amount != amount(invoice)
+                or claims[0].voucher_id
+                or claims[0].status not in {"draft", "pending", "approved"}
+                or matched
+                or records_for
+                or any(a.kind == "invoice" for a in claims[0].attachments)
+            ):
+                issues.append("请核对报销权限、单号、金额、已有附件和付款归属")
+            else:
+                duplicate_check = draft_proposal(db, keys, allow_model=False)
+                if any(
+                    "相同原件" in w or "历史附件" in w
+                    for w in duplicate_check["warnings"]
+                ):
+                    issues.extend(duplicate_check["warnings"])
+                    continue
+                row.update(action="claim", claim_id=claims[0].id)
+                basis = "票号、销方税号" if reverse else "报销单号"
+                row["evidence"].append(f"报销单 {claim_no} · {basis}及整单金额一致")
+        elif not matched and not records_for:
+            issues.append("缺少可唯一关联的付款、验收或报销记录")
+        else:
+            if matched:
+                row["evidence"].append(f"双方和金额一致 · 银行回单 #{matched[0].id}")
+                row["context"] = "已经付款"
+            if records_for:
+                try:
+                    row["context"], when = acceptance_context(
+                        invoice,
+                        matched[0] if matched else None,
+                        records_for[0],
+                        company,
+                    )
+                    row["evidence"].append(f"验收合格 #{records_for[0].id} · {when}")
+                except ValueError as exc:
+                    issues.append(str(exc))
+                    continue
+            proposal = draft_proposal(db, keys, row["context"], allow_model=False)
+            if proposal["ready_to_save"]:
+                if matched:
+                    bank_id = db.scalar(select(models.Account.id).where(
+                        models.Account.tenant_id == tenant, models.Account.code == "1002",
+                        models.Account.name == "银行存款", models.Account.is_active.is_(True)))
+                    bank_lines = [line for line in proposal["entries"] if line["account_id"] == bank_id]
+                    if len(bank_lines) != 1 or Decimal(bank_lines[0]["credit"]) != amount(invoice):
+                        issues.append("结算规则与本次银行付款不一致")
+                        continue
+                row.update(action="draft", proposal=proposal)
+            else:
+                issues.extend(dict.fromkeys(proposal["missing"] + proposal["warnings"]))
+        if matched and not (field(invoice, "order_no") and
+                            field(invoice, "order_no") == field(matched[0], "order_no")):
+            row["action"] = None
+            issues.append("同主体同金额且日期相近，但缺共同订单号，请核对是否同笔付款")
+        if row["action"]:
+            row["token"] = hashlib.sha256(
+                json.dumps([row, [d.sha256 for d in docs]], sort_keys=True).encode()
+            ).hexdigest()
+    for key in sorted(selected - covered):
+        output.append(
+            dict(
+                invoice_id=None,
+                document_ids=[key],
+                issues=["未关联购方发票，可单独预填或人工归组"],
+                action=None,
+                evidence=[],
+                context="未说明",
+            )
+        )
+    return output
+
+
+def verify_sources(documents):
+    for doc in documents:
+        try:
+            with Path(doc.stored_path).open("rb") as src:
+                if hashlib.file_digest(src, "sha256").hexdigest() == doc.sha256:
+                    continue
+        except OSError:
+            pass
+        raise HTTPException(409, "关联原件缺失或内容已变更")

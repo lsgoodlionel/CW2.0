@@ -152,7 +152,7 @@ def _normalized_xml_value(name: str, raw: str) -> str | None:
         return _money(raw)
     if name == "tax_rate":
         return _rate(raw)
-    if name in {"issued_on", "transaction_on"}:
+    if name in {"acceptance_on", "issued_on", "transaction_on"}:
         return _date(raw)
     if name == "service_period":
         return _period(raw)
@@ -236,6 +236,11 @@ def extract_xml_fields(content: bytes) -> dict:
         "is_red": ("isred", "is_red"),
         "invoice_no": ("fphm", "invoiceno", "invoice_no", "invoicenumber"),
         "invoice_code": ("fpdm", "invoicecode", "invoice_code"),
+        "acceptance_no": ("acceptance_no", "acceptanceno"),
+        "acceptance_status": ("acceptance_status", "acceptancestatus"),
+        "acceptance_on": ("acceptance_on", "acceptancedate"),
+        "settlement_status": ("settlement_status", "settlementstatus"),
+        "claim_no": ("claim_no", "claimno"),
         "order_no": ("order_no", "orderno", "ordernumber"),
         "contract_no": ("contract_no", "contractno"),
         "transaction_no": ("transaction_no", "transactionno"),
@@ -299,6 +304,11 @@ def extract_text_fields(text: str, source: str) -> dict:
         "buyer_name": r"(?:购买方|购方)\s*(?:名称)?\s*[:：][ \t]*([^\n\r]{2,100})",
         "description": r"(?:项目名称|货物或应税劳务、服务名称|服务名称|商品名称)\s*[:：]\s*([^\n\r]{2,200})",
         "service_period": r"(?:服务期间|费用所属期|所属期间)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*月?)",
+        "acceptance_no": r"(?:验收单|入库单)(?:编号|号)" + number,
+        "acceptance_status": r"(?:验收结论|验收结果)" + line,
+        "acceptance_on": r"(?:验收日期|入库日期)\s*[:：]?\s*" + day,
+        "settlement_status": r"(?:结算状态|付款状态)" + line,
+        "claim_no": r"报销单(?:编号|号)" + number,
         "order_no": r"订单(?:编号|号码|号)" + number,
         "contract_no": r"合同(?:编号|号码|号)" + number,
         "transaction_no": r"(?:交易流水号|交易单号|交易编号|银行流水号)" + number,
@@ -324,6 +334,7 @@ def extract_text_fields(text: str, source: str) -> dict:
         ("银行回单", r"(?:银行|电子|业务|转账|客户|收款|付款|出账|入账|网银)回单"),
         ("铁路电子客票", r"铁路电子客票"),
         ("航空行程单", r"航空运输电子客票行程单"),
+        ("验收入库", r"采购验收单|采购入库单|入库验收单"),
         ("订单", r"订单详情|订单确认单|预订确认单"),
         ("合同", r"(?:采购|销售|服务|租赁|劳动|买卖)合同"),
     ):
@@ -342,6 +353,8 @@ def extract_text_fields(text: str, source: str) -> dict:
                 if "购买方名称" in text and text.count("统一社会信用代码") == 1:
                     patterns["buyer_tax_id"] = r"统一社会信用代码\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])"
                 _append_candidate(fields, "description", label, source, fragment)
+            elif label == "验收入库":
+                patterns["total_amount"] = r"(?:验收含税金额|入库含税金额|价税合计)\s*[:：]?\s*" + money
             elif label == "银行回单":
                 patterns["description"] = r"(?:交易摘要|摘要|用途)" + line
                 patterns["transaction_on"] = r"(?:交易日期|交易时间|记账日期)\s*[:：]?\s*" + day
@@ -401,7 +414,7 @@ def extract_text_fields(text: str, source: str) -> dict:
             raw = match.group(1).strip()
             value = (_money(raw) if name.endswith("amount") else
                      _rate(raw) if name == "tax_rate" else
-                     _date(raw) if name in {"issued_on", "transaction_on", "occurred_on"} else
+                     _date(raw) if name in {"acceptance_on", "issued_on", "transaction_on", "occurred_on"} else
                      _period(raw) if name == "service_period" else raw)
             if value is not None:
                 _append_candidate(fields, name, value, source, match.group(0),
@@ -437,7 +450,7 @@ def _ocr_engine():
     return RapidOCR()
 
 
-def _ocr_image(image) -> str:
+def _ocr_image(image, blocks=None) -> str:
     """RapidOCR is optional; an unavailable engine leaves the original for review."""
     try:
         import numpy as np
@@ -447,9 +460,21 @@ def _ocr_image(image) -> str:
     try:
         with OCR_LOCK:
             result = _ocr_engine()(np.asarray(image.convert("RGB")))
-        return "\n".join(str(line) for line in (getattr(result, "txts", None) or []))
+        texts = getattr(result, "txts", None) or []
+        boxes = getattr(result, "boxes", None)
+        if blocks is not None and boxes is not None and np.shape(boxes) == (len(texts), 4, 2):
+            blocks.extend(zip(texts, np.asarray(boxes).astype(int).tolist()))
+        return "\n".join(str(line) for line in texts)
     except Exception:
         return ""
+
+
+def _ocr_fields(image, source):
+    from .intake_ocr_layout import supplement
+    blocks = []
+    fields = extract_text_fields(_ocr_image(image, blocks), source)
+    supplement(fields, blocks, source)
+    return fields
 
 
 def extract_image_fields(path: Path) -> dict:
@@ -458,10 +483,9 @@ def extract_image_fields(path: Path) -> dict:
         with Image.open(path) as image:
             if image.width * image.height > 40_000_000:
                 return {}
-            text = _ocr_image(image)
+            return _ocr_fields(image, "image:ocr")
     except Exception:
         return {}
-    return extract_text_fields(text, "image:ocr")
 
 
 def _invoice_columns(fields, blocks, page):
@@ -565,7 +589,7 @@ def extract_pdf_fields(path: Path) -> dict:
         if width * height * 4 > 40_000_000:
             return fields
         image = page.render(scale=2).to_pil()
-        for name, item in extract_text_fields(_ocr_image(image), "pdf:ocr:page1").items():
+        for name, item in _ocr_fields(image, "pdf:ocr:page1").items():
             if name not in fields:
                 fields[name] = item
             elif fields[name]["value"] != item["value"]:
@@ -610,9 +634,11 @@ def _document_type(fields: dict, warnings: list) -> str:
     title = fields.get("attachment_type", {})
     label = title.get("value")
     invoice = bool({"invoice_no", "invoice_code"} & fields.keys())
-    if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录"}):
+    if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "验收入库" or (not label and "acceptance_no" in fields and not invoice):
+        return "acceptance"
     if label == "零售小票":
         warnings.append("零售小票仅作辅助材料，请核对原币金额、千位符及币种，不自动折算记账")
         return "retail_receipt"

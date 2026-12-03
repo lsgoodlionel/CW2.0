@@ -135,6 +135,19 @@ def _replay(db, archive, payload):
         if attachment.get("voucher_ref") is not None:
             groups[attachment["voucher_ref"]].append(doc.id)
     with patch("app.intake_draft_proposal.suggest_account", return_value=None):
+        from app.intake_reconcile import reconcile
+        from fastapi import HTTPException
+        historical = {i: ref for ref, items in groups.items() for i in items}
+        if 0 < len(historical) <= 100:
+            try:
+                matched = reconcile(db, 1, list(historical), True)
+                pairs = [r["document_ids"] for r in matched if len(r["document_ids"]) == 2]
+                counts["双件关联候选"] = len(pairs)
+                counts["双件同历史凭证"] = sum(a in historical and b in historical
+                    and historical[a] == historical[b] for a, b in pairs)
+                counts["可批量处理"] = sum(bool(r["action"]) for r in matched)
+            except HTTPException:
+                counts["跨批次匹配未完成"] += 1
         for ids in groups.values():
             proposal = draft_proposal(db, ids)
             counts["历史组"] += 1

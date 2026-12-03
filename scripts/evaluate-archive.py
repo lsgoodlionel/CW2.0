@@ -1,6 +1,8 @@
 """本地评估可信 CW 账簿归档或 CORD 标注与原图。只输出分类计数。"""
 import hashlib
 import json
+import re
+from decimal import Decimal, InvalidOperation
 import sys
 import tempfile
 import zipfile
@@ -9,7 +11,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.intake_service import detect_file_type, recognize
-from app.intake_retail import _number
 
 
 def archive_counts(path):
@@ -53,9 +54,18 @@ def cord_counts(path):
         total = json.loads(row["row"]["ground_truth"])["gt_parse"].get("total", {})
         if isinstance(total, dict) and total.get("total_price"):
             counts["合计标注"] += 1
-            expected = _number(total["total_price"].removeprefix("Rp.").strip())
+            # 独立归一化标注，避免与识别器共享数值解析错误。
+            expected = re.sub(r"(?i)^rp[. ]*", "", total["total_price"].strip())
+            expected = re.sub(r"[,\.](?=\d{3}(?:\D|$))", "", expected).replace(",", ".")
             actual = fields.get("receipt_total", {})
-            counts["合计匹配"] += bool(expected and expected == actual.get("value") and not actual.get("conflicts"))
+            try:
+                gold = Decimal(expected)
+            except InvalidOperation:
+                counts["合计标注格式待核"] += 1
+                continue
+            if actual.get("value") and not actual.get("conflicts"):
+                counts["唯一合计候选"] += 1
+                counts["合计匹配"] += gold == Decimal(actual["value"])
     return counts
 
 

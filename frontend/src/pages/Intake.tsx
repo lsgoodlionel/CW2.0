@@ -54,6 +54,18 @@ interface Candidate {
   recommended: boolean
 }
 
+interface Reconciliation {
+  invoice_id:number|null
+  document_ids:number[]
+  action:'draft'|'claim'|null
+  context:string
+  evidence:string[]
+  issues:string[]
+  claim_id?:number|null
+  token?:string
+  proposal?:{voucher_date:string; note:string; matched_rule?:{name:string}}
+}
+
 interface GroupPreview {
   document_ids: number[]
   reasons: string[]
@@ -91,11 +103,13 @@ const claimStatusLabel: Record<string, string> = {
 }
 
 const typeLabels: Record<string, string> = {
-  retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
 const fieldLabels: Record<string, string> = {
+  acceptance_no:'验收单号', acceptance_status:'验收结论', acceptance_on:'验收日期',
+  settlement_status:'结算状态', claim_no:'报销单号',
   original_invoice_no: '原蓝票号码', original_invoice_code: '原蓝票代码', is_red: '红字标记',
   receipt_total:'小票原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
   invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
@@ -416,11 +430,44 @@ export default function Intake() {
   }
 
   // 选择/上传后自动完成归组与只读建议；手动按钮只保留重新分析入口。
+  const [matches, setMatches] = useState<Reconciliation[]>([])
+  const [exceptions, setExceptions] = useState(false)
+  const [matchError, setMatchError] = useState('')
+  const [applying, setApplying] = useState(false)
+  const applyMatches = (rows:Reconciliation[]) => Modal.confirm({
+    title:'确认处理 ' + rows.length + ' 组原件？',
+    content:'请核对下列组中跨批次原件、业务用途、签收或流水。系统逐组复核后补报销附件或保存待复核草稿，不自动过账。',
+    onOk:async () => {
+      setApplying(true)
+      const report:string[] = []
+      try {
+        for (const row of rows) {
+          try {
+            const {data} = await http.post('/intake/groups/reconcile/apply', {
+              document_ids:row.document_ids, claim_id:row.claim_id, token:row.token,
+            })
+            report.push('原件 '+row.document_ids.join('、')+' → '+(row.action === 'claim'
+              ? '报销单 #'+data.expense_claim_id : '草稿 #'+data.voucher_id))
+          } catch {
+            report.push('原件 '+row.document_ids.join('、')+' · 未确认成功，请重新核对')
+          }
+        }
+        Modal.info({title:'逐组处理结果', content:<div style={{maxHeight:320,overflow:'auto'}}>
+          {report.map((v,i) => <p key={i}>{v}</p>)}</div>})
+        await loadDocuments()
+        setRevision(v => v+1)
+      } finally { setApplying(false) }
+    },
+  })
   const selectedKey = selectedIds.join(',')
   useEffect(() => {
+    setMatches([]); setMatchError('')
     if (!selectedKey) { setGroups([]); return }
     let cancelled = false
     const timer = window.setTimeout(() => {
+      http.post<Reconciliation[]>('/intake/groups/reconcile', { document_ids:selectedKey.split(',').map(Number) })
+        .then(({data}) => { if (!cancelled) setMatches(data) })
+        .catch(() => { if (!cancelled) setMatchError('跨批次核对未完成，请缩小选择范围或检查原件归属') })
       http.post<GroupPreview[]>('/intake/groups/preview', { document_ids: selectedKey.split(',').map(Number) })
         .then(({ data }) => { if (!cancelled) setGroups(data) })
         .catch(() => { if (!cancelled) setGroups([]) })
@@ -458,10 +505,16 @@ export default function Intake() {
         <Space>
           <Upload showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
             customRequest={({ file, onSuccess, onError }) => {
-              void uploadFile(file as File).then((data) => {
+              void uploadFile(file as File).then(async (data) => {
                 onSuccess?.({})
-                if (!data.is_red && !data.voucher_id && !data.expense_claim_id)
-                  navigate(`/vouchers/new?intakeDocumentIds=${data.id}`)
+                if (!data.is_red && !data.voucher_id && !data.expense_claim_id) {
+                  const result = await http.post<Reconciliation[]>('/intake/groups/reconcile',{document_ids:[data.id]})
+                  if (result.data.length === 1 && result.data[0].document_ids.length === 1 &&
+                      result.data[0].action !== 'claim' && !result.data[0].issues.some(i => i.includes('报销') && !i.startsWith('缺少')) &&
+                      !data.extracted_fields?.claim_no && data.document_type !== 'acceptance')
+                    navigate(`/vouchers/new?intakeDocumentIds=${data.id}`)
+                  else setSelectedIds([data.id])
+                }
               }).catch((error) => onError?.(error))
             }}>
             <Button type="primary" icon={<InboxOutlined />} loading={uploading}
@@ -560,6 +613,27 @@ export default function Intake() {
           </Space> : <Empty description="选择左侧文件查看识别结果" />}
         </Card></Col>
       </Row>
+      {matchError && <Alert type="warning" message={matchError}/>}
+      {!!matches.length && <Card title="跨批次付款、报销与验收核对">
+        <Space wrap>
+          <Checkbox checked={exceptions} onChange={e => setExceptions(e.target.checked)}>仅看例外（{matches.filter(m=>!m.action).length}）</Checkbox>
+          <Button onClick={() => setRevision(v=>v+1)}>重新核对</Button>
+          <Button type="primary" disabled={exceptions || !matches.some(m=>m.action)} loading={applying}
+            onClick={() => applyMatches(matches.filter(m=>m.action))}>处理全部可关联组（{matches.filter(m=>m.action).length}）</Button>
+        </Space>
+        <p>按本账套全部批次查找。下方所选原件的手动归组可用于处理例外。</p>
+        <List size="small" pagination={{pageSize:6}} dataSource={matches.filter(m=>!exceptions || !m.action)}
+          renderItem={m => <List.Item><Space direction="vertical">
+            <span>原件 {m.document_ids.join('、')} · {m.context} · {m.evidence.join(' / ')}</span>
+            {m.proposal && <span>{m.proposal.voucher_date} · {m.proposal.note} · {m.proposal.matched_rule?.name}</span>}
+            {m.action ? <Button disabled={applying} onClick={() => applyMatches([m])}>
+              {m.action === 'claim'?'补到报销单':'创建待复核草稿'}</Button> :
+              <span><Tag color="orange">例外</Tag>{m.issues.join(' / ')}</span>}
+            {!m.action && m.evidence.length>0 && <Button onClick={() => navigate('/vouchers/new?'+new URLSearchParams({
+              intakeDocumentIds:m.document_ids.join(','), businessContext:m.context,
+            }))}>核对预填</Button>}
+          </Space></List.Item>}/>
+      </Card>}
       {groups.map((group) => <Card key={group.document_ids.join('-')} title={`建议组 · 文件 ${group.document_ids.join('、')}`}>
         <Space direction="vertical">
           <Typography.Text>{group.reasons.join('；') || '暂无自动归组证据，请人工逐份核对'}</Typography.Text>

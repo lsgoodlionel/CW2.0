@@ -405,3 +405,42 @@ def confirm_reversal(document_id: int, confirmation: ReversalConfirmation,
         raise HTTPException(409, "凭证或原件已变化，请重新预览")
     draft = create_draft(db, [document_id], payload, reversal_of=origin.id)
     return {"voucher_id": draft.id, "status": draft.status}
+
+class ReconcileApply(DocumentSelection):
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claim_id: int | None = None
+
+
+def _can_match_claim(user):
+    return user is None or user.is_super_admin or auth_svc.user_has(user, "expense", "view")
+
+
+@router.post("/groups/reconcile")
+def reconcile_preview(payload: DocumentSelection, db: Session = Depends(get_db), user=Depends(current_user)):
+    from .intake_reconcile import reconcile
+    _guard(user, "view")
+    return reconcile(db, _tenant_id(), payload.document_ids, _can_match_claim(user))
+
+
+@router.post("/groups/reconcile/apply")
+def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user=Depends(current_user)):
+    from .intake_reconcile import reconcile, verify_sources
+    _guard(user, "view")
+    tenant = _tenant_id()
+    docs = _load_documents(db, payload.document_ids)
+    if payload.claim_id and _can_match_claim(user):
+        db.scalar(select(models.ExpenseClaim).where(models.ExpenseClaim.tenant_id == tenant,
+                  models.ExpenseClaim.id == payload.claim_id).with_for_update())
+    rows = reconcile(db, tenant, payload.document_ids, _can_match_claim(user))
+    if (len(rows) != 1 or rows[0].get("token") != payload.token
+            or rows[0]["claim_id"] != payload.claim_id or set(rows[0]["document_ids"]) != set(payload.document_ids)):
+        raise HTTPException(409, "归属、金额或可用规则已变化，请重新核对")
+    verify_sources(docs)
+    if rows[0]["action"] == "claim":
+        return confirm_claim_attachment(AttachClaimSelection(document_ids=payload.document_ids,
+                                        expense_claim_id=payload.claim_id), db, user)
+    _guard(user, "create")
+    proposal = rows[0]["proposal"]
+    voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
+        customer_id=proposal["customer_id"], status="draft", entries=proposal["entries"])
+    return {"voucher_id": create_draft(db, payload.document_ids, voucher).id, "status":"draft"}

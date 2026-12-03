@@ -17,3 +17,12 @@ def test_ambiguous_currency_and_missing_total_are_not_invented():
     assert "receipt_currency" not in fields and "receipt_total" not in fields
     fields = extract_text_fields("Receipt\nTOTAL EUR 1.200,50\nTOTAL USD 1,310.20", "ocr")
     assert fields["receipt_total"]["conflicts"] and fields["receipt_currency"]["conflicts"]
+
+
+def test_reversed_ocr_total_requires_cash_change_agreement():
+    raw = "72.000\nTOTAL\nCASH\n80.000\nCHANGED\n8.000"
+    assert extract_text_fields(raw, "ocr")["receipt_total"]["value"] == "72000.00"
+    assert "receipt_total" not in extract_text_fields(raw.replace("8.000", "7.000"), "ocr")
+    for label in ("GRANDTOTAL", "TOTAL (3 items)"):
+        fields = extract_text_fields(f"{label}\n12,000\nCASH 12,000", "ocr")
+        assert fields["receipt_total"]["value"] == "12000.00"

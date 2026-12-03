@@ -27,7 +27,7 @@ def _money(document, name: str) -> Decimal | None:
 
 def draft_proposal(db: Session, document_ids: list[int], context: str = "未说明",
                    gross_expense_confirmed: bool = False,
-                   tax_choices: dict[int, str] | None = None, confirmed_date: date | None = None) -> dict:
+                   tax_choices: dict[int, str] | None = None, confirmed_date: date | None = None, *, allow_model=True) -> dict:
     documents = _load_documents(db, document_ids)
     tenant_id = get_current_tenant() or 1
     warnings = [warning for doc in documents for warning in (doc.warnings or [])]
@@ -67,14 +67,17 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
     if not invoices and any(d.document_type in {"order", "contract", "tax_payment"} for d in documents):
         from .intake_support_proposal import support_proposal
         return support_proposal(db, documents, result)
+    if any(field(d, "claim_no") for d in documents):
+        result["missing"].append("原件标注报销单号，请先核对报销归属，避免重复入账")
+        return result
     if len(invoices) > 1:
         return _multiple(db, invoices, payments, result, tax_choices, confirmed_date)
     return _single(db, documents, invoices, payments, result, critical_warnings,
-                   gross_expense_confirmed, tax_choices, confirmed_date)
+                   gross_expense_confirmed, tax_choices, confirmed_date, allow_model=allow_model)
 
 
 def _single(db, documents, invoices, payments, result, critical_warnings, gross_expense_confirmed,
-            tax_choices, confirmed_date, *, allocated=False):
+            tax_choices, confirmed_date, *, allocated=False, allow_model=True):
     tenant_id = get_current_tenant() or 1
     warnings = result["warnings"]
     context = result["business_context"]
@@ -93,11 +96,30 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     if is_red(invoice):
         result["missing"].append("红字发票须先关联原凭证")
         return result
-    if len(documents) > 1:
+    company = db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    records = [d for d in documents if d.document_type == "acceptance"]
+    if records:
+        from .intake_reconcile import acceptance_context
+        if len(records) != 1 or len(payments) > 1 or len(documents) != 2 + len(payments):
+            result["missing"].append("验收单须对应一笔采购及至多一张付款回单")
+            return result
+        try:
+            scene, accepted = acceptance_context(invoice, payments[0] if payments else None, records[0], company)
+        except ValueError as error:
+            result["missing"].append(str(error))
+            return result
+        if context not in {"未说明", scene} or (confirmed_date and confirmed_date != accepted):
+            result["missing"].append("业务场景或日期与验收记录冲突")
+            return result
+        context = result["business_context"] = scene
+        confirmed_date = accepted
+        warnings.append("已关联采购验收记录，请核对原件、签收及结算")
+    elif len(documents) > 1:
         groups = group_documents(db, document_ids)
         if len(groups) != 1 or set(groups[0].document_ids) != set(document_ids):
             # 原件未成组时仅取发票字段，不借用其它材料的日期或付款事实。
-            partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed, tax_choices, confirmed_date)
+            partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed, tax_choices, confirmed_date, allow_model=allow_model)
             partial["document_ids"] = document_ids
             partial["missing"].insert(0, "原件没有形成唯一证据组，请拆分或核对归属")
             partial["warnings"] = list(dict.fromkeys(warnings + partial["warnings"]))
@@ -111,8 +133,6 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             context = "已经付款"
             result["business_context"] = context
             warnings.append("已根据同组回单推定付款，过账前须核对银行流水")
-    company = db.scalar(select(models.CompanyInfo).where(
-        models.CompanyInfo.tenant_id == tenant_id).order_by(models.CompanyInfo.id).limit(1))
     evidence = classify(invoice, company.name if company else "",
                         company.tax_number if company else "", context)
     if payment_only and context == "未说明":
@@ -211,7 +231,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                 result["missing"].append("回单主体与购销方不一致")
     if rule is None:
         result["missing"].append("没有唯一适配的已批准或系统分录规则")
-        if not allocated and not payment_only and context != "未说明" and not evidence.blocked:
+        if allow_model and not allocated and not payment_only and context != "未说明" and not evidence.blocked:
             candidate = suggest_account(db, invoice.id, context)
             if candidate is not None:
                 result["account_candidate"] = {
