@@ -120,17 +120,19 @@ class Mask:
             return self.alias("TAX", value)
         if key in {"bank_account", "payer_account", "payee_account"}:
             return self.alias("AC", value)
-        if key in {"transaction_no", "receipt_no", "invoice_no", "invoice_code", "original_invoice_no",
+        if key in {"accrual_voucher_no", "tax_payment_no", "transaction_no", "receipt_no", "invoice_no", "invoice_code", "original_invoice_no",
                    "original_invoice_code", "order_no", "claim_no", "contract_no", "acceptance_no", "ticket_no"}:
             if key in {"transaction_no", "receipt_no"}:
                 compact = "".join(unicodedata.normalize("NFKC", value).upper().split())
                 if not re.fullmatch(r"[A-Z0-9_/-]{4,100}", compact) or not re.search("[1-9]", compact):
                     return "无效"
             return self.alias("REF", value)
-        if key in {"total_amount", "transaction_amount", "net_amount", "tax_amount", "amount"}:
+        if key in {"tax_paid", "total_amount", "transaction_amount", "net_amount", "tax_amount", "amount"}:
             return str(money(value))
         if key in {"issued_on", "occurred_on", "transaction_on", "business_date", "acceptance_on"}:
             return shifted(value)
+        if key == "tax_period":
+            return "至".join(shifted(part) if len(part)==10 else shifted(part+"-01")[:7] for part in value.split("至"))
         if key == "tax_rate":
             return "已标税率"
         if key == "service_period":
