@@ -3,7 +3,7 @@ import { Button, Modal, Space, Table, message } from 'antd'
 import { Link } from 'react-router-dom'
 import { http, Company } from '../api'
 
-type Detail = { code:string; parent:string; name:string; status:string; source:string }
+type Detail = { code:string; template_code:string; parent:string; name:string; status:string; source:string }
 type Plan = { industry_label:string; standard:string|null; rows:Detail[] }
 
 export function FillDetails({ after }: { after?: () => void }) {
@@ -29,10 +29,11 @@ export function FillDetails({ after }: { after?: () => void }) {
         } finally { setSaving(false) }
       }}>
       <p>仅补齐已保存企业资料对应的建议明细。停用项、已有明细和历史凭证保持原样。<a target="_blank" rel="noreferrer" href="https://www.mof.gov.cn/gkml/caizhengwengao/wg2013/wg201309/201403/t20140319_1056828.htm">成本核算参考</a></p>
-      {plan && <Table size="small" rowKey={r => r.code+r.name} pagination={{pageSize:8}}
+      <p>收入与成本按业务类型设置，职工薪酬按薪酬项目设置。客户、供应商与员工的实际身份在往来单位和人员档案维护。研发资本化需核对项目条件。<a target="_blank" rel="noreferrer" href="https://kjs.mof.gov.cn/zhengcefabu/201111/P020111118325852734144.pdf">财政部小企业会计科目与账务处理</a></p>
+      {plan && <Table size="small" rowKey={r => r.template_code+'/'+r.name} pagination={{pageSize:8}}
         dataSource={[...plan.rows].sort((a,b) => Number(b.status === '可补齐')-Number(a.status === '可补齐'))}
         columns={[
-          {title:'一级科目', render:(_,r) => r.code+' '+r.parent},
+          {title:'一级科目', render:(_,r) => r.code+' '+r.parent + (r.template_code !== r.code ? '（模板编号 '+r.template_code+'）' : '')},
           {title:'明细',dataIndex:'name'}, {title:'来源',dataIndex:'source'},
           {title:'状态',dataIndex:'status'},
         ]}/>}

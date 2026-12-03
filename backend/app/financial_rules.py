@@ -1,4 +1,5 @@
 """账套内版本化财务模板：批准后仅产生待人工核对的分录建议。"""
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -20,9 +21,64 @@ from .subaccounts_svc import get_or_create
 CW_CHART = {code: (name, category, direction) for code, name, category, direction in ACCOUNTS}
 
 
-def _compatible(account):
-    return account.is_active and CW_CHART.get(account.code) == (
-        account.name, account.category, account.direction)
+class PresetChart:
+    """把系统模板的语义科目与本账套唯一的一级、明细档案对应。"""
+    def __init__(self, db, lock=False):
+        tenant = _tenant()
+        query = select(models.Account).where(models.Account.tenant_id == tenant).order_by(models.Account.code)
+        accounts = list(db.scalars(query.with_for_update() if lock else query))
+        self.codes = {account.code for account in accounts}
+        self.by_name_category = {}
+        for account in accounts:
+            self.by_name_category.setdefault((account.name, account.category), []).append(account)
+        self.details = {}
+        for sub in db.scalars(select(models.SubAccount).where(models.SubAccount.tenant_id == tenant)):
+            self.details.setdefault((sub.account_id, sub.name), []).append(sub)
+
+    def parent(self, code):
+        if code not in CW_CHART:
+            return None, "未知模板科目"
+        expected, category, direction = CW_CHART[code]
+        names = (expected, "其他业务成本") if code == "6402" else (expected,)
+        candidates = [p for n in names for p in self.by_name_category.get((n, category), ())]
+        if len(candidates) > 1:
+            return None, "同名同类父科目不唯一"
+        if not candidates:
+            return None, "同码科目含义不同" if code in self.codes else "缺少匹配父科目"
+        parent = candidates[0]
+        if not parent.is_active:
+            return parent, "父科目已停用"
+        if parent.direction != direction:
+            return parent, "父科目余额方向不兼容"
+        return parent, ""
+
+    def resolve(self, lines):
+        mapped, problems = [], []
+        for line in lines:
+            canonical = line["account_code"]
+            parent, reason = self.parent(canonical)
+            mapped.append(dict(line, template_code=canonical, account_code=parent.code if parent and not reason else ""))
+            if reason:
+                problems.append(f"{canonical} {reason}")
+            elif detail := line.get("sub_account_name"):
+                rows = self.details.get((parent.id, detail), [])
+                if len(rows) != 1 or not rows[0].is_active:
+                    status = "缺失" if not rows else "重名" if len(rows) > 1 else "已停用"
+                    problems.append(f"{parent.code} 明细 {detail} {status}")
+        return mapped, problems
+
+
+@dataclass
+class MatchedPreset:
+    code: str
+    name: str
+    pack_version: str
+    standard: str
+    signal: str
+    rationale: str
+    auto_apply: bool
+    lines: list
+
 
 from .financial_references import references, account_catalog, industry_account_pack, references_for_preset
 
@@ -166,10 +222,11 @@ def list_rules(db: Session = Depends(get_db)):
 @router.get("/presets", dependencies=[Depends(_admin)])
 def list_presets(db: Session = Depends(get_db)):
     """仅供管理员挑选、编辑后另存为本账套草稿；不表示财务批准。"""
+    chart = PresetChart(db)
     return [dict({key: getattr(row, key) for key in (
         "code", "name", "signal", "role", "event", "lines", "rationale",
         "required_evidence", "source_note", "standard", "industries", "pack_version", "auto_apply")},
-        references=references_for_preset(row.standard, row.signal, row.lines))
+        lines=chart.resolve(row.lines)[0], references=references_for_preset(row.standard, row.signal, row.lines))
         for row in db.scalars(select(FinancialRulePreset).order_by(FinancialRulePreset.code)).all()]
 
 
@@ -268,9 +325,22 @@ def _industry(company: models.CompanyInfo | None) -> str:
     return "service" if "服务" in name or "咨询" in name else "general"
 
 
-# CW 业务明细建议，非强制科目。仅补齐旧报表已支持的父科目。
+# CW 业务明细建议。字典键指向 CW 标准名称，实际安装以本账套的名称、类别及方向核对。
 DETAIL_PACKS = {
-    "general": {"6602": "办公费 邮电通讯费 差旅费 租赁费 水电费 车辆费用 业务招待费 审计费 咨询费", "6603": "银行手续费 利息支出 利息收入"},
+    "general": {
+        "6001": "商品销售收入 服务收入",
+        "6051": "材料销售收入 租赁收入",
+        "6401": "商品销售成本 劳务成本", "6402": "材料销售成本 租赁成本",
+        "1601": "房屋及建筑物 机器设备 办公设备 电子设备 运输工具",
+        "1602": "房屋及建筑物 机器设备 办公设备 电子设备 运输工具",
+        "1701": "软件著作权 专利权 商标权", "1703": "软件著作权 专利权 商标权",
+        "2211": "工资 职工福利费 社会保险费 住房公积金 工会经费 职工教育经费",
+        "5301": "费用化支出 资本化支出",
+        "6601": "广告宣传费 运输费 展览费 差旅费 工资 职工福利费",
+        "6602": "办公费 邮电通讯费 差旅费 租赁费 水电费 车辆费用 业务招待费 审计费 咨询费 "
+                "工资 职工福利费 社会保险费 住房公积金 工会经费 职工教育经费 研发费用 折旧费 无形资产摊销",
+        "6603": "银行手续费 利息支出 利息收入 汇兑损益",
+    },
     "manufacturing": {"5001": "直接材料 直接人工 燃料和动力 制造费用",
                       "5101": "车间折旧费 车间水电费 车间管理人员薪酬"},
     "trade": {"1405": "外购商品", "6601": "广告宣传费 展览费 包装费", "6001": "商品销售收入"},
@@ -296,6 +366,8 @@ def _detail_plan(db, lock=False):
         details = dict(DETAIL_PACKS.get(group, {}))
         if group == "general":
             details["2221"] = "应交企业所得税 应交个人所得税 应交印花税 应交城市维护建设税 应交教育费附加 应交地方教育费附加"
+            if company and company.taxpayer_kind == "small":
+                details["2221"] += " 应交增值税"
             if company and company.taxpayer_kind == "general":
                 details["2221"] += " 应交增值税（进项税额） 应交增值税（销项税额） 应交增值税（进项税额转出） 待认证进项税额 待抵扣进项税额 待转销项税额 简易计税 预交增值税 未交增值税"
         for code, names in details.items():
@@ -307,22 +379,18 @@ def _detail_plan(db, lock=False):
             continue
         for line in rule["lines"]:
             if line.get("sub_account_name"):
-                needed[line["account_code"], line["sub_account_name"]] = "规则必需"
-    query = select(models.Account).where(models.Account.tenant_id == tenant,
-                models.Account.code.in_({code for code, _ in needed})).order_by(models.Account.code)
-    parents = {p.code: p for p in db.scalars(query.with_for_update() if lock else query)}
-    existing = {}
-    for sub in db.scalars(select(models.SubAccount).where(models.SubAccount.tenant_id == tenant)):
-        key = (sub.account_id, sub.name)
-        existing[key] = existing.get(key, False) or sub.is_active
+                needed[line["template_code"], line["sub_account_name"]] = "规则必需"
+    chart = PresetChart(db, lock)
     for (code, name), source in sorted(needed.items()):
-        parent = parents.get(code)
-        parent_id = parent.id if parent else None
-        key = (parent_id, name)
-        status = ("父科目不兼容" if not parent or not _compatible(parent) else
-                  "可补齐" if key not in existing else "已设置" if existing[key] else "已停用")
-        rows.append(dict(parent_id=parent_id, code=code, source=source,
-                         parent=CW_CHART.get(code, ("未知科目",))[0], name=name, status=status))
+        expected = CW_CHART[code][0]
+        parent, status = chart.parent(code)
+        if not status:
+            details = chart.details.get((parent.id, name), [])
+            status = ("可补齐" if not details else "明细重名" if len(details) > 1 else
+                      "已设置" if details[0].is_active else "已停用")
+        rows.append(dict(parent_id=parent.id if parent else None, code=parent.code if parent else code,
+                         template_code=code, source=source, parent=parent.name if parent else expected,
+                         name=name, status=status))
     return dict(version=PACK_VERSION, tenant=tenant, industry=industry, industry_label=INDUSTRIES[industry][0],
                 standard=_standard(company), rows=rows)
 
@@ -345,7 +413,7 @@ def install_details(preview: dict, db: Session = Depends(get_db)):
 
 
 def match_system_preset(db: Session, evidence: Evidence,
-                        company: models.CompanyInfo | None = None) -> FinancialRulePreset | None:
+                        company: models.CompanyInfo | None = None) -> MatchedPreset | None:
     """只有条件唯一、科目可用的适配包才形成建议；账套规则始终优先。"""
     if evidence.blocked or len(evidence.signals) != 1 or evidence.role not in ROLES:
         return None
@@ -375,21 +443,12 @@ def match_system_preset(db: Session, evidence: Evidence,
             and (not row.industries or industry in row.industries)]
     if len(rows) != 1:
         return None
-    codes = {line["account_code"] for line in rows[0].lines}
-    active = {a.code for a in db.scalars(select(models.Account).where(
-        models.Account.tenant_id == tenant_id, models.Account.code.in_(codes))) if _compatible(a)}
-    if active != codes:
+    preset = rows[0]
+    lines, problems = PresetChart(db).resolve(preset.lines)
+    if problems:
         return None
-    for line in rows[0].lines:
-        sub = line.get("sub_account_name", "")
-        if sub and db.scalar(select(models.SubAccount.id).join(
-                models.Account, models.Account.id == models.SubAccount.account_id).where(
-                models.SubAccount.tenant_id == tenant_id,
-                models.Account.code == line["account_code"],
-                models.SubAccount.name == sub,
-                models.SubAccount.is_active.is_(True)).limit(1)) is None:
-            return None
-    return rows[0]
+    return MatchedPreset(preset.code, preset.name, preset.pack_version, preset.standard,
+                         preset.signal, preset.rationale, preset.auto_apply, lines)
 
 
 def system_pack_disabled(db: Session, evidence: Evidence) -> bool:
@@ -425,12 +484,7 @@ def list_rule_packs(db: Session = Depends(get_db)):
     from collections import Counter
 
     rows = [row for row in rows if not row.industries or industry in row.industries]
-    accounts = {a.code: a for a in db.scalars(select(models.Account).where(
-        models.Account.tenant_id == _tenant()))}
-    subs = {}
-    for sub in db.scalars(select(models.SubAccount).where(models.SubAccount.tenant_id == _tenant())):
-        key = sub.account_id, sub.name
-        subs[key] = subs.get(key, False) or sub.is_active
+    chart = PresetChart(db)
 
     def condition(rule):
         return rule.role, rule.event, rule.signal
@@ -450,20 +504,11 @@ def list_rule_packs(db: Session = Depends(get_db)):
             reasons.append("本账套已停用")
         if counts[condition(row)] > 1:
             reasons.append("多个启用模板条件相同")
-        for line in row.lines:
-            code, name = line["account_code"], line.get("sub_account_name")
-            parent = accounts.get(code)
-            if not parent:
-                reasons.append(f"{code} 一级科目缺失")
-            elif not parent.is_active:
-                reasons.append(f"{code} 一级科目已停用")
-            elif not _compatible(parent):
-                reasons.append(f"{code} 名称、类别或余额方向不兼容")
-            elif name and not subs.get((parent.id, name)):
-                status = "已停用" if (parent.id, name) in subs else "缺失"
-                reasons.append(f"{code} 明细 {name} {status}")
-        return dict(usable=not reasons, unavailable_reasons=list(dict.fromkeys(reasons)),
-                    overridden=bool(override), override_name=override.name if override else None)
+        lines, issues = chart.resolve(row.lines)
+        reasons.extend(issues)
+        return dict(lines=lines, usable=not reasons, unavailable_reasons=list(dict.fromkeys(reasons)),
+                    overridden=bool(override), override_name=override.name if override else None,
+                    override_id=override.id if override else None, override_version=override.version if override else None)
 
     return {"standard": standard, "industry": industry, "industry_label": INDUSTRIES[industry][0],
             "pack_version": PACK_VERSION, "rules": [
@@ -486,18 +531,31 @@ def account_rule_coverage(db: Session = Depends(get_db)):
         models.Account.tenant_id == _tenant()).order_by(models.Account.code)).all()
     subs = db.scalars(select(models.SubAccount).where(
         models.SubAccount.tenant_id == _tenant()).order_by(models.SubAccount.code)).all()
-    referenced = {line["account_code"] for rule in pack["rules"] if rule["usable"]
-                  for line in rule["lines"]}
+    # Match named details only inside their own parent. Parent-only entries do not cover every child.
+    from collections import defaultdict
+    references = defaultdict(set)
+    usable = defaultdict(set)
+    for rule in pack["rules"]:
+        for line in rule["lines"]:
+            code, name = line["account_code"], line.get("sub_account_name") or ""
+            keys = [(code, None), (code, name)]
+            for key in keys:
+                references[key].add(rule["code"])
+                if rule["usable"]:
+                    usable[key].add(rule["code"])
+    referenced = {code for (code, name), rules in usable.items() if name is None and rules}
     by_account: dict[int, list] = {}
+    codes = {account.id: account.code for account in accounts}
     for sub in subs:
-        by_account.setdefault(sub.account_id, []).append({"code": sub.code,
-                                                            "name": sub.name,
-                                                            "active": sub.is_active})
+        key = codes.get(sub.account_id), sub.name
+        by_account.setdefault(sub.account_id, []).append({"code": sub.code, "name": sub.name,
+            "active": sub.is_active, "rule_count": len(references[key]), "usable_count": len(usable[key])})
     return {"account_count": len(accounts), "subaccount_count": len(subs),
             "auto_account_count": sum(account.code in referenced for account in accounts),
             "accounts": [{"code": account.code, "name": account.name,
                           "report_key": reports_cn.report_key(account.name, account.category),
                           "active": account.is_active, "auto_candidate": account.code in referenced,
+                          "rule_count": len(references[(account.code, None)]),
                           "subaccounts": by_account.get(account.id, [])}
                          for account in accounts]}
 

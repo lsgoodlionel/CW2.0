@@ -55,6 +55,7 @@ interface Candidate {
 }
 
 interface Reconciliation {
+  open_prefill?:boolean
   invoice_id:number|null
   document_ids:number[]
   action:'draft'|'claim'|null
@@ -171,7 +172,9 @@ export default function Intake() {
   const [loading, setLoading] = useState(false)
   const [rescanning, setRescanning] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [uploading, setUploading] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const uploadLock = useRef(false)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [groups, setGroups] = useState<GroupPreview[]>([])
@@ -219,29 +222,48 @@ export default function Intake() {
   useEffect(() => { void loadDocuments() }, [loadDocuments])
 
   const uploadFile = async (file: File) => {
-    setUploading(true)
+    const body = new FormData()
+    body.append('file', file)
+    const {data} = await http.post<CollectedDocument>('/intake/documents', body, {
+      timeout:120000, params:batchId === null ? undefined : {batch_id:batchId},
+    })
+    return data
+  }
+
+  const processUploads = async (files: File[]) => {
+    if (uploadLock.current || !files.length) return
+    if (files.length > 100) { message.warning('每次最多处理 100 份原件'); return }
+    uploadLock.current = true
+    setProcessing(true)
+    const docs: CollectedDocument[] = []
     try {
-      const body = new FormData()
-      body.append('file', file)
-      const { data } = await http.post<CollectedDocument>('/intake/documents', body, {
-        timeout: 120000,
-        params: batchId === null ? undefined : { batch_id: batchId },
-      })
-      const duplicateInAnotherScope = data.duplicate && batchId !== null && !activeBatch?.document_ids.includes(data.id)
-      if (duplicateInAnotherScope) {
-        message.info(`${file.name} 已存在，未重复加入当前批次；可在全部文件中查看`)
-      } else {
-        message.success(data.duplicate ? `${file.name} 已存在` : `${file.name} 已收集`)
-      }
+      for (const file of files) docs.push(await uploadFile(file))
       await loadDocuments()
-      if (!duplicateInAnotherScope) {
-        setSelectedId(data.id)
-        setSelectedIds((ids) => ids.includes(data.id) ? ids : [...ids, data.id])
+      const ids = [...new Set(docs.map(d => d.id))]
+      if (docs.some(d=>d.duplicate && batchId !== null && !activeBatch?.document_ids.includes(d.id))) {
+        message.info('部分文件已在其他批次，本次未重复归组。可切换至全部文件查看')
+        return
       }
-      return data
-    } finally {
-      setUploading(false)
-    }
+      setSelectedId(ids[0])
+      setSelectedIds(ids)
+      setBusinessContext('未说明')
+      if (docs.some(d => d.duplicate || d.is_red || d.voucher_id || d.expense_claim_id || d.extracted_fields?.claim_no)) {
+        message.info('本次含重复、已归属、红票或报销原件，请核对归属后继续')
+        return
+      }
+      const {data} = await http.post<Reconciliation[]>('/intake/groups/reconcile', {document_ids: ids})
+      const m = data[0]
+      if (data.length === 1 && ids.every(id => m.document_ids.includes(id)) && (m.action === 'draft'
+          || (ids.length === 1 && m.document_ids.length === 1 && m.open_prefill))) {
+        navigate('/vouchers/new?'+new URLSearchParams({intakeDocumentIds:m.document_ids.join(','),
+          businessContext:m.action === 'draft' ? m.context : '未说明'}))
+      } else {
+        message.info('原件已收集。请在下方核对业务分组、归属或例外原因')
+      }
+    } catch {
+      await loadDocuments().catch(()=>undefined)
+      message.warning('本次处理未完成，已成功收集的原件会保留，请查看列表后补充')
+    } finally { uploadLock.current = false; setProcessing(false) }
   }
 
   const activeBatch = batches.find((batch) => batch.id === batchId)
@@ -477,12 +499,12 @@ export default function Intake() {
 
   useEffect(() => {
     const version = ++analysisVersion.current
-    if (!selected?.id || selected.voucher_id || selected.expense_claim_id) {
+    if (!advanced || !selected?.id || selected.voucher_id || selected.expense_claim_id) {
       setSuggestion(null); setTemplatePreview(null); setSuggesting(false); setPreviewingTemplate(false)
       return
     }
     void Promise.allSettled([suggestAccount(selected.id, true, version), previewTemplate(selected.id, version)])
-  }, [selected?.id, businessContext, revision])
+  }, [selected?.id, businessContext, revision, advanced])
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
@@ -503,33 +525,17 @@ export default function Intake() {
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
         </div>}
         <Space>
-          <Upload showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
-            customRequest={({ file, onSuccess, onError }) => {
-              void uploadFile(file as File).then(async (data) => {
-                onSuccess?.({})
-                if (!data.is_red && !data.voucher_id && !data.expense_claim_id) {
-                  const result = await http.post<Reconciliation[]>('/intake/groups/reconcile',{document_ids:[data.id]})
-                  if (result.data.length === 1 && result.data[0].document_ids.length === 1 &&
-                      result.data[0].action !== 'claim' && !result.data[0].issues.some(i => i.includes('报销') && !i.startsWith('缺少')) &&
-                      !data.extracted_fields?.claim_no && data.document_type !== 'acceptance')
-                    navigate(`/vouchers/new?intakeDocumentIds=${data.id}`)
-                  else setSelectedIds([data.id])
-                }
-              }).catch((error) => onError?.(error))
+          <Upload disabled={processing || activeBatch?.status === 'finished'} multiple showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
+            beforeUpload={(file, files) => {
+              if (file.uid === files[0]?.uid) void processUploads(files)
+              return Upload.LIST_IGNORE
             }}>
-            <Button type="primary" icon={<InboxOutlined />} loading={uploading}
-              disabled={activeBatch?.status === 'finished'}>上传并预填草稿</Button>
+            <Button type="primary" icon={<InboxOutlined />} loading={processing} disabled={processing || activeBatch?.status === 'finished'}>上传附件并生成预填草稿</Button>
           </Upload>
-          <Upload multiple showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
-            customRequest={({ file, onSuccess, onError }) => {
-              void uploadFile(file as File).then(() => onSuccess?.({})).catch((error) => onError?.(error))
-            }}>
-            <Button icon={<InboxOutlined />} loading={uploading}
-              disabled={activeBatch?.status === 'finished'}>收集文件</Button>
-          </Upload>
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
+          <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起' : '展开'}科目与规则诊断</Button>
+          {advanced && <><Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
           <Button disabled={selectedIds.length < 2} onClick={() => openDraft({document_ids:selectedIds})}>合并所选原件预填</Button>
-          <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button>
+          <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
       <Row gutter={[16, 16]}>
@@ -568,7 +574,7 @@ export default function Intake() {
                   message.success('已重新识别，差异保留供核对')
                 } finally { setRescanning(false) }
               }}>重新识别原件</Button>}
-            <Space wrap><Typography.Text>已核对业务场景：</Typography.Text>
+            {advanced && <><Space wrap><Typography.Text>已核对业务场景：</Typography.Text>
               <Select style={{ minWidth: 180 }} value={businessContext}
                 options={contextOptions.map((value) => ({ value, label: value }))}
                 onChange={(value) => { setBusinessContext(value); setSuggestion(null); setTemplatePreview(null) }} />
@@ -578,11 +584,11 @@ export default function Intake() {
               }}>重新分析</Button>
             </Space>
             {templatePreview && <Alert type={templatePreview.matched ? 'info' : 'warning'} showIcon
-              message={templatePreview.matched ? `${templatePreview.source === 'system' ? '系统规则包' : '本账套规则'}：${templatePreview.name} v${templatePreview.version} · 待人工填金额` : '当前没有唯一适配规则'}
+              message={templatePreview.matched ? `${templatePreview.source === 'system' ? '系统规则包' : '本账套规则'}：${templatePreview.name} v${templatePreview.version} · 分录结构` : '当前没有唯一适配规则'}
               description={<Space direction="vertical" size={0}>
                 {templatePreview.rationale && <span>批准依据：{templatePreview.rationale}</span>}
                 {templatePreview.lines?.map((line, index) => <span key={`${line.account_code}-${index}`}>
-                  {line.side === 'debit' ? '借' : '贷'}：{line.account_code} {line.account_name}{line.sub_account_name ? ` / ${line.sub_account_name}` : ''} · 金额人工核对（{line.amount_basis}）
+                  {line.side === 'debit' ? '借' : '贷'}：{line.account_code} {line.account_name}{line.sub_account_name ? ` / ${line.sub_account_name}` : ''} · 金额依据 {({gross:"价税合计",net:"不含税金额",tax:"税额",manual:"按业务及税务口径核对"} as Record<string,string>)[line.amount_basis] || line.amount_basis}
                 </span>)}
                 {templatePreview.warnings.map((warning) => <span key={warning}>{warning}</span>)}
                 <Button size="small" onClick={() => navigate(`/financial-rules?${new URLSearchParams({
@@ -604,6 +610,7 @@ export default function Intake() {
                   (feedbackDone || suggestion.feedback_status !== 'pending' ? <Tag color="green">该模型建议已记录人工判断</Tag> :
                     <Button size="small" onClick={() => void openFeedback()}>记录模型建议的人工判断</Button>)}
               </Space>} />}
+            </>}
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}
@@ -621,7 +628,7 @@ export default function Intake() {
           <Button type="primary" disabled={exceptions || !matches.some(m=>m.action)} loading={applying}
             onClick={() => applyMatches(matches.filter(m=>m.action))}>处理全部可关联组（{matches.filter(m=>m.action).length}）</Button>
         </Space>
-        <p>按本账套全部批次查找。下方所选原件的手动归组可用于处理例外。</p>
+        <p>按本账套全部批次查找。展开科目与规则诊断后，可手动核对归组和归属。</p>
         <List size="small" pagination={{pageSize:6}} dataSource={matches.filter(m=>!exceptions || !m.action)}
           renderItem={m => <List.Item><Space direction="vertical">
             <span>原件 {m.document_ids.join('、')} · {m.context} · {m.evidence.join(' / ')}</span>
@@ -629,12 +636,12 @@ export default function Intake() {
             {m.action ? <Button disabled={applying} onClick={() => applyMatches([m])}>
               {m.action === 'claim'?'补到报销单':'创建待复核草稿'}</Button> :
               <span><Tag color="orange">例外</Tag>{m.issues.join(' / ')}</span>}
-            {!m.action && m.evidence.length>0 && <Button onClick={() => navigate('/vouchers/new?'+new URLSearchParams({
+            {!m.action && (m.evidence.length>0 || m.open_prefill) && <Button onClick={() => navigate('/vouchers/new?'+new URLSearchParams({
               intakeDocumentIds:m.document_ids.join(','), businessContext:m.context,
             }))}>核对预填</Button>}
           </Space></List.Item>}/>
       </Card>}
-      {groups.map((group) => <Card key={group.document_ids.join('-')} title={`建议组 · 文件 ${group.document_ids.join('、')}`}>
+      {(advanced || !!matchError) && groups.map((group) => <Card key={group.document_ids.join('-')} title={`建议组 · 文件 ${group.document_ids.join('、')}`}>
         <Space direction="vertical">
           <Typography.Text>{group.reasons.join('；') || '暂无自动归组证据，请人工逐份核对'}</Typography.Text>
           {group.warnings.map((warning) => <Alert key={warning} type="warning" message={warning} />)}

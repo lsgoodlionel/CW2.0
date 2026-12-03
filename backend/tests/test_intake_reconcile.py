@@ -105,6 +105,7 @@ def test_acceptance_and_receipt_across_selection(ledger):
     )
     receipt = doc("payment", **params)
     weak = reconcile_preview(selection, db, None)[0]
+    assert not weak["open_prefill"]
     assert weak["action"] is None and any("共同订单号" in issue for issue in weak["issues"])
     receipt.extracted_fields = {**receipt.extracted_fields, "order_no": invoice.extracted_fields["order_no"]}
     db.flush()
@@ -160,3 +161,18 @@ def test_reverse_claim_requires_seller_tax_number(ledger):
     claim.note = "销售方税号：SELLER"
     db.flush()
     assert reconcile_preview(selection, db, None)[0]["claim_id"] == claim.id
+
+def test_open_prefill_is_read_only_for_orphan_and_sales_invoice(ledger):
+    db, doc, invoice = ledger
+    def read(document):
+        return reconcile_preview(DocumentSelection(document_ids=[document.id]), db, None)[0]
+    assert read(invoice)["open_prefill"]
+    sale = doc("invoice", invoice_no="23456789", seller_tax_id="BUYER", seller_name="本企业",
+               buyer_tax_id="THIRD", buyer_name="客户", total_amount="50", description="技术服务")
+    assert read(sale)["open_prefill"] and read(sale)["action"] is None
+    sale.warnings = ["金额待核对"]
+    db.flush()
+    assert not read(sale)["open_prefill"]
+    bank = doc("payment", description="客户回款")
+    assert read(bank)["open_prefill"] and read(bank)["action"] is None
+    assert not read(doc("acceptance", description="验收"))["open_prefill"]

@@ -44,6 +44,10 @@ def test_proposal_fills_rule_amount_and_party_but_never_uses_invoice_date_as_bus
             assert first["entries"] == []
             assert first["invoice_date"] == "2026-11-30"
             assert first["voucher_date"] is None
+            from app.intake_scenes import scene_options
+            options = scene_options(db, [doc])
+            assert any(s["context"] == "尚未付款" and s["source"] == "system" for s in options)
+            assert not any(s["context"] == "银行回单业务已核实" for s in options)
             second = draft_proposal(db, [doc.id], "尚未付款")
             assert second["customer_name"] == "供应商"
             assert second["entries"][0]["debit"] == "100.00"
@@ -187,5 +191,39 @@ def test_multi_invoice_receipt_mixed_tax_cross_period_and_duplicate():
             assert any("跨期" in reason for reason in preview()["missing"])
             second.extracted_fields = first.extracted_fields
             assert not preview()["entries"]
+    finally:
+        set_current_tenant(None)
+
+def test_tenant_scene_and_tax_basis_require_matching_entity():
+    from app.financial_rules import FinancialRule
+    from app.intake_scenes import scene_options
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            db.add(CompanyInfo(tenant_id=1, name="采购方", tax_number="BUYER123"))
+            for c, n, k, d in ACCOUNTS:
+                db.add(Account(tenant_id=1, code=c, name=n, category=k, direction=d))
+            lines = [dict(account_code=c, side=s, amount_basis=b) for c,s,b in (
+                ("6602","debit","net"), ("2221","debit","tax"), ("2202","credit","gross"))]
+            db.add(FinancialRule(tenant_id=1, company_tax_id="BUYER123", name="本单位办公采购",
+                version=1, status="approved", signal="办公用品", role="buyer", event="unpaid",
+                lines=lines, rationale="测试已审核规则"))
+            doc = IntakeDocument(tenant_id=1, sha256="a"*64, original_name="a.xml", stored_path="/tmp/a.xml",
+                mime_type="application/xml", size_bytes=1, document_type="invoice", warnings=[], extracted_fields={
+                    k:_field(v) for k,v in dict(buyer_tax_id="BUYER123", seller_tax_id="SELLER123",
+                    description="办公用品", total_amount="113.00", tax_amount="13.00").items()})
+            db.add(doc)
+            db.flush()
+            assert scene_options(db,[doc]) == [dict(context="尚未付款", rule_name="本单位办公采购", source="tenant")]
+            draft = draft_proposal(db,[doc.id],"尚未付款")
+            assert [(v["debit"],v["credit"]) for v in draft["entries"]] == [("100.00","0"),("13.00","0"),("0","113.00")]
+            assert not draft["ready_to_save"] and any("价税合计减税额" in v for v in draft["warnings"])
+            doc.extracted_fields = {**doc.extracted_fields, "net_amount":_field("无法识别")}
+            conflicted = draft_proposal(db,[doc.id],"尚未付款")
+            assert all(v["debit"]=="0" and v["credit"]=="0" for v in conflicted["entries"])
+            doc.extracted_fields = {**doc.extracted_fields, "buyer_tax_id":_field("OTHER")}
+            assert not scene_options(db,[doc])
     finally:
         set_current_tenant(None)

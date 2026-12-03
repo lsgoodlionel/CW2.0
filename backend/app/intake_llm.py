@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
-from .financial_rules import match_approved, match_system_preset, system_pack_disabled
+from .financial_rules import PresetChart, match_approved, match_system_preset, system_pack_disabled
 from .intake_models import IntakeDocument
 from .intake_feedback import AccountSuggestionFeedback, record_model_suggestion
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
@@ -156,9 +156,9 @@ def suggest_account(db: Session, document_id: int,
                                          evidence.warnings + ("模板分录需人工逐行审核，不会自动入账",))
     preset = match_system_preset(db, evidence, company)
     if preset is not None:
-        business = ([line for line in preset.lines if line["account_code"] != "1002"]
+        business = ([line for line in preset.lines if line["template_code"] != "1002"]
                     if evidence.role == "neutral" else
-                    [line for line in preset.lines if line["account_code"].startswith("6")])
+                    [line for line in preset.lines if line["template_code"].startswith("6")])
         if len(business) == 1:
             account = next((item for item in accounts if item.code == business[0]["account_code"]), None)
             if account is not None:
@@ -170,7 +170,9 @@ def suggest_account(db: Session, document_id: int,
         return None
     candidate = rule_candidate(evidence)
     if candidate is not None:
-        account = next((item for item in accounts if item.code == candidate.account_code), None)
+        account, issue = PresetChart(db).parent(candidate.account_code)
+        if issue:
+            return None
         if account is not None:
             return AccountSuggestion(account.id, account.code, account.name,
                                      candidate.reason, None, "rule", evidence.event,

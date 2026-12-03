@@ -24,7 +24,7 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
 type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null }
-type DraftProposal = { allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
+type DraftProposal = { business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
   gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
@@ -102,6 +102,7 @@ export default function VoucherEdit() {
           missing:['新建议尚未应用，请核对已有人工调整', ...data.missing]})
         return
       }
+      if (context === '未说明' && data.business_context) setBusinessContext(data.business_context)
       setTaxChoices(choices)
       setDraftProposal(data)
       const existingNote = form.getFieldValue('note')
@@ -450,7 +451,12 @@ export default function VoucherEdit() {
         message={`智能收集原件 ${intakeDocumentIds.length} 份`}
         description="请核对业务期间、原件、是否已经付款和借贷分录。保存后仅生成草稿，须再次人工复核才能过账。" />}
       {isIntakeCreate && <Card size="small" title="原件识别与草稿预填" style={{ marginBottom: 16 }}>
-        <Space wrap><Select value={businessContext} style={{ width: 220 }} options={intakeContexts.map((value) => ({ value, label: value }))}
+        <Space wrap><Select value={businessContext} style={{ minWidth: 250 }} popupMatchSelectWidth={420} options={[
+          ...(draftProposal?.scene_options?.length ? [{label:'当前原件与账套规则可匹配，请确认实际发生的场景',
+            options:draftProposal.scene_options.map(s=>({value:s.context,label:s.context+' · '+(s.source==='tenant'?'本账套':'系统')+' '+s.rule_name}))}] : []),
+          {label:'其他场景', options:intakeContexts.filter(value=>!draftProposal?.scene_options?.some(s=>s.context===value))
+            .map(value=>({value,label:value}))}
+        ]}
           onChange={v => { setBusinessContext(v); void analyzeDraft(v) }} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext, taxChoices)}>重新分析并补全空白项</Button></Space>
         {draftProposal?.allocations?.map(ticket => (
           <Space wrap key={ticket.document_id} style={{display:'flex', marginTop:8}}>

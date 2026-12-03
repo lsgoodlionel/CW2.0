@@ -174,6 +174,7 @@ def reconcile(db, tenant, ids, can_claim):
             document_ids=keys,
             issues=issues,
             action=None,
+            open_prefill=False,
             context="未说明",
             claim_id=None,
             evidence=[],
@@ -204,6 +205,15 @@ def reconcile(db, tenant, ids, can_claim):
             for d in docs
         ):
             issues.append("原件含校验提醒或冲突字段")
+        # 销项单票可核对收入场景。它不参与购方付款/验收自动归组。
+        if (not issues and len(docs) == 1 and company and company.tax_number
+                and field(invoice, "seller_tax_id") == company.tax_number
+                and field(invoice, "seller_name") == company.name
+                and field(invoice, "buyer_tax_id") != company.tax_number
+                and not field(invoice, "claim_no") and not claims_by_invoice[field(invoice, "invoice_no")]):
+            row["open_prefill"] = True
+            issues.append("本企业销项发票，请确认履约、业务期间和结算情况")
+            continue
         if (
             not company
             or not company.tax_number
@@ -281,6 +291,7 @@ def reconcile(db, tenant, ids, can_claim):
                 basis = "票号、销方税号" if reverse else "报销单号"
                 row["evidence"].append(f"报销单 {claim_no} · {basis}及整单金额一致")
         elif not matched and not records_for:
+            row["open_prefill"] = True
             issues.append("缺少可唯一关联的付款、验收或报销记录")
         else:
             if matched:
@@ -319,10 +330,14 @@ def reconcile(db, tenant, ids, can_claim):
             row["token"] = hashlib.sha256(
                 json.dumps([row, [d.sha256 for d in docs]], sort_keys=True).encode()
             ).hexdigest()
-    for key in sorted(selected - covered):
+    unresolved = selected - covered
+    by_id = {doc.id: doc for doc in pool if doc.id in unresolved}
+    for key, doc in sorted(by_id.items()):
         output.append(
             dict(
                 invoice_id=None,
+                open_prefill=(doc.document_type in {"payment", "order", "contract", "tax_payment"}
+                              and not (doc.voucher_id or doc.expense_claim_id or field(doc, "claim_no") or doc.warnings or is_red(doc))),
                 document_ids=[key],
                 issues=["未关联购方发票，可单独预填或人工归组"],
                 action=None,

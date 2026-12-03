@@ -162,16 +162,93 @@ def test_industry_detail_plan_and_rule_availability_share_tenant_scope():
             assert deposit()["usable"] and match_system_preset(db, evidence)
             sub = db.scalar(select(SubAccount).where(SubAccount.code.like("2241%"),
                                                      SubAccount.name == "押金及保证金"))
+            def detail_coverage():
+                parent = next(a for a in account_rule_coverage(db)["accounts"] if a["code"] == "2241")
+                return next(s for s in parent["subaccounts"] if s["name"] == "押金及保证金")
+            assert detail_coverage()["usable_count"] > 0
             sub.is_active = False
             db.commit()
             install_details(detail_preview(db), db)
             assert not sub.is_active and not deposit()["usable"]
+            assert detail_coverage()["rule_count"] > 0 and detail_coverage()["usable_count"] == 0
             assert not match_system_preset(db, evidence)
             db.add(FinancialRule(tenant_id=1, name="押金专用", version=1, status="approved",
                                  role=evidence.role, event=evidence.event, signal=evidence.signals[0],
                                  lines=deposit()["lines"], rationale="押金", company_tax_id="TEST"))
             db.commit()
             assert deposit()["overridden"] and deposit()["override_name"] == "押金专用"
+            assert deposit()["override_version"] == 1 and deposit()["override_id"] > 0
             assert match_system_preset(db, Evidence("buyer", "inventory_received_unpaid", ("生产材料",), ()))
+    finally:
+        set_current_tenant(None)
+
+
+def test_small_enterprise_codes_match_catalog_draft_and_approved_rule_without_mutating_seed():
+    from app.intake_draft_proposal import draft_proposal
+    from app.intake_llm import suggest_account
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            income = Account(tenant_id=1, code="5001", name="主营业务收入", category="profit", direction="credit")
+            receivable = Account(tenant_id=1, code="1122", name="应收账款", category="asset", direction="debit")
+            company = CompanyInfo(tenant_id=1, name="本公司", tax_number="SELLER123")
+            doc = IntakeDocument(tenant_id=1, sha256="e" * 64, original_name="sample.xml",
+                                 stored_path="sample.xml", mime_type="application/xml", size_bytes=1,
+                                 document_type="invoice", warnings=[], extracted_fields={
+                                     "seller_tax_id":"SELLER123", "buyer_tax_id":"BUYER123", "buyer_name":"购方",
+                                     "description":"技术服务", "total_amount":"100.00", "tax_amount":"0"})
+            db.add_all([income, receivable, company, doc])
+            seed_financial_rule_presets(db)
+            db.commit()
+            code = "technical_service_receivable"
+            source = db.get(FinancialRulePreset, code)
+            assert next(r for r in list_presets(db) if r["code"] == code)["lines"][1]["account_code"] == "5001"
+            # 历史技术服务样例默认仅供手选。此处在隔离库模拟该条件已进入可匹配的系统包。
+            source.auto_apply = True
+            db.commit()
+            evidence = Evidence("seller", "service_fulfilled", ("技术服务",), ())
+            def pack_rule():
+                return next(r for r in list_rule_packs(db)["rules"] if r["code"] == code)
+            assert pack_rule()["usable"] and pack_rule()["lines"][1]["account_code"] == "5001"
+            assert next(r for r in account_rule_coverage(db)["accounts"] if r["code"] == "5001")["auto_candidate"]
+            assert match_system_preset(db, evidence).lines[1]["account_code"] == "5001"
+            suggestion = suggest_account(db, doc.id, "服务已经完成")
+            assert suggestion.source == "system_pack" and suggestion.account_code == "5001"
+            proposal = draft_proposal(db, [doc.id], "服务已经完成")
+            assert proposal["entries"][1]["account_id"] == income.id
+            assert proposal["entries"][1]["credit"] == "100.00"
+            assert source.lines[1]["account_code"] == "6001"
+
+            # 交付时已启用的办公用品预设直接使用小企业管理费用编号及其明细。
+            expense = Account(tenant_id=1, code="5602", name="管理费用", category="profit", direction="debit")
+            payable = Account(tenant_id=1, code="2202", name="应付账款", category="liability", direction="credit")
+            db.add_all([expense, payable])
+            db.flush()
+            db.add(SubAccount(tenant_id=1, account_id=expense.id, code="560201", name="办公费"))
+            purchase = IntakeDocument(tenant_id=1, sha256="f"*64, original_name="office.xml",stored_path="office.xml",
+                mime_type="application/xml",size_bytes=1,document_type="invoice",warnings=[],
+                extracted_fields={"buyer_tax_id":"SELLER123","seller_tax_id":"SUP123","seller_name":"供应商",
+                                  "description":"办公用品","total_amount":"12.00","tax_amount":"0"})
+            db.add(purchase)
+            db.commit()
+            expense_draft = draft_proposal(db, [purchase.id], "尚未付款")
+            assert expense_draft["matched_rule"]["source"] == "system"
+            assert expense_draft["entries"][0]["account_id"] == expense.id
+            assert expense_draft["entries"][0]["sub_account"] == "办公费"
+            assert expense_draft["entries"][0]["debit"] == "12.00"
+
+            db.add(Account(tenant_id=1, code="9001", name="主营业务收入", category="profit", direction="credit"))
+            db.commit()
+            assert not pack_rule()["usable"] and match_system_preset(db, evidence) is None
+            assert not draft_proposal(db, [doc.id], "服务已经完成")["entries"]
+            db.add(FinancialRule(tenant_id=1,name="已确认口径",version=1,status="approved",role="seller",
+                signal="技术服务",event="service_fulfilled",company_tax_id="SELLER123",rationale="本账套指定编号",
+                lines=[dict(source.lines[0]),dict(source.lines[1],account_code="9001")]))
+            db.commit()
+            assert match_approved(db,evidence).lines[1]["account_code"] == "9001"
+            assert source.lines[1]["account_code"] == "6001"
     finally:
         set_current_tenant(None)

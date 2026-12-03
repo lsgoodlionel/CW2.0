@@ -78,6 +78,10 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    "auth_presets": [
+        ("position", "VARCHAR(60) NOT NULL DEFAULT ''"),
+        ("starter_key", "VARCHAR(50) NOT NULL DEFAULT ''"),
+    ],
     "intake_batches": [
         ("grouping_status", "VARCHAR(20) NOT NULL DEFAULT 'queued'"),
         ("grouping_attempts", "INTEGER NOT NULL DEFAULT 0"),
@@ -255,9 +259,11 @@ def _relax_attachment_voucher(bind, inspector) -> None:
 
 
 def _seed_accounts(db) -> None:
-    existing = {code for (code,) in db.query(models.Account.code).all()}
+    existing = db.execute(select(models.Account.code, models.Account.name, models.Account.category)).all()
+    codes = {row.code for row in existing}
+    names = {(row.name, row.category) for row in existing}
     for code, name, category, direction in ACCOUNTS:
-        if code in existing:
+        if code in codes or (name, category) in names:
             continue
         db.add(models.Account(
             code=code, name=name, category=category,
@@ -331,17 +337,26 @@ def _seed_subaccounts(db) -> None:
     """预置二级科目(仅当该二级表为空时);按一级科目名称归属并生成编码。"""
     if db.scalar(select(models.SubAccount.id).limit(1)) is not None:
         return
-    name_to_account = {a.name: a for a in db.scalars(select(models.Account)).all()}
+    accounts = db.scalars(select(models.Account)).all()
+    definitions = {name: (category, direction) for _, name, category, direction in ACCOUNTS}
     for parent_name, subs in SUB_ACCOUNTS.items():
-        account = name_to_account.get(parent_name)
-        if account is None:
+        category, direction = definitions[parent_name]
+        matches = [a for a in accounts if a.name == parent_name and a.category == category]
+        if len(matches) != 1 or not matches[0].is_active or matches[0].direction != direction:
             continue
+        account = matches[0]
         for idx, (sub_name, note) in enumerate(subs, start=1):
             db.add(models.SubAccount(
                 account_id=account.id,
                 code=f"{account.code}{idx:02d}",
                 name=sub_name, note=note, sort_no=idx, is_active=True,
             ))
+    db.flush()
+    plan = financial_rules.detail_preview(db)
+    if plan["standard"]:
+        for row in plan["rows"]:
+            if row["status"] == "可补齐":
+                subaccounts_svc.get_or_create(db, row["parent_id"], row["name"])
     db.commit()
 
 

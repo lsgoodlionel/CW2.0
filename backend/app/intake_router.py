@@ -19,6 +19,7 @@ from .intake_grouping import is_red, group_documents
 from .intake_matching import find_target_candidates
 from .intake_vouchers import _load_documents, attach_to_voucher, create_draft
 from .intake_draft_proposal import draft_proposal
+from .intake_scenes import scene_options
 from .intake_prepaid import ServiceSchedule, schedule
 from .intake_claims import attach_to_claim
 from .intake_batch import create_batch, add_document, finish_batch, run_grouping_task, batch_status, list_batches
@@ -304,8 +305,10 @@ def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get
     _guard(user, "view")
     if payload.business_context not in get_args(AccountContext.model_fields["business_context"].annotation):
         raise HTTPException(422, "业务场景不受支持")
-    return draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
-                          payload.tax_choices, payload.confirmed_date)
+    result = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
+                            payload.tax_choices, payload.confirmed_date)
+    result["scene_options"] = scene_options(db, _load_documents(db, payload.document_ids))
+    return result
 
 
 @router.post("/groups/auto-draft", status_code=201)

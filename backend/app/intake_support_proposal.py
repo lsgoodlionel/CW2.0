@@ -95,7 +95,7 @@ def support_proposal(db, documents, result):
         account = db.scalar(select(models.Account).where(models.Account.tenant_id == tenant,
                                                          models.Account.code == code))
         sub = line.get("sub_account_name", "")
-        if tax and code == "2221":
+        if tax and line.get("template_code", code) == "2221":
             sub = "应交" + item
             if not db.scalar(select(models.SubAccount.id).where(models.SubAccount.tenant_id == tenant,
                     models.SubAccount.account_id == account.id, models.SubAccount.name == sub,

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models
-from .financial_rules import match_approved, match_system_preset
+from .financial_rules import PresetChart, match_approved, match_system_preset
 from .intake_account_rules import classify
 from .intake_grouping import business_date, field, group_documents, is_red
 from .intake_vouchers import _load_documents
@@ -204,8 +204,11 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     if total is None or total <= 0:
         result["missing"].append("价税合计未可靠识别")
     net = _money(invoice, "net_amount")
-    inconsistent = total is not None and tax is not None and (
-        tax > total or (net is not None and net + tax != total))
+    if net is None and not field(invoice, "net_amount") and total is not None and tax is not None and total >= tax:
+        net = total - tax
+        warnings.append("未提供不含税金额，按价税合计减税额计算，请核对票面")
+    inconsistent = bool(field(invoice, "net_amount") and net is None) or (
+        total is not None and tax is not None and (tax > total or (net is not None and net + tax != total)))
     if inconsistent:
         result["missing"].append("税额、金额与价税合计不一致")
     if not payment_only and tax is None:
@@ -215,7 +218,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     rule = match_approved(db, evidence) if not evidence.blocked else None
     rule = rule or (match_system_preset(db, evidence, company) if not evidence.blocked else None)
     if payment_only and rule:
-        sides = [line["side"] for line in rule.lines if line["account_code"] == "1002"]
+        sides = [line["side"] for line in rule.lines if line.get("template_code", line["account_code"]) == "1002"]
         if evidence.role != "neutral" or len(sides) != 1 or (bank_side and sides != [bank_side]):
             result["missing"].append("回单收付方向和银行分录不符")
             rule = None
@@ -242,34 +245,33 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     else:
         result["matched_rule"] = {"name": rule.name, "source": "system" if hasattr(rule, "pack_version") else "tenant"}
         codes = {line["account_code"] for line in rule.lines}
-        if "1002" in codes and not payments and not allocated:
+        if any(line.get("template_code", line["account_code"]) == "1002" for line in rule.lines) and not payments and not allocated:
             result["missing"].append("银行存款分录须补齐银行回单")
         accounts = db.scalars(select(models.Account).where(
             models.Account.tenant_id == tenant_id, models.Account.code.in_(codes),
             models.Account.is_active.is_(True))).all()
         by_code = {row.code: row for row in accounts}
-        values = {"gross": total, "net": _money(invoice, "net_amount"), "tax": tax}
+        values = {"gross": total, "net": net, "tax": tax}
         # 明确不抵扣只影响本次系统购方费用或采购模板，不改变账套模板金额依据。
         result["can_confirm_gross"] = bool(
             hasattr(rule, "pack_version") and evidence.role == "buyer"
             and len(rule.lines) == 2 and tax and total and not inconsistent
             and all(line.get("amount_basis", "manual") == "manual" for line in rule.lines)
-            and any(line["side"] == "debit" and line["account_code"] in
+            and any(line["side"] == "debit" and line.get("template_code") in
                     {"6601", "6602", "6603", "1403", "1405"} for line in rule.lines))
         choice = tax_choices.get(invoice.id, "gross" if gross_expense_confirmed else "")
         confirmed = result["can_confirm_gross"] and choice == "gross"
         vat = None
         if (result["can_confirm_gross"] and company and company.taxpayer_kind == "general"
-                and net and field(invoice, "invoice_no") and company.tax_number
+                and _money(invoice, "net_amount") and field(invoice, "invoice_no") and company.tax_number
                 and field(invoice, "buyer_tax_id").upper() == company.tax_number.strip().upper()
                 and not any(word in description + context + rule.signal for word in ("餐饮", "娱乐", "福利", "招待", "贷款"))):
-            vat = db.scalar(select(models.Account).join(models.SubAccount,
-                models.SubAccount.account_id == models.Account.id).where(
-                models.Account.tenant_id == tenant_id, models.Account.code == "2221",
-                models.Account.name == "应交税费", models.Account.category == "liability",
-                models.Account.direction == "credit", models.Account.is_active.is_(True),
-                models.SubAccount.tenant_id == tenant_id, models.SubAccount.is_active.is_(True),
-                models.SubAccount.name == "应交增值税（进项税额）"))
+            chart = PresetChart(db)
+            vat_account, issue = chart.parent("2221")
+            if not issue:
+                details = chart.details.get((vat_account.id, "应交增值税（进项税额）"), [])
+                if len(details) == 1 and details[0].is_active:
+                    vat = vat_account
         split = choice == "deduct" and vat is not None
         if choice and not (confirmed or split):
             result["missing"].append("本票当前不能使用所选税务口径，请重新核对")

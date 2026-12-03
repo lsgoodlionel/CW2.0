@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app import models, subscription
+from app import financial_rules, models, subscription  # 新账套初始化需要财务规则表
 from app.config import settings
 from app.tenant import install_tenant_isolation, set_current_tenant
 
