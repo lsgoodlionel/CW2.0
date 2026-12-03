@@ -30,12 +30,12 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 29
+EXPORT_VERSION = 30
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = set(range(1, 30))
+SUPPORTED_VERSIONS = set(range(1, 31))
 
 
 def _json_safe(v):
@@ -334,6 +334,7 @@ def build_backup_zip(db: Session) -> bytes:
         ],
         "auth_presets": [
             {"org_unit_ref": p.org_unit_id, "emp_role_type": p.emp_role_type,
+             "position": p.position, "starter_key": p.starter_key,
              "role_name": role_names.get(p.role_id, ""), "note": p.note}
             for p in db.scalars(select(models.AuthPreset)).all()
         ],
@@ -916,7 +917,12 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         if role is None:
             continue
         unit = ref_to_unit.get(pr.get("org_unit_ref"))
+        if pr.get("org_unit_ref") is not None and unit is None:
+            raise HTTPException(400, "授权预设引用不存在的部门，已取消恢复")
+        if payload.get("version", 0) >= 30 and not isinstance(pr.get("position"), str):
+            raise HTTPException(400, "授权预设缺少职位条件，已取消恢复")
         db.add(models.AuthPreset(
+            position=pr.get("position", ""), starter_key=pr.get("starter_key", ""),
             org_unit_id=unit.id if unit else None,
             emp_role_type=pr.get("emp_role_type", ""), role_id=role.id,
             note=pr.get("note", "")))

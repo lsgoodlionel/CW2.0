@@ -145,3 +145,55 @@ def test_suggested_roles_are_additive_and_stale_matches_rejected(db):
     with pytest.raises(HTTPException) as exc:
         users.update_user(uid, users.UserUpdate(preset_role_ids=ids), db)
     assert exc.value.status_code == 409
+
+
+def test_enterprise_plan_uses_industry_explicit_apply_position_and_preserves_edits(db):
+    from app.routers.personnel import position_options
+    from app.routers import data_io
+    import io, json, zipfile
+    actor = models.User(username="TestAdmin", is_super_admin=True)
+    db.add(models.CompanyInfo(industry="制造业", accounting_standard="企业会计准则"))
+    db.commit()
+    plan = presets.organization_plan(db)
+    opts = {r["job"]: r for r in plan["rows"]}
+    assert set(opts) == {j.name for j in users.role_templates()}
+    assert opts["报销经办"]["department"] == "生产运营部"
+    assert opts["税务专员"]["department"] == "税务部"
+    assert not db.scalar(select(models.OrgUnit)) and not db.scalar(select(models.AuthPreset))
+    payload = presets.StarterIn(revision=plan["revision"], jobs=["费用申请", "报销经办"])
+    with pytest.raises(HTTPException) as exc:
+        presets.apply_organization(payload, db, None)
+    assert exc.value.status_code == 403
+    assert presets.apply_organization(payload, db, actor)["created"] == 2
+    assert len(db.scalars(select(models.OrgUnit)).all()) == 1
+    unit = db.scalar(select(models.OrgUnit))
+    employee = models.Employee(name="样本")
+    db.add(employee); db.flush()
+    assignment = models.EmployeePosition(employee_id=employee.id, org_unit_id=unit.id,
+                                         role_type="staff", position="普通员工")
+    db.add(assignment); db.commit()
+    assert not presets.resolve(employee.id, db)["role_ids"]
+    assignment.position = "费用申请"; db.commit()
+    ids = presets.resolve(employee.id, db)["role_ids"]
+    assert len(ids) == 1 and db.get(models.Role, ids[0]).name == "费用申请"
+    assert not db.scalar(select(models.UserRole))
+    assert set(position_options(db)) == {"费用申请", "报销经办"}
+    target = db.scalar(select(models.AuthPreset).where(models.AuthPreset.role_id == ids[0]))
+    presets.update_preset(target.id, presets.PresetIn(org_unit_id=unit.id, emp_role_type="staff",
+                          position="地域专岗", role_id=ids[0]), db)
+    current = presets.organization_plan(db)
+    assert presets.apply_organization(presets.StarterIn(revision=current["revision"], jobs=payload.jobs),
+                                      db, actor)["created"] == 0
+    assert not presets.resolve(employee.id, db)["role_ids"]
+    with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as backup:
+        snapshot = json.loads(backup.read("data.json"))
+        assert snapshot["version"] == 30
+        assert {r["position"] for r in snapshot["auth_presets"]} == {"地域专岗", "报销经办"}
+        data_io._restore(db, backup, snapshot)
+    assert set(position_options(db)) == {"地域专岗", "报销经办"}
+    set_current_tenant(2); db.expunge_all()
+    assert not presets.organization_plan(db)["configured"]
+    assert not position_options(db)
+    with pytest.raises(HTTPException) as exc:
+        presets.apply_organization(payload, db, actor)
+    assert exc.value.status_code == 409

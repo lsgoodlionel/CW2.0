@@ -165,6 +165,7 @@ export default function Settings({admin}: {admin?:boolean}) {
             </Row>
           </>}
           {section === 'personnel' && <>
+            <Button type="link" onClick={() => navigate("/users?tab=presets")}>按已保存的企业信息准备部门、岗位与授权</Button>
             {renderFields(STAFF)}
             <Divider orientation="left" plain>审批设置</Divider>
             <Row gutter={16}>

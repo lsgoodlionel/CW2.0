@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session, selectinload
 from ..database import get_db
 from ..schemas_read import PersonnelMetaOut
 from .. import models, schemas
-from ..tenant import tenant_get
+from ..tenant import tenant_get, get_current_tenant
+from ..config import is_saas
 
 router = APIRouter(prefix="/api/personnel", tags=["personnel"])
 
@@ -211,3 +212,12 @@ def add_member(
 def personnel_meta():
     """人员/往来单位的枚举标签。"""
     return {"role_types": ROLE_TYPES, "party_types": PARTY_LABEL}
+
+
+@router.get("/position-options", response_model=list[str])
+def position_options(db: Session = Depends(get_db)):
+    """本账套预设中的职位名，仅用于填写任职，不授予任何系统权限。"""
+    if is_saas() and get_current_tenant() is None:
+        raise HTTPException(403, "请先选择账套")
+    return db.scalars(select(models.AuthPreset.position).where(
+        models.AuthPreset.position != "").distinct().order_by(models.AuthPreset.position)).all()

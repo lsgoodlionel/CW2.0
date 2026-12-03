@@ -3,6 +3,7 @@ import {
   Card, Tabs, Table, Tag, Button, Space, Modal, Form, Input, Select, Popconfirm,
   message, Checkbox, Switch,
 } from 'antd'
+import { Link, useSearchParams } from 'react-router-dom'
 import { PlusOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import {
   http, Employee, OrgUnit, ROLE_LABEL,
@@ -23,9 +24,10 @@ function expanded(perms: string[], catalog: PermissionModule[]) {
 }
 
 export default function Users() {
+  const [params, setParams] = useSearchParams()
   return (
     <Card>
-      <Tabs destroyInactiveTabPane items={[
+      <Tabs destroyInactiveTabPane activeKey={params.get("tab") || "users"} onChange={tab => setParams({ tab })} items={[
         { key: 'users', label: '用户管理', children: <UserTab /> },
         { key: 'roles', label: '角色与权限', children: <RoleTab /> },
         { key: 'presets', label: '授权预设', children: <PresetTab /> },
@@ -287,6 +289,59 @@ function RoleTab() {
   )
 }
 
+interface OrganizationPlan {
+  industry: string; standard: string; revision: string; configured: boolean
+  rows: { job: string; department: string; position: string; role_type: string; note: string; state: string; recommended: boolean }[]
+}
+
+function OrganizationGuide({ onSaved }: { onSaved: () => void }) {
+  const [plan, setPlan] = useState<OrganizationPlan>()
+  const [selected, setSelected] = useState<string[]>([])
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    const { data } = await http.get<OrganizationPlan>('/auth-presets/organization-plan')
+    setPlan(data)
+    setSelected(data.rows.filter(r => r.recommended && r.state === '可套用').map(r => r.job))
+  }, [])
+  useEffect(() => { void load() }, [load])
+  const available = plan?.rows.filter(row => row.state === '可套用') ?? []
+  const apply = async () => {
+    if (!plan || !selected.length) return
+    setBusy(true)
+    try {
+      const { data } = await http.post('/auth-presets/organization-plan', { revision: plan.revision, jobs: selected })
+      message.success(`已新增 ${data.created} 条岗位预设，用户现有授权未变`)
+      setOpen(false); onSaved(); await load()
+    } finally { setBusy(false) }
+  }
+  return <Card size="small" title="按企业信息准备部门和岗位" style={{ marginBottom: 12 }}>
+    <Space wrap>
+      <span>{plan ? `${plan.industry} · ${plan.standard || '待设置准则'}` : '读取企业配置…'}</span>
+      <Link to="/settings/registration">企业信息</Link>
+      <Button disabled={!plan?.configured} onClick={async () => { await load(); setOpen(true) }}>查看推荐并套用</Button>
+      <Link to="/personnel">维护部门和员工任职</Link>
+    </Space>
+    <p>保存所属行业后可直接套用推荐岗位，也可一次选中全部可用岗位。套用后可在人员管理中安排任职。</p>
+    <Modal width={820} title="选择要建立的岗位预设" open={open} onCancel={() => setOpen(false)} onOk={apply}
+      confirmLoading={busy} okText={`确认套用 ${selected.length} 项`} okButtonProps={{ disabled: !selected.length }}>
+      <Space wrap style={{ marginBottom: 8 }}>
+        <Button onClick={() => setSelected(available.map(r => r.job))} disabled={!available.length}>
+          全选可套用岗位（{available.length}）
+        </Button>
+        <Button onClick={() => setSelected(available.filter(r => r.recommended).map(r => r.job))}>仅选推荐岗位</Button>
+        <Button onClick={load}>刷新企业方案</Button>
+      </Space>
+      <Table rowKey="job" size="small" pagination={false} dataSource={plan?.rows}
+        rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys.map(String)),
+          getCheckboxProps: r => ({ disabled: r.state !== '可套用' }) }}
+        columns={[{ title: '部门', dataIndex: 'department' }, { title: '职位／角色', dataIndex: 'job' },
+          { title: '职位类别', dataIndex: 'role_type', render: (k: string) => ROLE_LABEL[k] },
+          { title: '职责', dataIndex: 'note' }, { title: '状态', dataIndex: 'state' }]} />
+    </Modal>
+  </Card>
+}
+
 function PresetTab() {
   const [presets, setPresets] = useState<AuthPreset[]>([])
   const [roles, setRoles] = useState<Role[]>([])
@@ -326,17 +381,19 @@ function PresetTab() {
 
   return (
     <>
+      <OrganizationGuide onSaved={load} />
       <Space style={{ marginBottom: 12 }}>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => openEdit(null)}>新建预设</Button>
         <Popconfirm title="将按预设覆盖所有关联员工用户的角色,确认?" onConfirm={apply}>
           <Button icon={<ThunderboltOutlined />}>批量应用到用户</Button>
         </Popconfirm>
       </Space>
-      <p style={{ color: '#888' }}>规则:员工在「部门 + 职位角色」满足条件时,自动授予对应系统角色。新建用户关联员工后可一键按预设填充。</p>
+      <p style={{ color: '#888' }}>任职匹配时显示建议。只有手动采用并保存、或明确批量应用后才授予角色。</p>
       <Table rowKey="id" size="small" pagination={false} dataSource={presets}
         columns={[
           { title: '部门', dataIndex: 'org_unit_name', render: (v: string) => <Tag>{v}</Tag> },
           { title: '员工职位角色', dataIndex: 'emp_role_label', render: (v: string) => <Tag color="blue">{v}</Tag> },
+          { title: '具体职位', dataIndex: 'position', render: (v: string) => v || '不限' },
           { title: '授予系统角色', dataIndex: 'role_name', render: (v: string) => <Tag color="green">{v}</Tag> },
           { title: '说明', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },
           {
@@ -359,6 +416,7 @@ function PresetTab() {
           <Form.Item name="emp_role_type" label="员工职位角色" initialValue="">
             <Select options={roleTypeOpts} />
           </Form.Item>
+          <Form.Item name="position" label="具体职位（留空匹配该类别所有职位）"><Input maxLength={60} /></Form.Item>
           <Form.Item name="role_id" label="授予系统角色" rules={[{ required: true }]}>
             <Select options={roles.map((r) => ({ value: r.id, label: r.name }))} />
           </Form.Item>

@@ -379,6 +379,8 @@ class AuthPreset(Base, TenantMixin):
     org_unit_id: Mapped[int | None] = mapped_column(
         ForeignKey("org_units.id", ondelete="CASCADE"), nullable=True, index=True
     )  # 空 = 任意部门
+    position: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    starter_key: Mapped[str] = mapped_column(String(50), default="", server_default="")
     emp_role_type: Mapped[str] = mapped_column(String(20), default="")  # 空 = 任意职位角色
     role_id: Mapped[int] = mapped_column(
         ForeignKey("roles.id", ondelete="CASCADE"), index=True

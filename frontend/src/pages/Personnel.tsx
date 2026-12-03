@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
-  Row, Col, Card, Tree, Button, Table, Tag, Space, Modal, Form, Input, Select,
+  AutoComplete, Row, Col, Card, Tree, Button, Table, Tag, Space, Modal, Form, Input, Select,
   Popconfirm, message, Segmented, InputNumber, Divider, Alert,
 } from 'antd'
 import {
@@ -15,6 +15,8 @@ const ROLE_COLOR: Record<string, string> = {
 const roleOptions = Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label }))
 
 export default function Personnel() {
+  const [titles, setTitles] = useState<{value: string}[]>([])
+  useEffect(() => { http.get<string[]>('/personnel/position-options').then(r => setTitles(r.data.map(value => ({ value })))) }, [])
   const [units, setUnits] = useState<OrgUnit[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
@@ -259,7 +261,7 @@ export default function Personnel() {
                       <Select placeholder="角色" style={{ width: 120 }} options={roleOptions} />
                     </Form.Item>
                     <Form.Item name={[field.name, 'position']} style={{ marginBottom: 0 }}>
-                      <Input placeholder="职位(如 财务经理)" style={{ width: 180 }} />
+                      <AutoComplete options={titles} filterOption placeholder="选择或填写职位" style={{ width: 180 }} />
                     </Form.Item>
                     <DeleteOutlined style={{ color: '#cf1322' }} onClick={() => remove(field.name)} />
                   </Space>
@@ -296,7 +298,7 @@ export default function Personnel() {
               <Select style={{ width: 130 }} options={roleOptions} />
             </Form.Item>
             <Form.Item name="position" label="职位">
-              <Input placeholder="如 技术顾问" style={{ width: 200 }} />
+              <AutoComplete options={titles} filterOption placeholder="选择或填写职位" style={{ width: 200 }} />
             </Form.Item>
           </Space>
         </Form>

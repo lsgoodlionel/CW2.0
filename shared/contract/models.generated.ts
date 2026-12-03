@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 167 个类型。
+ * 共 168 个类型。
  */
 /* eslint-disable */
 
@@ -155,6 +155,7 @@ export interface AttachmentOut {
 }
 
 export interface AuthPresetOut {
+  position: string
   id: number
   org_unit_id: number | null
   org_unit_name: string
@@ -905,6 +906,7 @@ export interface PresetApplyOut {
 
 export interface PresetIn {
   org_unit_id?: number | null
+  position?: string
   emp_role_type?: string
   role_id: number
   note?: string
@@ -1012,6 +1014,11 @@ export interface SetupIn {
   username: string
   password: string
   display_name?: string
+}
+
+export interface StarterIn {
+  revision: string
+  jobs: string[]
 }
 
 export interface StatementOut {

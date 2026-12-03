@@ -164,6 +164,7 @@ class CreatedOut(BaseModel):
 
 
 class AuthPresetOut(BaseModel):
+    position: str = ""
     id: int
     org_unit_id: int | None
     org_unit_name: str
