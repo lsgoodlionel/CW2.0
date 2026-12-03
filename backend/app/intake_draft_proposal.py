@@ -1,4 +1,5 @@
 """将原件和已启用规则合成为可反复补充的凭证草稿预填，不写账。"""
+from calendar import monthrange
 from datetime import date
 
 from fastapi import HTTPException
@@ -9,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .financial_rules import PresetChart, match_approved, match_system_preset
-from .intake_account_rules import classify
+from .intake_account_rules import Evidence, classify
+from .intake_bank import bank_context, bank_detail
 from .intake_grouping import business_date, field, group_documents, is_red
 from .intake_vouchers import _load_documents
 from .intake_llm import suggest_account
@@ -76,6 +78,25 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
                    gross_expense_confirmed, tax_choices, confirmed_date, allow_model=allow_model)
 
 
+def _bill_date(doc, company, evidence):
+    if (not company or not company.tax_number or evidence.blocked or evidence.role != "buyer"
+            or evidence.signals != ("通讯服务",) or not field(doc, "invoice_no")
+            or field(doc, "buyer_tax_id").upper() != company.tax_number.strip().upper()
+            or not field(doc, "seller_tax_id") or not field(doc, "seller_name")
+            or field(doc, "billing_type") != "通信月结账单" or field(doc, "tax_display") != "星号"
+            or any(field(doc, key) for key in ("tax_amount", "tax_rate", "transaction_on", "occurred_on", "business_date"))
+            or (field(doc, "net_amount") and _money(doc, "net_amount") != _money(doc, "total_amount"))):
+        return None
+    try:
+        start = date.fromisoformat(field(doc, "service_period") + "-01")
+        issued = date.fromisoformat(field(doc, "issued_on"))
+    except ValueError:
+        return None
+    delta = (issued.year - start.year) * 12 + issued.month - start.month
+    if delta in (0, 1):
+        return min(issued, start.replace(day=monthrange(start.year, start.month)[1]))
+
+
 def _single(db, documents, invoices, payments, result, critical_warnings, gross_expense_confirmed,
             tax_choices, confirmed_date, *, allocated=False, allow_model=True):
     tenant_id = get_current_tenant() or 1
@@ -133,8 +154,28 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             context = "已经付款"
             result["business_context"] = context
             warnings.append("已根据同组回单推定付款，过账前须核对银行流水")
+    bank = bank_context(db, invoice, company) if payment_only else None
+    if bank and context not in {"未说明", bank.context}:
+        result["missing"].append("业务场景与回单收付方向或业务类型冲突")
+        return result
+    if bank:
+        context = result["business_context"] = bank.context
+        result["auto_basis"] = "bank_receipt"
     evidence = classify(invoice, company.name if company else "",
                         company.tax_number if company else "", context)
+    bill_date = None
+    if (len(documents) == 1 and not allocated and not payment_only and context == "未说明"
+            and not confirmed_date and not tax_choices and not gross_expense_confirmed):
+        bill_date = _bill_date(invoice, company, evidence)
+    if bill_date:
+        # 仅借用应付模板生成待复核分录，未取得付款证据不认定实际结算状态。
+        context = "通信月结暂估"
+        evidence = classify(invoice, company.name, company.tax_number, "尚未付款")
+        result["auto_basis"] = "telecom_bill"
+        warnings.append("按通信账期暂估应付，不计进项税。请核对原期计提、实际付款或报销及费用部门。")
+    if bank:
+        evidence = Evidence("neutral", evidence.event, (bank.signal,), ())
+        warnings.append("根据本企业单边回单、交易流水及回单编号预填，请核对银行账户和业务用途")
     if payment_only and context == "未说明":
         tentative = "银行利息已入账" if evidence.signals == ("银行利息",) else "银行回单业务已核实"
         evidence = classify(invoice, company.name if company else "",
@@ -151,8 +192,8 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         result["missing"].append("报销票据购方与本账套身份尚未核实")
     party_name = field(invoice, "seller_name" if evidence.role == "buyer" else "buyer_name")
     party_tax = field(invoice, "seller_tax_id" if evidence.role == "buyer" else "buyer_tax_id")
-    bank_side = None
-    if payment_only:
+    bank_side = bank.bank_side if bank else None
+    if payment_only and not bank:
         payer, payee = field(invoice, "payer_name"), field(invoice, "payee_name")
         ours = company.name.strip() if company else ""
         party_tax = ""
@@ -170,13 +211,16 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     if not matches and party_name:
         matches = [row for row in customers if row.name.strip() == party_name
                    and (not party_tax or not row.tax_number.strip())]
+    if bill_date and (len(matches) != 1 or matches[0].name.strip() != party_name
+                      or matches[0].tax_number.strip().upper() != party_tax.upper()):
+        result["missing"].append("通信账单销方名称和税号须与同一往来档案一致")
     if len(matches) == 1:
         result["customer_id"] = matches[0].id
         result["customer_name"] = matches[0].name
     elif party_name:
         result["customer_name"] = party_name
         result["missing"].append("往来单位未唯一匹配，请选择或建立往来档案")
-    else:
+    elif not bank:
         result["missing"].append("票面往来单位不足以唯一匹配，请先核对往来档案")
     result["invoice_date"] = field(invoice, "issued_on") or None
     dates = {business_date(doc) for doc in payments if business_date(doc)}
@@ -184,18 +228,24 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         dates.add(business_date(invoice))
     if confirmed_date:
         dates.add(confirmed_date)
+    if bill_date:
+        dates.add(bill_date)
     if len(dates) == 1:
         result["voucher_date"] = next(iter(dates)).isoformat()
     else:
         result["missing"].append("业务日期待确认；开票日不能代替业务发生日")
     periods = {value[:7] for value in (result["invoice_date"], field(invoice, "service_period"),
                                        str(business_date(invoice) or ""), result["voucher_date"]) if value}
-    if len(periods) > 1:
+    if len(periods) > 1 and not bill_date:
         result["missing"].append("涉及跨期，请核对原期计提或预付凭证；已入账请补件，需调整请另建调整分录")
     if len(dates) > 1:
         result["missing"].append("确认日期与交易日期不同，请分开核对结算和业务确认")
     description = field(invoice, "description") or field(invoice, "item_summary")
-    if description:
+    if bill_date:
+        result["note"] = f'{field(invoice, "service_period")} 通信服务费（暂估应付，复核结算及归期） {party_name}'[:200]
+    elif bank:
+        result["note"] = bank.summary
+    elif description:
         result["note"] = (f'{party_name} {description}' if party_name else description)[:200]
     else:
         result["missing"].append("业务摘要待确认")
@@ -211,7 +261,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         total is not None and tax is not None and (tax > total or (net is not None and net + tax != total)))
     if inconsistent:
         result["missing"].append("税额、金额与价税合计不一致")
-    if not payment_only and tax is None:
+    if not payment_only and tax is None and not bill_date:
         result["missing"].append("税额未可靠识别，不能自动按含税金额入费用")
     if context == "未说明":
         result["missing"].append("请补充付款、报销、验收或履约等业务事实")
@@ -234,7 +284,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                 result["missing"].append("回单主体与购销方不一致")
     if rule is None:
         result["missing"].append("没有唯一适配的已批准或系统分录规则")
-        if allow_model and not allocated and not payment_only and context != "未说明" and not evidence.blocked:
+        if allow_model and not bill_date and not allocated and not payment_only and context != "未说明" and not evidence.blocked:
             candidate = suggest_account(db, invoice.id, context)
             if candidate is not None:
                 result["account_candidate"] = {
@@ -244,6 +294,10 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                 }
     else:
         result["matched_rule"] = {"name": rule.name, "source": "system" if hasattr(rule, "pack_version") else "tenant"}
+        if bill_date and (not hasattr(rule, "pack_version") or len(rule.lines) != 2 or
+                {(line["side"], line.get("template_code", line["account_code"])) for line in rule.lines}
+                != {("debit", "6602"), ("credit", "2202")}):
+            result["missing"].append("请核对账套自定义规则与通信暂估口径")
         codes = {line["account_code"] for line in rule.lines}
         if any(line.get("template_code", line["account_code"]) == "1002" for line in rule.lines) and not payments and not allocated:
             result["missing"].append("银行存款分录须补齐银行回单")
@@ -284,7 +338,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             result["note"] = result["note"][:185] + "（已核实全额抵扣）"
         if confirmed:
             result["note"] = result["note"][:185] + "（含税计入，不抵扣）"
-        manual_gross = len(rule.lines) == 2 and (payment_only or tax == 0 or confirmed)
+        manual_gross = len(rule.lines) == 2 and (payment_only or bool(bill_date) or tax == 0 or confirmed)
         if inconsistent:
             manual_gross = False
             values = {}
@@ -301,8 +355,35 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             if amount is None or amount <= 0:
                 result["missing"].append("规则金额依据不足，需核对税额及分录")
                 amount = Decimal("0")
+            detail = line.get("sub_account_name", "")
+            if bill_date and not detail and line["side"] == "debit" and hasattr(rule, "pack_version"):
+                for label in ("通讯费", "通信费", "邮电通讯费"):
+                    options = db.scalars(select(models.SubAccount).where(
+                        models.SubAccount.tenant_id == tenant_id, models.SubAccount.account_id == account.id,
+                        models.SubAccount.name == label)).all()
+                    if options:
+                        if len(options) == 1 and options[0].is_active:
+                            detail = label
+                        else:
+                            result["missing"].append("通信费用明细已停用或重名，请核对")
+                        break
+            if bank and line.get("template_code", line["account_code"]) == "1002":
+                explicit = bank_detail(db, invoice, company, account)
+                if field(invoice, "bank_account_type") and (not explicit or detail and detail != explicit):
+                    result["missing"].append("回单账户类型与银行明细未唯一匹配，请核对")
+                detail = detail or explicit
+            elif (bank and bank.signal == "银行利息" and not detail and hasattr(rule, "pack_version")
+                  and line.get("template_code", line["account_code"]) == "6603"):
+                # 旧小企业模板没有指定明细，仅在已启用的账套明细中精确匹配。
+                options = db.scalars(select(models.SubAccount).where(
+                    models.SubAccount.tenant_id == tenant_id, models.SubAccount.account_id == account.id,
+                    models.SubAccount.name == "利息收入")).all()
+                if len(options) == 1 and options[0].is_active:
+                    detail = options[0].name
+                elif options:
+                    result["missing"].append("利息收入明细已停用或重名，请核对")
             entries.append({"summary": result["note"], "account_id": account.id,
-                            "sub_account": line.get("sub_account_name", ""),
+                            "sub_account": detail,
                             "debit": str(amount if line["side"] == "debit" else 0),
                             "credit": str(amount if line["side"] == "credit" else 0)})
         else:

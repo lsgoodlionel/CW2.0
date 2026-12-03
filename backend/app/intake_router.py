@@ -443,7 +443,57 @@ def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user
         return confirm_claim_attachment(AttachClaimSelection(document_ids=payload.document_ids,
                                         expense_claim_id=payload.claim_id), db, user)
     _guard(user, "create")
-    proposal = rows[0]["proposal"]
+    return _save_reconciled_draft(db, payload.document_ids, rows[0]["proposal"])
+
+
+def _save_reconciled_draft(db, ids, proposal):
+    if not proposal["ready_to_save"] or proposal["missing"]:
+        raise HTTPException(409, "原件或分录尚需核对")
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
         customer_id=proposal["customer_id"], status="draft", entries=proposal["entries"])
-    return {"voucher_id": create_draft(db, payload.document_ids, voucher).id, "status":"draft"}
+    return {"voucher_id": create_draft(db, ids, voucher).id, "status": "draft"}
+
+
+@router.post("/groups/complete-upload")
+def complete_upload(payload: DocumentSelection, db: Session = Depends(get_db), user=Depends(current_user)):
+    """只保存本次上传完整覆盖的唯一组。跨批次和证据不足的原件转入核对。"""
+    from .intake_reconcile import reconcile, verify_sources
+    _guard(user, "view")
+    _guard(user, "create")
+    tenant = _tenant_id()
+    ids = payload.document_ids
+    # SQLite 忽略 FOR UPDATE，在读取归属前先取得写事务。
+    # PostgreSQL 按账套串行分配凭证号，防止同一组分批上传时反向等待原件锁。
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        db.scalar(select(models.CompanyInfo.id).where(
+            models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
+    docs = _load_documents(db, ids)
+    review = {"status": "review", "document_ids": ids}
+    linked = {doc.voucher_id for doc in docs}
+    if any(doc.expense_claim_id for doc in docs):
+        return review
+    if linked != {None}:
+        if len(linked) == 1:
+            voucher = tenant_get(db, models.Voucher, next(iter(linked)))
+            if voucher and voucher.status == "draft":
+                return {"status": "draft", "voucher_id": voucher.id, "existing": True}
+        return review
+    rows = reconcile(db, tenant, ids, _can_match_claim(user))
+    if len(rows) != 1:
+        return review
+    row = rows[0]
+    if not row["open_prefill"] or row["action"] == "claim":
+        return review
+    prefill = {"status": "prefill", "document_ids": row["document_ids"],
+               "business_context": row["context"], "issues": row["issues"]}
+    if (row["action"] != "draft" or row["issues"] or set(ids) != set(row["document_ids"])
+            or len({doc.batch_id for doc in docs}) != 1):
+        return prefill
+    verify_sources(docs)
+    result = _save_reconciled_draft(db, ids, row["proposal"])
+    return {**result, "existing": False, "document_ids": ids,
+            "matched_rule": row["proposal"]["matched_rule"], "evidence": row["evidence"]}

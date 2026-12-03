@@ -223,3 +223,76 @@ def test_seller_name_alone_cannot_trigger_a_financial_account():
                 ask.assert_not_called()
     finally:
         set_current_tenant(None)
+
+
+def test_gateway_uses_only_public_choices_and_translates_scoped_ids():
+    import json
+    from app.intake_llm import _ask_model
+
+    with patch("app.intake_llm.build_opener") as build:
+        gateway = build.return_value.open
+        response = gateway.return_value.__enter__.return_value
+        def ask(index):
+            output = {"account_id":index, "reason":"办公用途", "confidence":0.77, "amount":123}
+            response.read.return_value = json.dumps({
+                "choices":[{"message":{"content":json.dumps(output)}}]}).encode()
+            return _ask_model("https://example.test", "configured-model", "dummy", "办公租赁",
+                              "role=buyer;event=invoice_only",
+                              [{"account_id":804823, "code":"6602", "name":"私有名称"},
+                               {"account_id":709003, "code":"企业自定义编码"}])
+        result = ask(1)
+        assert result == {"account_id":804823, "reason":"办公用途", "confidence":0.77}
+        body = json.loads(gateway.call_args.args[0].data)
+        sent = json.loads(body["messages"][1]["content"])
+        assert sent["allowed_accounts"] == [{"account_id":1,"code":"6602","label":"管理费用",
+                                               "category":"profit","direction":"debit"}]
+        assert ask(804823) is None and ask(True) is None
+
+
+def test_model_rechecks_chart_and_honors_review_veto():
+    from app.intake_feedback import FeedbackReviewIn, review_model_suggestion
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            doc = IntakeDocument(tenant_id=1, sha256="x"*64, original_name="private.xml", stored_path="doc",
+                                 mime_type="application/xml",size_bytes=1,document_type="invoice",warnings=[],
+                                 extracted_fields={"description":"办公租赁","buyer_tax_id":"BUYER"})
+            active = Account(tenant_id=1, code="5602", name="管理费用", category="profit", direction="debit")
+            db.add_all([doc, active, CompanyInfo(tenant_id=1,name="本公司",tax_number="BUYER"),
+                Account(tenant_id=1,code="5801",name="所得税费用",category="profit",direction="debit"),
+                Account(tenant_id=1,code="5603",name="自定义项目",category="profit",direction="debit"),
+                LlmSettings(tenant_id=1,model="test",base_url="https://example.test",enabled=True,
+                            encrypted_api_key="dummy")])
+            db.commit()
+            with patch("app.intake_llm._public_gateway", return_value=True), \
+                 patch("app.intake_llm._fernet") as fernet, patch("app.intake_llm._ask_model") as ask:
+                fernet.return_value.decrypt.return_value = b"fake"
+                for invalid in [True, float("nan"), -1, 1.1, "0.99", None]:
+                    ask.return_value = {"account_id":active.id,"reason":"办公用途","confidence":invalid}
+                    assert suggest_account(db, doc.id) is None
+                answer = {"account_id":active.id,"reason":"办公用途","confidence":0.81}
+                def deactivate(*args):
+                    active.is_active = False
+                    db.flush()
+                    return answer
+                ask.side_effect = deactivate
+                assert suggest_account(db, doc.id) is None
+                assert db.query(AccountSuggestionFeedback).count() == 0
+                active.is_active = True
+                db.commit()
+                ask.side_effect = None
+                ask.return_value = answer
+                result = suggest_account(db, doc.id)
+                assert result.account_code == "5602"
+                assert [a["code"] for a in ask.call_args.args[5]] == ["6602"]
+                review_model_suggestion(db, 1, result.feedback_id,
+                                        FeedbackReviewIn(decision="rejected",note="证据不足"), 1)
+                ask.reset_mock()
+                assert suggest_account(db, doc.id) is None
+                ask.assert_not_called()
+    finally:
+        set_current_tenant(None)
+        engine.dispose()

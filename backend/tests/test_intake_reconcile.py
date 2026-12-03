@@ -1,3 +1,4 @@
+from datetime import date
 import hashlib
 import pytest
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ from app.database import Base
 from app.intake_models import IntakeDocument
 from app.intake_router import (
     DocumentSelection,
+    complete_upload,
     ReconcileApply,
     reconcile_preview,
     reconcile_apply,
@@ -105,7 +107,7 @@ def test_acceptance_and_receipt_across_selection(ledger):
     )
     receipt = doc("payment", **params)
     weak = reconcile_preview(selection, db, None)[0]
-    assert not weak["open_prefill"]
+    assert weak["open_prefill"]
     assert weak["action"] is None and any("共同订单号" in issue for issue in weak["issues"])
     receipt.extracted_fields = {**receipt.extracted_fields, "order_no": invoice.extracted_fields["order_no"]}
     db.flush()
@@ -176,3 +178,140 @@ def test_open_prefill_is_read_only_for_orphan_and_sales_invoice(ledger):
     bank = doc("payment", description="客户回款")
     assert read(bank)["open_prefill"] and read(bank)["action"] is None
     assert not read(doc("acceptance", description="验收"))["open_prefill"]
+
+
+def test_complete_upload_saves_unique_group_once_and_checks_originals(ledger):
+    from pathlib import Path
+    from app.intake_guard import IntakePostingReview
+    db, doc, invoice = ledger
+    single = DocumentSelection(document_ids=[invoice.id])
+    assert complete_upload(single, db, None)["status"] == "prefill"
+    record = doc("acceptance", order_no="ORDER123", acceptance_no="YS123456",
+                 acceptance_on="2026-11-21", acceptance_status="合格", settlement_status="未付款",
+                 seller_name="供应商", buyer_name="本企业", total_amount="200.00")
+    both = DocumentSelection(document_ids=[invoice.id, record.id])
+    assert complete_upload(single, db, None)["status"] == "prefill"
+    original = Path(record.stored_path)
+    payload = original.read_bytes()
+    original.write_bytes(b"changed")
+    with pytest.raises(HTTPException) as exc:
+        complete_upload(both, db, None)
+    assert exc.value.status_code == 409 and db.query(models.Voucher).count() == 0
+    original.write_bytes(payload)
+    result = complete_upload(both, db, None)
+    assert result["status"] == "draft" and not result["existing"] and result["matched_rule"]
+    assert invoice.voucher_id == record.voucher_id == result["voucher_id"]
+    assert db.query(models.Voucher).one().status == "draft"
+    assert db.query(IntakePostingReview).one().reviewed_at is None
+    again = complete_upload(both, db, None)
+    assert again["existing"] and again["voucher_id"] == result["voucher_id"]
+    assert db.query(models.Voucher).count() == 1
+
+
+def test_complete_upload_never_confirms_weak_payment_or_multiple_groups(ledger):
+    db, doc, invoice = ledger
+    receipt = doc("payment", payer_name="本企业", payee_name="供应商",
+                  transaction_amount="200.00", transaction_on="2026-11-20")
+    pair = DocumentSelection(document_ids=[invoice.id, receipt.id])
+    result = complete_upload(pair, db, None)
+    assert result["status"] == "prefill" and any("共同订单号" in issue for issue in result["issues"])
+    extra = doc("payment", transaction_amount="100.00")
+    group = DocumentSelection(document_ids=[invoice.id, receipt.id, extra.id])
+    assert complete_upload(group, db, None)["status"] == "review"
+    assert db.query(models.Voucher).count() == 0
+
+
+@pytest.mark.parametrize("kind", ["invoice", "payment"])
+def test_single_auto_uses_only_scoped_ready_basis(ledger, monkeypatch, kind):
+    from app import intake_draft_proposal
+    from app.intake_guard import IntakePostingReview
+
+    db, doc, invoice = ledger
+    if kind == "payment":
+        source = doc(kind, transaction_amount="18.00", payer_name="本企业",
+                     transaction_no="BK123456", transaction_on="2026-11-30", description="银行手续费")
+        basis, context, codes = "bank_receipt", "银行回单业务已核实", ("6603", "1002")
+    else:
+        source = invoice
+        source.extracted_fields = dict(invoice.extracted_fields, service_period={"value": "2026-11"},
+                                       description={"value": "通讯费"}, total_amount={"value": "18.00"})
+        basis, context, codes = "telecom_bill", "尚未付款", ("6602", "2202")
+    accounts = {a.code: a.id for a in db.query(models.Account)}
+    proposal = dict(ready_to_save=True, auto_basis=None, missing=[], note="核对单张草稿",
+                    voucher_date="2026-11-30", business_context=context, customer_id=None,
+                    matched_rule={"name": "本账套测试规则"}, entries=[
+                        dict(account_id=accounts[codes[0]], debit="18.00", credit="0.00"),
+                        dict(account_id=accounts[codes[1]], credit="18.00", debit="0.00"),
+                    ])
+
+    def single(db, ids, *, allow_model):
+        assert ids == [source.id] and not allow_model
+        return proposal
+
+    monkeypatch.setattr(intake_draft_proposal, "draft_proposal", single)
+    selection = DocumentSelection(document_ids=[source.id])
+    assert complete_upload(selection, db, None)["status"] == "prefill"
+    proposal["auto_basis"] = basis
+    proposal["ready_to_save"] = False
+    assert complete_upload(selection, db, None)["status"] == "prefill"
+    proposal["ready_to_save"] = True
+    original = source.extracted_fields
+    for key in ["description", "transaction_on" if kind == "payment" else "service_period"]:
+        source.extracted_fields = {k: v for k, v in original.items() if k != key}
+        assert complete_upload(selection, db, None)["status"] == "prefill"
+    source.extracted_fields = original
+    row = reconcile_preview(selection, db, None)[0]
+    assert row["action"] == "draft" and row["token"]
+    peer = doc("payment", transaction_no="BK123456", transaction_amount="18.00",
+               transaction_on="2026-11-30", payer_name="本企业")
+    assert complete_upload(selection, db, None)["status"] == "prefill"
+    with pytest.raises(HTTPException):
+        reconcile_apply(ReconcileApply(**row), db, None)
+    peer.tenant_id = 2
+    db.flush()
+    history = models.Voucher(tenant_id=1, voucher_no="记-202611-001",
+                             voucher_date=date(2026,11,29), total_debit=18, total_credit=18)
+    db.add(history)
+    db.flush()
+    assert complete_upload(selection, db, None)["status"] == "prefill"
+    history.tenant_id = 2
+    db.flush()
+    result = complete_upload(selection, db, None)
+    assert result["status"] == "draft" and not result["existing"]
+    assert complete_upload(selection, db, None)["voucher_id"] == source.voucher_id
+    assert db.query(IntakePostingReview).one().reviewed_at is None
+
+
+@pytest.mark.parametrize("period,suffix,save", [
+    ("202610", "", True), ("202609", "", False), ("202610", "已付款", False),
+    ("202610", "账期：202609", False), ("202612", "", False),
+])
+def test_real_bill_path_and_duplicate(ledger, period, suffix, save):
+    db, doc, invoice = ledger
+    fields = extract_text_fields(
+        f"电子发票（普通发票）\n*电信服务*通信服务费\n合 计 ¥200.00 *\n账期：{period}\n{suffix}", "pdf")
+    invoice.extracted_fields = {**{k: v for k, v in invoice.extracted_fields.items()
+                                   if k not in ("tax_amount", "description", "net_amount")}, **fields}
+    account = db.query(models.Account).filter_by(code="6602").one()
+    db.add(models.SubAccount(tenant_id=1, account_id=account.id, name="通讯费", code="660299"))
+    db.flush()
+    result = complete_upload(DocumentSelection(document_ids=[invoice.id]), db, None)
+    assert (result["status"] == "draft") == save, result
+    if save:
+        voucher = db.get(models.Voucher, result["voucher_id"])
+        assert voucher.voucher_date == date(2026, 10, 31)
+        assert voucher.total_debit == 200 and "暂估" in voucher.note
+        assert any(entry.sub_account_id for entry in voucher.entries)
+        # 模拟旧账仅留凭证附件，原收集记录不存在。
+        db.delete(invoice)
+        db.flush()
+        from app.intake_draft_proposal import draft_proposal
+        duplicate = doc("invoice")
+        duplicate.extracted_fields = invoice.extracted_fields
+        duplicate.sha256, duplicate.size_bytes = invoice.sha256, invoice.size_bytes
+        duplicate.stored_path = invoice.stored_path
+        db.flush()
+        proposal = draft_proposal(db, [duplicate.id])
+        assert any("相同原件已关联" in warning for warning in proposal["warnings"])
+        assert not proposal["ready_to_save"]
+        assert db.query(models.Voucher).count() == 1

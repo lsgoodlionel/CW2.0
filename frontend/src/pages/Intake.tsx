@@ -54,6 +54,11 @@ interface Candidate {
   recommended: boolean
 }
 
+type UploadResult =
+  | { status: 'draft'; voucher_id: number; existing: boolean; matched_rule?: {name:string} }
+  | { status: 'prefill'; document_ids: number[]; business_context: string; issues: string[] }
+  | { status: 'review' }
+
 interface Reconciliation {
   open_prefill?:boolean
   invoice_id:number|null
@@ -251,12 +256,18 @@ export default function Intake() {
         message.info('本次含重复、已归属、红票或报销原件，请核对归属后继续')
         return
       }
-      const {data} = await http.post<Reconciliation[]>('/intake/groups/reconcile', {document_ids: ids})
-      const m = data[0]
-      if (data.length === 1 && ids.every(id => m.document_ids.includes(id)) && (m.action === 'draft'
-          || (ids.length === 1 && m.document_ids.length === 1 && m.open_prefill))) {
-        navigate('/vouchers/new?'+new URLSearchParams({intakeDocumentIds:m.document_ids.join(','),
-          businessContext:m.action === 'draft' ? m.context : '未说明'}))
+      const {data} = await http.post<UploadResult>('/intake/groups/complete-upload',
+        {document_ids: ids}, {timeout:120000})
+      if (data.status === 'draft') {
+        const rule = data.matched_rule?.name
+        message.success(data.existing ? '已找到原件对应的待复核草稿' :
+          `已生成待复核草稿${rule ? ' · ' + rule : ''}`)
+        navigate('/vouchers/'+data.voucher_id)
+      } else if (data.status === 'prefill') {
+        if (data.issues.length) message.info(data.issues.join('。'), 6)
+        navigate('/vouchers/new?'+new URLSearchParams({
+          intakeDocumentIds:data.document_ids.join(','), businessContext:data.business_context,
+        }))
       } else {
         message.info('原件已收集。请在下方核对业务分组、归属或例外原因')
       }
@@ -481,7 +492,7 @@ export default function Intake() {
       } finally { setApplying(false) }
     },
   })
-  const selectedKey = selectedIds.join(',')
+  const selectedKey = processing ? '' : selectedIds.join(',')
   useEffect(() => {
     setMatches([]); setMatchError('')
     if (!selectedKey) { setGroups([]); return }
@@ -509,7 +520,7 @@ export default function Intake() {
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
-        <Typography.Paragraph type="secondary">上传发票、订单或付款材料，识别后核对票面信息与归属。文件和识别结果会保留在当前账套。</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">本次上传的原件能唯一匹配且分录完整时，系统自动保存待复核草稿。其余业务进入预填或归属核对。</Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
             onChange={(value) => { setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
@@ -530,7 +541,7 @@ export default function Intake() {
               if (file.uid === files[0]?.uid) void processUploads(files)
               return Upload.LIST_IGNORE
             }}>
-            <Button type="primary" icon={<InboxOutlined />} loading={processing} disabled={processing || activeBatch?.status === 'finished'}>上传附件并生成预填草稿</Button>
+            <Button type="primary" icon={<InboxOutlined />} loading={processing} disabled={processing || activeBatch?.status === 'finished'}>上传附件并生成待复核草稿</Button>
           </Upload>
           <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起' : '展开'}科目与规则诊断</Button>
           {advanced && <><Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>

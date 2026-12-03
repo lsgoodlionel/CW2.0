@@ -356,6 +356,17 @@ def extract_text_fields(text: str, source: str) -> dict:
             elif label == "验收入库":
                 patterns["total_amount"] = r"(?:验收含税金额|入库含税金额|价税合计)\s*[:：]?\s*" + money
             elif label == "银行回单":
+                patterns.update({
+                    "transaction_no": r"(?:交易流水号?|交易单号|交易编号|银行流水号)" + number,
+                    "receipt_no": r"回单(?:编号|号)" + number,
+                    "bank_kind": r"业务(?:类型|种类)\s*[:：]?\s*(企业银行收费|活期结息)",
+                    "bank_service": r"(企业银行服务费|转账手续费|活期结息)",
+                    "bank_account_type": r"(?:账户类型|账户性质|户别)\s*[:：]?\s*(基本户|一般户|专用户)",
+                    "payer_account": r"付款(?:人)?(?:账号|帐号)\s*[:：]?\s*([0-9]{8,32})(?![0-9*])",
+                    "payee_account": r"收款(?:人)?(?:账号|帐号)\s*[:：]?\s*([0-9]{8,32})(?![0-9*])",
+                    "transaction_status": r"(?:交易状态|交易结果)" + line,
+                    "currency": r"(?:币种|币别)\s*[:：]?\s*([A-Za-z]{3}|人民币元?|美元|欧元|港币|日元)",
+                })
                 patterns["description"] = r"(?:交易摘要|摘要|用途)" + line
                 patterns["transaction_on"] = r"(?:交易日期|交易时间|记账日期)\s*[:：]?\s*" + day
                 patterns["transaction_amount"] = patterns["transaction_amount"].replace(
@@ -420,8 +431,17 @@ def extract_text_fields(text: str, source: str) -> dict:
                 _append_candidate(fields, name, value, source, match.group(0),
                                   {"start": match.start(), "end": match.end()})
     if fields.get("attachment_type", {}).get("value") == "银行回单" and re.search(
-            r"交易失败|转账失败|处理中|待处理|未成功|已撤销|仅供查询", "".join(text.split())):
+            r"交易失败|转账失败|处理中|待处理|未成功|已撤销|仅供查询|未入账|未扣款|冲正|退汇|已作废|未到账|已退回", "".join(text.split())):
         _append_candidate(fields, "attachment_type", "交易状态待核实", source, "交易状态待核实")
+    compact_bill = "".join(text.split())
+    if all(word in compact_bill for word in ("普通发票", "电信服务", "通信服务费")):
+        for bill in re.finditer(r"账\s*期\s*[:：]\s*(20\d{2})[-年./]?(0[1-9]|1[0-2])月?[ \t]*(?=\n|$)", text):
+            _append_candidate(fields, "service_period", f"{bill[1]}-{bill[2]}", source, bill[0])
+            if not re.search(r"充值|预存|预付|扣款|已付|已收|负数|红字|退款|报销|代付|结清|滞纳金|违约金|冲销", compact_bill):
+                _append_candidate(fields, "billing_type", "通信月结账单", source, bill[0])
+        stars = re.search(r"合计[¥￥][\d,.]+\*+", compact_bill)
+        if stars:
+            _append_candidate(fields, "tax_display", "星号", source, stars[0])
     # 数电票的 PDF/OCR 项目明细常直接以星号开头，不再重复“项目名称：”。
     # 只取带星号的项目行及紧随的一行中文续行，避免将整张票据抬头当成业务摘要。
     if "description" not in fields:

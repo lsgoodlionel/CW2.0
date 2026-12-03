@@ -9,11 +9,11 @@ import re
 from pathlib import Path
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from . import models
 from .intake_account_rules import classify
-from .intake_grouping import field, amount, business_date, invoice_identity, is_red
+from .intake_grouping import field, amount, business_date, invoice_identity, is_red, service_period
 from .intake_models import IntakeDocument
 
 
@@ -99,6 +99,102 @@ def acceptance_context(invoice, receipt, record, company):
     return prefix + ("已验收且已付款" if receipt else "已验收尚未付款"), when
 
 
+def _single_conflict(db, doc, pool, proposal):
+    """单张自动制证前排查同笔流水、相近收付和旧账归属。"""
+    day = date.fromisoformat(proposal["voucher_date"])
+    period = service_period(doc)
+    payment = doc.document_type == "payment"
+    key = "transaction_no" if payment else "invoice_no"
+    number = field(doc, key).upper()
+    order = field(doc, "order_no")
+    parties = _party_key(doc)[:2]
+    for other in pool:
+        if doc.id == other.id:
+            continue
+        if field(other, key).upper() == number or (order and field(other, "order_no") == order):
+            return "存在相同业务编号，请核对原件及已有归属"
+        if amount(other) != amount(doc):
+            continue
+        other_parties = _party_key(other)[:2]
+        if any(a and b and a != b for a, b in zip(parties, other_parties)):
+            continue
+        other_day = business_date(other)
+        if not other_day and field(other, "issued_on"):
+            try:
+                other_day = date.fromisoformat(field(other, "issued_on"))
+            except ValueError:
+                pass
+        other_period = service_period(other)
+        same_period = (period and (period == other_period or (other_day and period == other_day.isoformat()[:7])))
+        if same_period or other_period == day.isoformat()[:7] or (other_day and abs((day - other_day).days) <= 3):
+            return "相近日期或同一账期已有同金额原件，请核对是否同笔业务"
+
+    voucher = models.Voucher
+    claim = models.ExpenseClaim
+    first_day = day.replace(day=1) if period else date.fromordinal(max(1, day.toordinal() - 3))
+    last_day = date.fromordinal(min(date.max.toordinal(), day.toordinal() + 3))
+    existing = db.scalar(select(voucher.id).where(
+        voucher.tenant_id == doc.tenant_id,
+        or_(voucher.note.icontains(number, autoescape=True),
+            (voucher.total_debit == amount(doc)) & voucher.voucher_date.between(
+                first_day, last_day))).limit(1))
+    if existing:
+        return "旧账已有同编号或日期相近的同金额凭证，请核对归属"
+    if db.scalar(select(claim.id).where(claim.tenant_id == doc.tenant_id,
+            or_(claim.reason.icontains(number, autoescape=True),
+                claim.note.icontains(number, autoescape=True))).limit(1)):
+        return "已有报销单引用业务编号，请先核对归属"
+    # 凭证附件已由 draft_proposal 核对。另查尚未形成凭证的报销、申请和合同原件。
+    attachment = models.Attachment
+    paths = db.scalars(select(attachment.stored_path).where(
+        attachment.tenant_id == doc.tenant_id, attachment.voucher_id.is_(None),
+        attachment.size_bytes == doc.size_bytes,
+        or_(attachment.expense_application_id.is_not(None), attachment.expense_claim_id.is_not(None),
+            attachment.contract_id.is_not(None), attachment.tax_filing_id.is_not(None))))
+    for path in paths:
+        try:
+            with Path(path).open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() == doc.sha256:
+                    return "相同原件已归属其他业务，请核对原附件"
+        except OSError:
+            return "同大小的历史附件不可读，请先核对归属"
+    return None
+
+
+def _single_candidate(db, doc, pool, row):
+    from .intake_draft_proposal import draft_proposal
+
+    payment = doc.document_type == "payment"
+    if doc.status not in (None, "needs_review"):
+        return
+    if not (field(doc, "description") or field(doc, "item_summary")
+            or (payment and field(doc, "bank_service"))):
+        return
+    if payment:
+        if not field(doc, "transaction_no") or not field(doc, "transaction_on") or not business_date(doc):
+            return
+    elif not service_period(doc):
+        return
+    proposal = draft_proposal(db, [doc.id], allow_model=False)
+    basis = "bank_receipt" if payment else "telecom_bill"
+    if (proposal.get("auto_basis") != basis or not proposal["ready_to_save"]
+            or proposal["missing"] or not proposal["voucher_date"]):
+        return
+    conflict = _single_conflict(db, doc, pool, proposal)
+    if conflict:
+        row["issues"].append(conflict)
+        return
+    row.update(action="draft", proposal=proposal, context=proposal["business_context"])
+    row["evidence"].append("银行流水及交易日已识别" if payment else "通信服务账期 " + service_period(doc))
+
+
+def _seal_action(row, documents):
+    if row["action"]:
+        row["token"] = hashlib.sha256(
+            json.dumps([row, [doc.sha256 for doc in documents]], sort_keys=True).encode()
+        ).hexdigest()
+
+
 def reconcile(db, tenant, ids, can_claim):
     from .intake_draft_proposal import draft_proposal
 
@@ -182,7 +278,7 @@ def reconcile(db, tenant, ids, can_claim):
         output.append(row)
         if len(output) > 100:
             raise HTTPException(409, "关联候选超过 100 组，请缩小选择范围")
-        if any(d.voucher_id or d.expense_claim_id for d in docs):
+        if any(d.voucher_id or d.expense_claim_id or d.status == "assigned" for d in docs):
             issues.append("关联原件已有归属，请核对原业务")
         if (
             len(matched) > 1
@@ -292,7 +388,9 @@ def reconcile(db, tenant, ids, can_claim):
                 row["evidence"].append(f"报销单 {claim_no} · {basis}及整单金额一致")
         elif not matched and not records_for:
             row["open_prefill"] = True
-            issues.append("缺少可唯一关联的付款、验收或报销记录")
+            _single_candidate(db, invoice, pool, row)
+            if not row["action"] and not issues:
+                issues.append("缺少可唯一关联的付款、验收或报销记录")
         else:
             if matched:
                 row["evidence"].append(f"双方和金额一致 · 银行回单 #{matched[0].id}")
@@ -309,6 +407,7 @@ def reconcile(db, tenant, ids, can_claim):
                 except ValueError as exc:
                     issues.append(str(exc))
                     continue
+            row["open_prefill"] = True
             proposal = draft_proposal(db, keys, row["context"], allow_model=False)
             if proposal["ready_to_save"]:
                 if matched:
@@ -326,25 +425,24 @@ def reconcile(db, tenant, ids, can_claim):
                             field(invoice, "order_no") == field(matched[0], "order_no")):
             row["action"] = None
             issues.append("同主体同金额且日期相近，但缺共同订单号，请核对是否同笔付款")
-        if row["action"]:
-            row["token"] = hashlib.sha256(
-                json.dumps([row, [d.sha256 for d in docs]], sort_keys=True).encode()
-            ).hexdigest()
+        _seal_action(row, docs)
     unresolved = selected - covered
     by_id = {doc.id: doc for doc in pool if doc.id in unresolved}
     for key, doc in sorted(by_id.items()):
-        output.append(
-            dict(
-                invoice_id=None,
-                open_prefill=(doc.document_type in {"payment", "order", "contract", "tax_payment"}
-                              and not (doc.voucher_id or doc.expense_claim_id or field(doc, "claim_no") or doc.warnings or is_red(doc))),
-                document_ids=[key],
-                issues=["未关联购方发票，可单独预填或人工归组"],
-                action=None,
-                evidence=[],
-                context="未说明",
-            )
+        blocked = (doc.voucher_id or doc.expense_claim_id or doc.status == "assigned" or field(doc, "claim_no")
+                   or doc.warnings or is_red(doc) or any(isinstance(v, dict) and v.get("conflicts")
+                   for v in (doc.extracted_fields or {}).values()))
+        row = dict(
+            invoice_id=None, claim_id=None, document_ids=[key], context="未说明",
+            open_prefill=doc.document_type in {"payment", "order", "contract", "tax_payment"} and not blocked,
+            action=None, evidence=[], issues=[],
         )
+        if row["open_prefill"] and doc.document_type == "payment":
+            _single_candidate(db, doc, pool, row)
+        if not row["action"] and not row["issues"]:
+            row["issues"].append("请核对原件及已有归属" if blocked else "未关联购方发票，可单独预填或人工归组")
+        _seal_action(row, [doc])
+        output.append(row)
     return output
 
 

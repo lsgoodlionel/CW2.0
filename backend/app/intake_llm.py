@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .config import is_saas
 from .intake_account_rules import classify, rule_candidate, safe_model_signals, model_eligible
-from .financial_rules import PresetChart, match_approved, match_system_preset, system_pack_disabled
+from .financial_rules import CW_CHART, PresetChart, match_approved, match_system_preset, system_pack_disabled
 from .intake_models import IntakeDocument
 from .intake_feedback import AccountSuggestionFeedback, record_model_suggestion
 from .llm_settings import LlmSettings, _NoRedirect, _fernet, _public_gateway
@@ -37,6 +37,19 @@ class AccountSuggestion:
 
 def _ask_model(base_url: str, model: str, api_key: str, description: str,
                context: str, allowed_accounts: list[dict]) -> dict | None:
+    # 网关仅看到本次请求的临时序号和 CW 公共目录，不发送账套数据库 ID 或自定义名称、编码。
+    identifiers = {}
+    choices = []
+    for item in allowed_accounts:
+        code = item["code"]
+        if code not in CW_CHART:
+            continue
+        label, category, direction = CW_CHART[code]
+        index = len(choices) + 1
+        identifiers[index] = item["account_id"]
+        choices.append(dict(account_id=index, code=code, label=label, category=category, direction=direction))
+    if not choices:
+        return None
     payload = {
         "model": model,
         "temperature": 0,
@@ -51,7 +64,7 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
             {"role": "user", "content": json.dumps({
                 "business_signals": description[:200],
                 "verified_context": context[:100],
-                "allowed_accounts": allowed_accounts,
+                "allowed_accounts": choices,
             }, ensure_ascii=False)},
         ],
     }
@@ -68,25 +81,47 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
         return None
     response_data = json.loads(raw)
     content = response_data["choices"][0]["message"]["content"]
-    return json.loads(content) if isinstance(content, str) else None
+    answer = json.loads(content) if isinstance(content, str) else None
+    if not isinstance(answer, dict):
+        return None
+    index = answer.get("account_id")
+    if type(index) is not int or index not in identifiers:
+        return None
+    return {"account_id": identifiers[index], "reason": answer.get("reason"),
+            "confidence": answer.get("confidence")}
+
+
+_MODEL_SIGNALS = {
+    "办公租赁", "软件服务", "技术服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务",
+    "审计服务", "财务代理", "公务用车", "业务招待", "办公维修", "广告推广", "销售运输", "借款利息",
+}
+_BUSINESS_CODES = {"6601", "6602", "6603", "5101", "5201", "6001", "6051"}
+_BUSINESS_LABELS = {CW_CHART[code]: code for code in _BUSINESS_CODES}
+
+
+def _model_code(account):
+    # 离线评估只提供标准编码与方向，不含科目名称。
+    name = getattr(account, "name", None)
+    if name is None:
+        name = CW_CHART.get(account.code, ("",))[0]
+    return _BUSINESS_LABELS.get((name, account.category, account.direction))
 
 
 def _allowed_model_accounts(accounts: list[models.Account], role: str,
                             event: str) -> list[models.Account]:
-    """模型只选业务科目；资金、往来和税务科目须由财务依据单据确认。"""
-    if role == "unknown":
-        return []
-    if role == "seller":
-        if event != "service_fulfilled":
-            return []
-        selected = [account for account in accounts
-                    if account.category == "profit" and account.direction == "credit"
-                    and account.code.startswith("6")]
+    """限定常规经营科目。往来、税费、资本化和特殊业务由专用规则判定。"""
+    if role == "seller" and event == "service_fulfilled":
+        direction = "credit"
+    elif role == "buyer" and event in {"invoice_only", "unpaid", "payment_confirmed", "reimbursement"}:
+        direction = "debit"
     else:
-        selected = [account for account in accounts
-                    if account.category in ("profit", "cost") and account.direction == "debit"
-                    and account.code not in {"6403"}]
-    return selected[:24]
+        return []
+    grouped = {}
+    for account in accounts:
+        code = _model_code(account)
+        if code and account.direction == direction:
+            grouped.setdefault(code, []).append(account)
+    return [items[0] for items in grouped.values() if len(items) == 1 and getattr(items[0], "is_active", True)]
 
 
 def _reviewed_candidate(db: Session, tenant_id: int, document_id: int,
@@ -100,8 +135,9 @@ def _reviewed_candidate(db: Session, tenant_id: int, document_id: int,
     rows = [row for row in rows if row.signals == list(evidence.signals)]
     if not rows:
         return None
-    same = [row for row in rows if row.document_id == document_id
-            and row.status in {"accepted", "corrected"}]
+    same = [row for row in rows if row.document_id == document_id]
+    if any(row.status == "rejected" for row in same):
+        return None
     pool = same or rows
     if not same and (len({row.document_id for row in pool}) < 3
                      or any(row.status == "rejected" for row in pool)):
@@ -139,14 +175,16 @@ def suggest_account(db: Session, document_id: int,
                         company.tax_number if company else "", business_context)
     if evidence.blocked or not evidence.signals:
         return None
-    accounts = db.scalars(select(models.Account).where(
-        models.Account.tenant_id == tenant_id,
-        models.Account.is_active.is_(True)).order_by(models.Account.code)).all()
+    chart_accounts = db.scalars(select(models.Account).where(
+        models.Account.tenant_id == tenant_id).order_by(models.Account.code)).all()
+    accounts = [item for item in chart_accounts if item.is_active]
     if not accounts:
         return None
     approved = match_approved(db, evidence)
     if approved is not None:
-        business = [line for line in approved.lines if line["account_code"].startswith("6")]
+        by_code = {account.code: account for account in accounts}
+        business = [line for line in approved.lines if line["account_code"] in by_code and
+                    by_code[line["account_code"]].category in {"profit", "cost"}]
         if len(business) == 1:
             account = next((item for item in accounts if item.code == business[0]["account_code"]), None)
             if account is not None:
@@ -154,6 +192,7 @@ def suggest_account(db: Session, document_id: int,
                                          f"已批准模板 {approved.name} v{approved.version}；各行金额与结算仍须人工核对", None,
                                          "approved_rule", evidence.event, evidence.role,
                                          evidence.warnings + ("模板分录需人工逐行审核，不会自动入账",))
+        return None
     preset = match_system_preset(db, evidence, company)
     if preset is not None:
         business = ([line for line in preset.lines if line["template_code"] != "1002"]
@@ -166,6 +205,7 @@ def suggest_account(db: Session, document_id: int,
                                          f"系统规则包 {preset.name}（{preset.pack_version}）；请核对用途、金额和结算", None,
                                          "system_pack", evidence.event, evidence.role,
                                          evidence.warnings + ("可在财务规则页停用或建立账套覆盖版本",))
+        return None
     if system_pack_disabled(db, evidence):
         return None
     candidate = rule_candidate(evidence)
@@ -178,20 +218,29 @@ def suggest_account(db: Session, document_id: int,
                                      candidate.reason, None, "rule", evidence.event,
                                      evidence.role, evidence.warnings + (
                                          "内置规则仅供本账套财务核对，不代表当前账套已批准的会计政策",))
-    if not model_eligible(evidence):
+    if not model_eligible(evidence) or not set(evidence.signals) <= _MODEL_SIGNALS:
         return None
-    reviewed = _reviewed_candidate(db, tenant_id, document_id, evidence, accounts)
+    model_accounts = _allowed_model_accounts(chart_accounts, evidence.role, evidence.event)
+    if not model_accounts:
+        return None
+    reviewed = _reviewed_candidate(db, tenant_id, document_id, evidence, model_accounts)
     if reviewed is not None:
         return reviewed
+    # 同原件已有明确否决、冲突或过期科目时，交由经办人处理，避免重新询问模型覆盖人工意见。
+    history = db.scalars(select(AccountSuggestionFeedback).where(
+        AccountSuggestionFeedback.tenant_id == tenant_id,
+        AccountSuggestionFeedback.document_id == document_id,
+        AccountSuggestionFeedback.status != "pending",
+        AccountSuggestionFeedback.role == evidence.role,
+        AccountSuggestionFeedback.event == evidence.event))
+    if any(row.signals == list(evidence.signals) for row in history):
+        return None
     configuration = db.scalar(select(LlmSettings).where(
         LlmSettings.tenant_id == tenant_id).order_by(LlmSettings.id).limit(1))
     if (not configuration or not configuration.enabled or not configuration.encrypted_api_key
             or not configuration.model.strip()):
         return None
-    model_accounts = _allowed_model_accounts(accounts, evidence.role, evidence.event)
-    if not model_accounts:
-        return None
-    allowed = [{"account_id": account.id, "code": account.code,
+    allowed = [{"account_id": account.id, "code": _model_code(account),
                 "category": account.category, "direction": account.direction}
                for account in model_accounts]
     context = f"role={evidence.role};event={evidence.event}"
@@ -216,10 +265,16 @@ def suggest_account(db: Session, document_id: int,
     if not isinstance(reason, str) or not reason.strip():
         return None
     confidence = output.get("confidence")
-    if isinstance(confidence, bool) or not isinstance(confidence, (float, int)):
-        confidence = None
-    elif not 0 <= confidence <= 1:
-        confidence = None
+    if type(confidence) not in (float, int) or not 0 <= confidence <= 1:
+        return None
+    # 模型等待期间可能发生停用、重命名或同名冲突。重新以数据库当前口径验证候选。
+    original_code = account.code
+    expected = next(item["code"] for item in allowed if item["account_id"] == account_id)
+    refreshed = db.scalars(select(models.Account).where(
+        models.Account.tenant_id == tenant_id).execution_options(populate_existing=True)).all()
+    valid = _allowed_model_accounts(refreshed, evidence.role, evidence.event)
+    if not any(a.id == account_id and a.code == original_code and _model_code(a) == expected for a in valid):
+        return None
     feedback = record_model_suggestion(db, tenant_id, document_id,
                                        configuration.model.strip(), evidence.signals,
                                        evidence.role, evidence.event, account.code)
