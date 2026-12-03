@@ -151,3 +151,35 @@ def run():
 
 if __name__ == "__main__":
     run()
+
+
+def test_small_catalog_and_vat_boundary():
+    from app.financial_references import standard_accounts
+    from app.tax_report import compute_vat_small
+    from fastapi import HTTPException
+    import pytest
+    categories = dict(资产="asset", 负债="liability", 所有者权益="equity", 成本="cost", 损益="profit")
+    for item in standard_accounts():
+        assert reports_cn.report_key(item["name"], categories[item["category"]]), item
+    install_tenant_isolation()
+    set_current_tenant(1)
+    try:
+        with _new_db() as db:
+            income = _account("5001", "主营业务收入", "profit", "credit")
+            bank = _account("1002", "银行存款", "asset", "debit")
+            company = models.CompanyInfo(taxpayer_kind="small")
+            v = _voucher("test", "posted", [_entry(1, bank, "300000"), _entry(2, income, credit="300000")])
+            db.add_all([company, v])
+            db.flush()
+            data = compute_vat_small(db, 2026, 3)
+            assert data["sales"] == 300000 and not data["free"]
+            v.voucher_date = date(2025, 9, 10)
+            assert compute_vat_small(db, 2025, 3)["free"]
+            income.name = "自定义"
+            with pytest.raises(HTTPException, match="5001"):
+                compute_vat_small(db, 2025, 3)
+            company.taxpayer_kind = "general"
+            with pytest.raises(HTTPException, match="小规模"):
+                compute_vat_small(db, 2025, 3)
+    finally:
+        set_current_tenant(None)

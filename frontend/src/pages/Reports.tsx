@@ -40,7 +40,7 @@ export default function Reports() {
         setData(null)
         const blocked = axios.isAxiosError(error) && error.response?.status === 409
         setReportBlocked(blocked)
-        setReportError(blocked ? '会小企 01/02/03 模板不能用于企业会计准则账套。请在财务规则页面查看科目对照与迁移预览。' : '报表加载失败，请稍后重试。')
+        setReportError(blocked ? error.response?.data?.detail || '会小企 01/02/03 模板不能用于企业会计准则账套。请在财务规则页面查看科目对照与迁移预览。' : '报表加载失败，请稍后重试。')
       })
   }, [params])
 

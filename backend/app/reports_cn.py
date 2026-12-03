@@ -18,6 +18,37 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from . import models
+from .seed_accounts import ACCOUNTS
+
+# 内部行次键不改变账套编码。只有名称及类别共同匹配才归集。
+_REPORT_KEYS = {(name, category): code for code, name, category, _ in ACCOUNTS}
+for _category, _aliases in {
+    "asset": {"库存现金": "1001", "短期投资": "1101", "在途物资": "1402",
+              "周转材料": "1411", "消耗性生物资产": "1421", "长期债券投资": "1501",
+              "生产性生物资产": "1621", "生产性生物资产累计折旧": "1622"},
+    "liability": {"应付利润": "2231", "递延收益": "deferred_income", "应付债券": "2502"},
+    "cost": {"工程施工": "5001", "机械作业": "5101", "开发支出": "5301"},
+    "profit": {"其他业务成本": "6402", "营业成本": "6401", "税金及附加": "6403"},
+}.items():
+    _REPORT_KEYS.update({(name, _category): key for name, key in _aliases.items()})
+
+
+def report_key(name: str, category: str) -> str | None:
+    return _REPORT_KEYS.get((name, category))
+
+
+def require_mapping(db: Session, end: date):
+    """正式取数前检查已用科目，包含已停用科目和比较期间。"""
+    from fastapi import HTTPException
+    used = db.execute(select(models.Account.code, models.Account.name, models.Account.category)
+        .join(models.VoucherEntry, models.VoucherEntry.account_id == models.Account.id)
+        .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)
+        .where(models.Voucher.status == "posted", models.Voucher.voucher_date <= end).distinct())
+    missing = sorted(code for code, name, category in used if not report_key(name, category))
+    if missing:
+        raise HTTPException(409, "已过账科目缺少报表归集映射：" + "、".join(missing[:20])
+                            + "。请在科目覆盖核对名称和类别，勿直接改写旧账。")
+
 
 ZERO = Decimal("0")
 CASH_CODES = {"1001", "1002", "1012"}  # 货币资金:库存资金/银行存款/其他货币资金
@@ -87,20 +118,24 @@ def _movement(db: Session, start: date | None, end: date | None) -> dict[str, De
     """区间内各科目净发生额(借方-贷方),按科目编码返回。"""
     stmt = (
         select(
-            models.Account.code,
+            models.Account.code, models.Account.name, models.Account.category,
             func.coalesce(func.sum(models.VoucherEntry.debit), 0)
             - func.coalesce(func.sum(models.VoucherEntry.credit), 0),
         )
         .join(models.VoucherEntry, models.VoucherEntry.account_id == models.Account.id)
         .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)
         .where(models.Voucher.status == "posted")   # 仅过账凭证进入账簿,排除草稿
-        .group_by(models.Account.code)
+        .group_by(models.Account.code, models.Account.name, models.Account.category)
     )
     if start:
         stmt = stmt.where(models.Voucher.voucher_date >= start)
     if end:
         stmt = stmt.where(models.Voucher.voucher_date <= end)
-    return {code: Decimal(v) for code, v in db.execute(stmt).all()}
+    result = {}
+    for code, name, category, value in db.execute(stmt):
+        key = report_key(name, category) or "unmapped:" + code
+        result[key] = result.get(key, ZERO) + Decimal(value)
+    return result
 
 
 def _movement_by_sub(db: Session, start: date | None, end: date | None
@@ -108,7 +143,7 @@ def _movement_by_sub(db: Session, start: date | None, end: date | None
     """区间内按(一级科目编码, 明细科目名称)聚合借/贷发生额,用于「其中」明细行。"""
     stmt = (
         select(
-            models.Account.code,
+            models.Account.code, models.Account.name, models.Account.category,
             models.VoucherEntry.sub_account,
             func.coalesce(func.sum(models.VoucherEntry.debit), 0),
             func.coalesce(func.sum(models.VoucherEntry.credit), 0),
@@ -117,14 +152,18 @@ def _movement_by_sub(db: Session, start: date | None, end: date | None
         .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)
         .where(models.VoucherEntry.sub_account != "")
         .where(models.Voucher.status == "posted")
-        .group_by(models.Account.code, models.VoucherEntry.sub_account)
+        .group_by(models.Account.code, models.Account.name, models.Account.category, models.VoucherEntry.sub_account)
     )
     if start:
         stmt = stmt.where(models.Voucher.voucher_date >= start)
     if end:
         stmt = stmt.where(models.Voucher.voucher_date <= end)
-    return {(code, sub): (Decimal(d), Decimal(c))
-            for code, sub, d, c in db.execute(stmt).all()}
+    result = {}
+    for code, name, category, sub, debit, credit in db.execute(stmt):
+        key = (report_key(name, category) or "unmapped:" + code, sub)
+        d, c = result.get(key, (ZERO, ZERO))
+        result[key] = (d + Decimal(debit), c + Decimal(credit))
+    return result
 
 
 class Balances:
@@ -204,7 +243,7 @@ def _asset_lines(b: Balances) -> dict[int, Decimal]:
     v[8] = b.net_debit("1221")                             # 其他应收款
     # 存货含在产品(生产成本 5001/制造费用 5101/劳务成本 5201 期末余额),
     # 以保证成本类科目残额进入资产方,资产 = 负债 + 所有者权益 恒等成立
-    v[9] = b.net_debit("1401", "1403", "1404", "1405", "1406",
+    v[9] = b.net_debit("1401", "1402", "1421", "1403", "1404", "1405", "1406",
                         "1407", "1408", "1411", "1471",
                         "5001", "5101", "5201")             # 存货
     v[10] = b.net_debit("1403")                            # 其中:原材料
@@ -221,7 +260,7 @@ def _asset_lines(b: Balances) -> dict[int, Decimal]:
     v[21] = b.net_debit("1604")                            # 在建工程
     v[22] = b.net_debit("1605")                            # 工程物资
     v[23] = b.net_debit("1606")                            # 固定资产清理
-    v[24] = ZERO                                           # 生产性生物资产
+    v[24] = b.net_debit("1621", "1622")                                           # 生产性生物资产
     v[25] = b.net_debit("1701", "1702", "1703", "1711")   # 无形资产(净)+ 商誉1711
     v[26] = b.net_debit("5301")                            # 开发支出
     v[27] = b.net_debit("1801")                            # 长期待摊费用
@@ -246,7 +285,7 @@ def _right_lines(b: Balances, profit_net: Decimal) -> dict[int, Decimal]:
     v[41] = sum((v[i] for i in range(31, 41)), ZERO)       # 流动负债合计
     v[42] = b.net_credit("2501")                           # 长期借款
     v[43] = b.net_credit("2701")                           # 长期应付款
-    v[44] = ZERO                                           # 递延收益
+    v[44] = b.net_credit("deferred_income")                                           # 递延收益
     v[45] = b.net_credit("2502", "2711", "2901")           # 其他非流动负债
     v[46] = sum((v[i] for i in (42, 43, 44, 45)), ZERO)    # 非流动负债合计
     v[47] = v[41] + v[46]                                  # 负债合计
@@ -469,7 +508,7 @@ _CF_INFLOW = {
 }
 _CF_OUTFLOW = {
     # 经营
-    "1401": 3, "1403": 3, "1405": 3, "1411": 3, "1406": 3,
+    "1401": 3, "1402": 3, "1421": 3, "1621": 12, "1403": 3, "1405": 3, "1411": 3, "1406": 3,
     "6401": 3, "6402": 3, "2202": 3, "1123": 3,
     "2211": 4,
     "2221": 5, "6403": 5, "6801": 5,
@@ -493,7 +532,8 @@ def _cashflow_values(db: Session, start: date, end: date,
         select(models.Voucher.id)
         .join(models.VoucherEntry, models.VoucherEntry.voucher_id == models.Voucher.id)
         .join(models.Account, models.Account.id == models.VoucherEntry.account_id)
-        .where(models.Account.code.in_(CASH_CODES),
+        .where(models.Account.category == "asset", models.Account.name.in_(
+                   [name for (name, _), key in _REPORT_KEYS.items() if key in CASH_CODES]),
                models.Voucher.status == "posted",
                models.Voucher.voucher_date >= start,
                models.Voucher.voucher_date <= end)
@@ -510,12 +550,13 @@ def _cashflow_values(db: Session, start: date, end: date,
         # 贷方分录 → 现金流入类行(收到);借方分录 → 现金流出类行(支付)。
         # 金额保留正负号,冲销(负数)保持原方向,故与原分录落在同一行相互抵减。
         for e, a in rows:
-            if a.code in CASH_CODES:
+            code = report_key(a.name, a.category)
+            if code in CASH_CODES:
                 continue
             if e.credit != 0:
-                v[_CF_INFLOW.get(a.code, 2)] += e.credit
+                v[_CF_INFLOW.get(code, 2)] += e.credit
             if e.debit != 0:
-                v[_CF_OUTFLOW.get(a.code, 6)] += e.debit
+                v[_CF_OUTFLOW.get(code, 6)] += e.debit
 
     # 小计与合计
     v[7] = v[1] + v[2] - v[3] - v[4] - v[5] - v[6]          # 经营净额

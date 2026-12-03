@@ -54,6 +54,7 @@ def official_reports(
     """三张官方报表(会小企01/02/03)的结构化数据,供页面展示。"""
     _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
+    reports_cn.require_mapping(db, period.cur_end)
     return {
         "period": {"label": period.label, "report_type": period.report_type,
                    "start": period.cur_start.isoformat(),
@@ -75,6 +76,7 @@ def export_excel(
     """按会小企模板一键导出年报/季报/月报 Excel。"""
     _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
+    reports_cn.require_mapping(db, period.cur_end)
     content = report_excel.build_report_workbook(db, period)
     fname = f"财务报表-{period.label}.xls"
     return StreamingResponse(
@@ -96,6 +98,7 @@ def export_report_pdf(
         raise HTTPException(status_code=400, detail="纸张方向须为自动、纵向或横向")
     _require_small_enterprise_report(db)
     period = _resolve_period(report_type, year, month, quarter)
+    reports_cn.require_mapping(db, period.cur_end)
     content = report_pdf.build_report_pdf(db, period, orientation)
     disposition = "inline" if preview else "attachment"
     fname = f"财务报表-{period.label}.pdf"
@@ -182,18 +185,11 @@ def income_statement(
     db: Session = Depends(get_db),
 ):
     """利润表(会企02 简版)。"""
-    sums = _sum_by_account(db, start, end)
-    code_to_id = {a.code: a.id for a in db.scalars(select(models.Account)).all()}
+    reports_cn.require_mapping(db, end or date.max)
+    balances = reports_cn.Balances(reports_cn._movement(db, start or date.min, end or date.max))
 
     def amount(codes: list[str], direction: str) -> Decimal:
-        total = ZERO
-        for code in codes:
-            acc_id = code_to_id.get(code)
-            if acc_id is None:
-                continue
-            debit, credit = sums.get(acc_id, (ZERO, ZERO))
-            total += (credit - debit) if direction == "credit" else (debit - credit)
-        return total
+        return balances.net_credit(*codes) if direction == "credit" else balances.net_debit(*codes)
 
     vals = {key: amount(codes, d) for key, _, codes, d in _INCOME_LINES}
     lines = [
@@ -310,20 +306,23 @@ def _monthly_trend(db: Session, months: int = 6):
     rows = db.execute(
         select(
             models.Voucher.voucher_date,
-            models.Account.code,
+            models.Account.name, models.Account.category,
             func.coalesce(func.sum(models.VoucherEntry.debit), 0),
             func.coalesce(func.sum(models.VoucherEntry.credit), 0),
         )
         .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)
         .join(models.Account, models.Account.id == models.VoucherEntry.account_id)
-        .where(models.Account.code.in_(reports_cn.PERIOD_PROFIT_CODES),
+        .where(models.Account.category == "profit",
                models.Voucher.status == "posted")
-        .group_by(models.Voucher.voucher_date, models.Account.code)
+        .group_by(models.Voucher.voucher_date, models.Account.name, models.Account.category)
     ).all()
 
     bucket: dict[str, dict[str, Decimal]] = {}
     revenue_codes = {"6001", "6051"}
-    for vdate, code, debit, credit in rows:
+    for vdate, name, category, debit, credit in rows:
+        code = reports_cn.report_key(name, category)
+        if code not in reports_cn.PERIOD_PROFIT_CODES:
+            continue
         ym = f"{vdate:%Y-%m}"
         b = bucket.setdefault(ym, {"revenue": ZERO, "profit": ZERO})
         debit, credit = Decimal(debit), Decimal(credit)

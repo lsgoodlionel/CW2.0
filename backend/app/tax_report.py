@@ -33,7 +33,7 @@ SMALL_MICRO_STAFF_LIMIT = 300                       # 从业人数 ≤ 300 人
 SMALL_MICRO_ASSET_LIMIT = Decimal("50000000")      # 资产总额 ≤ 5000 万元
 # 小规模纳税人标准:连续 12 个月应征增值税销售额 ≤ 500 万元
 VAT_SMALL_SALES_LIMIT = Decimal("5000000")
-# 小规模增值税:季度销售额 ≤ 30 万元免征;征收率默认 1%(2023-2027优惠,可选3%)
+# 小规模增值税:季度门槛按年份判断;征收率默认 1%(2023-2027优惠,可选3%)
 VAT_FREE_QUARTER = Decimal("300000")
 VAT_RATE_DEFAULT = Decimal("0.01")
 # 附加税费率:城建税(市区7%)、教育费附加3%、地方教育附加2%
@@ -45,12 +45,21 @@ SURTAX_LOCAL_EDU = Decimal("0.02")
 def compute_vat_small(db: Session, year: int, quarter: int,
                       rate: Decimal | None = None, half_surtax: bool = True) -> dict:
     """增值税及附加税费申报表(小规模纳税人适用)本季度计算。
-    销售额取本季度 6001/6051;季销售额≤30万免征;附加税以实纳增值税为基,小微「六税两费」减半。"""
+    销售额取本季度 6001/6051;按年度核对季度门槛;附加税以实纳增值税为基,小微「六税两费」减半。"""
     start = date(year, quarter * 3 - 2, 1)
     end = _quarter_end(year, quarter)
+    from fastapi import HTTPException
+    company = db.scalar(select(models.CompanyInfo).limit(1))
+    if not company or company.taxpayer_kind != "small":
+        raise HTTPException(409, "小规模增值税测算仅适用于小规模纳税人，请核对企业信息和申报期间")
+    if not 2023 <= year <= 2027:
+        raise HTTPException(409, "该年度尚无已核对的小规模季度起征点配置")
+    reports_cn.require_mapping(db, end)
     sales = reports_cn.Balances(reports_cn._movement(db, start, end)).net_credit("6001", "6051")
     rate = Decimal(str(rate)) if rate is not None else VAT_RATE_DEFAULT
-    free = sales <= VAT_FREE_QUARTER
+    if sales < 0 or rate not in (Decimal("0.01"), Decimal("0.03")):
+        raise HTTPException(422, "负销售额或非单一 1%/3% 征收率须另行核算")
+    free = sales < VAT_FREE_QUARTER if year >= 2026 else sales <= VAT_FREE_QUARTER
     gross_vat = (sales * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     relief = gross_vat if free else Z                 # 小微免征减征额
     vat = gross_vat - relief                           # 本期应纳(减免后)增值税
@@ -63,7 +72,7 @@ def compute_vat_small(db: Session, year: int, quarter: int,
         ("一、应征增值税不含税销售额", sales, ""),
         ("二、征收率", rate, "小规模征收率(优惠1%/一般3%)"),
         ("三、本期应纳增值税额(一×二)", gross_vat, ""),
-        ("四、小微免征增值税减征额", relief, "季度销售额≤30万免征" if free else "本季销售额超30万,不免征"),
+        ("四、小微免征增值税减征额", relief, "符合本年销售额门槛，暂估免征" if free else "不符合本年免征门槛"),
         ("五、本期实纳增值税额(三−四)", vat, ""),
         ("六、城市维护建设税(五×7%)", city, "小微减半" if half_surtax else ""),
         ("七、教育费附加(五×3%)", edu, "小微减半" if half_surtax else ""),
@@ -298,6 +307,7 @@ def _level(line_no: str) -> int:
 
 def _core_amounts(db: Session, start: date, end: date) -> dict:
     """按利润表口径从账套汇总核心金额(利润总额及其构成)。"""
+    reports_cn.require_mapping(db, end)
     b = reports_cn.Balances(reports_cn._movement(db, start, end))
     a = {
         "revenue": b.net_credit("6001", "6051"),
@@ -555,6 +565,7 @@ def compute_annual_rows(db: Session, year: int):
 def compute_a101010(db: Session, year: int):
     """收入明细:返回 (行次, 项目, 金额, 层级)。主营/其他/营业外收入自动取数。"""
     start, end = date(year, 1, 1), date(year, 12, 31)
+    reports_cn.require_mapping(db, end)
     b = reports_cn.Balances(reports_cn._movement(db, start, end))
     main = b.net_credit("6001")       # 主营业务收入
     other = b.net_credit("6051")      # 其他业务收入
@@ -594,6 +605,7 @@ def compute_a101010(db: Session, year: int):
 def compute_a102010(db: Session, year: int):
     """成本支出明细:返回 (行次, 项目, 金额, 层级)。主营/其他/营业外支出自动取数。"""
     start, end = date(year, 1, 1), date(year, 12, 31)
+    reports_cn.require_mapping(db, end)
     b = reports_cn.Balances(reports_cn._movement(db, start, end))
     main = b.net_debit("6401")        # 主营业务成本
     other = b.net_debit("6402")       # 其他业务成本

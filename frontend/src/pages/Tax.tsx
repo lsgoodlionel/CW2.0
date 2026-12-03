@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Table, Tag, Button, Space, Modal, Form, Input, Select, InputNumber, DatePicker,
   Popconfirm, message, Tabs, Card, Divider, Alert, Segmented, Collapse,
@@ -375,16 +375,27 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
 
   const isAnnual = reportType === 'annual'
   const isVat = reportType === 'vat'
+  const request = useRef(0)
+  const [failure, setFailure] = useState('')
+  const [small, setSmall] = useState(false)
+  useEffect(() => { http.get('/company').then(r => setSmall(r.data.taxpayer_kind === 'small')).catch(() => setSmall(false)) }, [])
+  const unavailable = !(isVat ? vatRows : preview)?.length
   const loadPreview = useCallback(() => {
+    const id = ++request.current
+    setPreview([]); setSched(null); setChecks(null); setVatRows([]); setFailure('')
+    const fail = (err: {response?: {data?: {detail?: unknown}}}) => {
+      const detail = err.response?.data?.detail
+      if (request.current === id) setFailure(typeof detail === 'string' ? detail : '测算失败，请检查企业信息与科目覆盖')
+    }
     if (reportType === 'annual') {
       http.get<{ rows: CitRow[]; schedules: Schedules; checks: ReportChecks }>('/tax/report/cit-annual/preview', { params: { year } })
-        .then((r) => { setPreview(r.data.rows); setSched(r.data.schedules); setChecks(r.data.checks) })
+        .then((r) => { if (id !== request.current) return; setPreview(r.data.rows); setSched(r.data.schedules); setChecks(r.data.checks) }).catch(fail)
     } else if (reportType === 'vat') {
       http.get<{ rows: VatRow[] }>('/tax/report/vat-small/preview', { params: { year, quarter, rate: vatRate } })
-        .then((r) => setVatRows(r.data.rows))
+        .then((r) => { if (id === request.current) setVatRows(r.data.rows) }).catch(fail)
     } else {
       http.get<{ rows: CitRow[]; checks: ReportChecks }>('/tax/report/cit-quarterly/preview', { params: { year, quarter } })
-        .then((r) => { setPreview(r.data.rows); setSched(null); setChecks(r.data.checks) })
+        .then((r) => { if (id !== request.current) return; setPreview(r.data.rows); setSched(null); setChecks(r.data.checks) }).catch(fail)
     }
   }, [reportType, year, quarter, vatRate])
   useEffect(() => { loadPreview() }, [loadPreview])
@@ -436,14 +447,14 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
   return (
     <Card size="small" title={title}
       extra={<Space>
-        <Button onClick={createPending}>生成所属期待申报记录</Button>
-        <Button type="primary" icon={<DownloadOutlined />} onClick={download}>导出 Excel</Button>
+        <Button disabled={unavailable} onClick={createPending}>生成所属期待申报记录</Button>
+        <Button type="primary" icon={<DownloadOutlined />} disabled={unavailable} onClick={download}>导出 Excel</Button>
       </Space>}>
       <Space style={{ marginBottom: 12 }} wrap>
         <Segmented value={reportType} onChange={(v) => setReportType(v as 'quarterly' | 'annual' | 'vat')}
           options={[{ label: '企税季度预缴(A200000)', value: 'quarterly' },
             { label: '企税年度汇算(A100000)', value: 'annual' },
-            { label: '增值税及附加(小规模)', value: 'vat' }]} />
+            { label: '增值税及附加(小规模)', value: 'vat', disabled: !small }]} />
         <span>年度</span>
         <InputNumber value={year} min={2000} max={2100} onChange={(v) => v && setYear(v)} style={{ width: 100 }} />
         {!isAnnual && <>
@@ -457,9 +468,11 @@ function TaxReports({ onCreated }: { onCreated: () => void }) {
             options={[{ value: 0.01, label: '1%' }, { value: 0.03, label: '3%' }]} />
         </>}
       </Space>
+      {failure && <Alert type="error" showIcon message={failure} />}
+      {!small && <p>小规模季度测算仅对企业信息中登记为小规模纳税人的账套开放。</p>}
       <Alert type="info" showIcon style={{ marginBottom: 12 }}
         message={isVat
-          ? '按本季度账套销售额(6001/6051)自动计算小规模增值税及附加税费;季销售额≤30万免征增值税,附加税费按小微「六税两费」减半;实际请以开票/免税分类核对后申报。'
+          ? '以已记账主营及其他业务收入估算，假定按季、单一征收率。2023–2025 年含 30 万元，2026–2027 年须低于 30 万元才按门槛免税。请核对当期身份、计税销售额、专票、差额、免税、城建税率与附加减免资格，不能直接申报。'
           : isAnnual
             ? '年报按账套全年数据自动计算利润总额及应纳税额;境外所得、纳税调整、各类优惠、预缴税额及总分机构分摊等行次默认 0,导出后可结合各附表按实际手工调整再报送。'
             : '本表按账套数据自动计算本年累计(年初→季末);优惠、预缴、纳税调整等行次默认 0,导出后可在 Excel 中按实际手工调整再报送。'} />
