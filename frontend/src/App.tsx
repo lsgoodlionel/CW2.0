@@ -198,7 +198,7 @@ export default function App() {
             <Route path="/vouchers/:id" element={<VoucherEdit />} />
             <Route path="/customers" element={<Customers />} />
             <Route path="/personnel" element={<Personnel />} />
-            <Route path="/accounts" element={<Accounts />} />
+            <Route path="/accounts" element={<Accounts admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
             <Route path="/ledgers" element={<Ledgers />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/workflow" element={<Workflow />} />
@@ -212,7 +212,7 @@ export default function App() {
             <Route path="/about" element={<About />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/users" element={<UsersAdmin />} />
-            <Route path="/settings/*" element={<Settings />} />
+            <Route path="/settings/*" element={<Settings admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
             <Route path="/platform" element={<PlatformAdmin />} />
             <Route path="/diagnostics" element={<Diagnostics />} />
             <Route path="*" element={<Navigate to="/" replace />} />

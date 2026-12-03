@@ -1,11 +1,10 @@
 """财务规则初始目录：参考历史业务类别和公开准则，绝不预批准账套口径。"""
 from sqlalchemy import select
 
-from .financial_rules import FinancialRulePreset
+from .financial_rules import FinancialRulePreset, PACK_VERSION
 
 SOURCE = "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。"
 SOURCE_ENTERPRISE = "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。"
-PACK_VERSION = "2026.12.3"
 
 
 def _line(side: str, code: str, note: str, sub_account_name: str = "") -> dict:
@@ -116,6 +115,8 @@ def _claim_packs():
 def _inventory_packs():
     for slug, title, signal, account, industries in (
         ("manufacturing_material", "生产原材料采购", "生产材料", "1403", ("manufacturing",)),
+        ("sector_material", "行业原材料采购", "生产材料", "1403", ("construction", "agriculture", "hospitality", "energy")),
+        ("sector_goods", "外购转售商品", "库存商品采购", "1405", ("hospitality", "manufacturing", "agriculture")),
         ("trade_merchandise", "外购库存商品", "库存商品采购", "1405", ("trade",)),
     ):
         for event, suffix, settlement in (
@@ -135,6 +136,9 @@ def _bank_packs():
     for slug, title, signal, debit, credit, sub in (
         ("account_fee", "银行账户管理扣费", "银行账户管理费", "6603", "1002", "银行手续费"),
         ("transfer_fee", "银行转账扣费", "银行手续费", "6603", "1002", "银行手续费"),
+        ("deposit_out", "支付可退押金", "支付可退押金", "1221", "1002", "押金及保证金"),
+        ("deposit_in", "收取可退押金", "收取可退押金", "1002", "2241", "押金及保证金"),
+        ("staff_return", "员工归还备用金", "员工归还备用金", "1002", "1221", "备用金"),
         ("capital", "股东实缴出资到账", "股东出资", "1002", "4001", ""),
         ("short_loan_in", "短期借款本金到账", "短期借款到账", "1002", "2001", ""),
         ("short_loan_out", "归还短期借款本金", "短期借款归还", "2001", "1002", ""),
@@ -146,8 +150,8 @@ def _bank_packs():
         ("claim_out", "已批准报销款支付", "报销款支付", "2241", "1002", ""),
     ):
         yield (f"pack_bank_{slug}", title, signal, "neutral", "bank_transaction_confirmed",
-               [_line("debit", debit, "核对本次回单、合同或既有往来余额", sub),
-                _line("credit", credit, "核对本次银行流水和对方明细")],
+               [_line("debit", debit, "核对本次回单、合同或既有往来余额", sub if debit != "1002" else ""),
+                _line("credit", credit, "核对本次银行流水和对方明细", sub if debit == "1002" else "")],
                "银行回单用途已核实且相关往来已存在时的主线分录草案。",
                "本次银行回单、银行流水、相关合同或决议及原往来凭证；税费和薪酬须核对明细。",
                ())

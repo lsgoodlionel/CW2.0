@@ -53,3 +53,5 @@
 5. 完成迁移、恢复演练、Docker 与原生包验证，再分阶段启用。隔离旧账恢复、`v2.0.0` 预发布及三平台打包已完成；Docker ARM 实机、当前版线上恢复、生产业务试点与正式签收仍未完成。
 
 Invoice Sorting 原仓库的受版本控制内容已在 `upstream/Invoice-sorting/` 留存版本化快照，与 `invoice-upstream/main` 的提交 `3c9cf89` 对应。CW 原仓库代码位于 CW2.0 根目录，保留原 Git 历史。
+
+2026-12-03 已集成企业设置与法规导航、行业明细及规则包、XBRL 解析和报税归集。未通过全自动制证验收，样本和后续事项见 [升级方案](CW2-UPGRADE-PLAN.md)。

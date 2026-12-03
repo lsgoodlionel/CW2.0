@@ -131,3 +131,47 @@ def test_seed_presets_are_idempotent_and_never_approved():
             assert match_approved(db, Evidence("buyer", "unpaid", ("服务器租赁",), ())) is None
     finally:
         set_current_tenant(None)
+
+
+def test_industry_detail_plan_and_rule_availability_share_tenant_scope():
+    from app.financial_rules import detail_preview, install_details, _industry
+
+    assert _industry(CompanyInfo(industry="交通运输仓储和邮政业")) == "logistics"
+    assert _industry(CompanyInfo(industry="建筑与商贸")) == "general"
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    set_current_tenant(1)
+    try:
+        with Session(engine) as db:
+            company = CompanyInfo(tenant_id=1, industry="住宿和餐饮业", tax_number="TEST")
+            db.add(company)
+            db.add_all(Account(tenant_id=1, code=code, name=name, category=category, direction=direction)
+                       for code, name, category, direction in ACCOUNTS)
+            seed_financial_rule_presets(db)
+            db.commit()
+
+            def deposit():
+                return next(r for r in list_rule_packs(db)["rules"] if r["signal"] == "收取可退押金")
+
+            assert "2241 明细 押金及保证金 缺失" in deposit()["unavailable_reasons"]
+            plan = detail_preview(db)
+            assert any(r["name"] == "餐饮原料" for r in plan["rows"])
+            assert any(r["code"] == "2241" and r["source"] == "规则必需" for r in plan["rows"])
+            install_details(plan, db)
+            evidence = Evidence("neutral", "bank_transaction_confirmed", ("收取可退押金",), ())
+            assert deposit()["usable"] and match_system_preset(db, evidence)
+            sub = db.scalar(select(SubAccount).where(SubAccount.code.like("2241%"),
+                                                     SubAccount.name == "押金及保证金"))
+            sub.is_active = False
+            db.commit()
+            install_details(detail_preview(db), db)
+            assert not sub.is_active and not deposit()["usable"]
+            assert not match_system_preset(db, evidence)
+            db.add(FinancialRule(tenant_id=1, name="押金专用", version=1, status="approved",
+                                 role=evidence.role, event=evidence.event, signal=evidence.signals[0],
+                                 lines=deposit()["lines"], rationale="押金", company_tax_id="TEST"))
+            db.commit()
+            assert deposit()["overridden"] and deposit()["override_name"] == "押金专用"
+            assert match_system_preset(db, Evidence("buyer", "inventory_received_unpaid", ("生产材料",), ()))
+    finally:
+        set_current_tenant(None)

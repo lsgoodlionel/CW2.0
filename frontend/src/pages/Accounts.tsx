@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router-dom'
+import { ProfileLinks } from './IndustryPackControl'
 import { useEffect, useState, useCallback } from 'react'
 import {
   Table, Tag, Segmented, Button, Modal, Form, Input, Select, Space, Popconfirm,
@@ -12,8 +14,10 @@ const CAT_COLOR: Record<string, string> = {
   asset: 'blue', liability: 'orange', equity: 'purple', cost: 'cyan', profit: 'green',
 }
 
-export default function Accounts() {
+export default function Accounts({admin}: {admin?:boolean}) {
   const [tree, setTree] = useState<AccountTreeNode[]>([])
+  const [params, setParams] = useSearchParams()
+  const keyword = params.get('code') || ''
   const [filter, setFilter] = useState<string>('all')
   const [loading, setLoading] = useState(false)
 
@@ -31,9 +35,14 @@ export default function Accounts() {
     http.get<AccountTreeNode[]>('/accounts/tree')
       .then((r) => setTree(r.data)).finally(() => setLoading(false))
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [load])
 
-  const data = filter === 'all' ? tree : tree.filter((a) => a.category === filter)
+  const data = tree.filter(a => (filter === 'all' || a.category === filter) &&
+    [a.code,a.name,...a.sub_accounts.flatMap(s => [s.code,s.name])].some(v => v.includes(keyword.trim())))
 
   const createAccount = async () => {
     const v = await accForm.validateFields()
@@ -137,6 +146,9 @@ export default function Accounts() {
 
   return (
     <div className="content-card">
+      {admin && <ProfileLinks after={load}/>}
+      <Input allowClear placeholder="搜索科目或明细编号、名称" value={keyword}
+        style={{display:'block',maxWidth:320,marginBottom:12}} onChange={e => setParams({code:e.target.value},{replace:true})}/>
       <Space style={{ marginBottom: 16, justifyContent: 'space-between', width: '100%', flexWrap: 'wrap' }}>
         <Segmented value={filter} onChange={(v) => setFilter(v as string)}
           options={[

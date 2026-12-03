@@ -1,3 +1,4 @@
+import { ProfileLinks } from './IndustryPackControl'
 import { useEffect, useState } from 'react'
 import {
   Alert, Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
@@ -51,7 +52,7 @@ const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Co
   personnel: [...STAFF.map((field) => field.name), 'large_voucher_threshold'],
 }
 
-export default function Settings() {
+export default function Settings({admin}: {admin?:boolean}) {
   const [form] = Form.useForm()
   const navigate = useNavigate()
   const location = useLocation()
@@ -79,7 +80,12 @@ export default function Settings() {
     const v = await form.validateFields(SECTION_FIELDS[section])
     setSaving(true)
     try {
-      const r = await http.put<Company>('/company', { ...company, ...v })
+      const { data: latest } = await http.get<Company>('/company')
+      if (JSON.stringify(company) !== JSON.stringify(latest)) {
+        message.warning('企业资料已在其他页面更新，请先保留本页修改并刷新后再保存')
+        return
+      }
+      const r = await http.put<Company>('/company', { ...latest, ...v })
       setCompany(r.data)
       message.success(`${SECTION_TABS.find((tab) => tab.key === section)?.label}已保存`)
     } catch {
@@ -99,7 +105,7 @@ export default function Settings() {
             rules={f.required ? [{ required: true, message: `请填写${f.label}` }] : []}>
             {f.name === 'industry' ? <Select showSearch placeholder="选择主营行业" options={[
               '软件和信息技术服务业', '科技和技术服务业', '商务服务业', '批发和零售业',
-              '制造业', '其他行业',
+              '制造业', '住宿和餐饮业', '交通运输仓储和邮政业', '建筑业', '农林牧渔业', '租赁业', '能源业', '金融业', '保险业', '其他行业',
             ].map((value) => ({ value, label: value }))} /> : <Input placeholder={f.placeholder} />}
           </Form.Item>
         </Col>
@@ -111,6 +117,7 @@ export default function Settings() {
     <>
       <Tabs activeKey={section} items={SECTION_TABS} onChange={(key) => navigate(`/settings/${key}`)}
         style={{ maxWidth: 900 }} />
+      {admin && (section === 'registration' || section === 'finance') && <ProfileLinks company={company}/>}
       <Card title={SECTION_TABS.find((tab) => tab.key === section)?.label}
         style={{ maxWidth: 760, display: section === 'seals' || section === 'backup' ? 'none' : undefined }}>
         <Form form={form} layout="vertical">
@@ -123,7 +130,7 @@ export default function Settings() {
                 { value: '企业会计准则', label: '企业会计准则' },
               ]} />
             </Form.Item>
-            <Alert type="warning" showIcon message="切换准则只影响规则候选" description="现有科目表和财务报表主要沿用 CW 小企业口径。切换为企业会计准则不会自动转换科目、历史凭证或报表，启用前须核对账套与报表适用性。" />
+            <Alert type="warning" showIcon message="执行准则影响规则候选与报表格式" description="修改后请先保存，再查看适用规则及科目迁移对照。企业准则账套停止使用会小企报表。历史科目及凭证不会自动转换。" />
             <Divider orientation="left" plain>税务身份</Divider>
             <Row gutter={16}>
               <Col xs={24} md={12}>

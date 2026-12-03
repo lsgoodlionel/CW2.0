@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, DateTime, Integer, JSON, String, UniqueConstraint, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from . import models, auth_svc
+from . import models, auth_svc, reports_cn
 from .database import Base, get_db
 from .intake_account_rules import Evidence, classify
 from .intake_models import IntakeDocument
@@ -27,10 +27,10 @@ def _compatible(account):
 from .financial_references import references, account_catalog, industry_account_pack, references_for_preset
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
-SIGNALS = {"采购预付", "办公用品暂估", "审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "采购预付", "办公用品暂估", "审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
 ROLES = {"buyer", "seller", "neutral"}
-NEUTRAL_SIGNALS = {"银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+NEUTRAL_SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 
 
 class FinancialRule(Base, TenantMixin):
@@ -224,7 +224,7 @@ def compare_standard_accounts(standard: Literal["small", "enterprise"] | None = 
 @router.get("/account-pack", dependencies=[Depends(_admin)])
 def account_pack(standard: Literal["small", "enterprise"],
                  industry: Literal["general", "technology", "manufacturing", "trade", "service",
-                                   "finance", "insurance", "construction", "agriculture", "energy", "leasing"] = "general"):
+                                   "hospitality", "logistics", "finance", "insurance", "construction", "agriculture", "energy", "leasing"] = "general"):
     """按行业提供可筛选的官方科目候选集；不变更账套。"""
     pack = industry_account_pack(standard, industry)
     return {"standard": standard, **pack, "mode": "建议目录；实际业务、适用准则和报表口径需核定"}
@@ -235,15 +235,37 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
+PACK_VERSION = "2026.12.4"
+INDUSTRIES = {
+    "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
+    "manufacturing": ("制造", ("制造", "工业")),
+    "trade": ("商贸", ("贸易", "批发", "零售", "电商", "商贸", "电子商务")),
+    "construction": ("建筑施工", ("建筑", "施工", "土木工程")),
+    "agriculture": ("农林牧渔", ("农业", "林业", "牧业", "渔业", "种植", "养殖", "农林牧渔")),
+    "logistics": ("物流运输", ("物流", "运输", "仓储", "邮政", "快递")),
+    "hospitality": ("住宿餐饮", ("餐饮", "住宿", "酒店", "宾馆")),
+    "energy": ("能源", ("能源", "石油开采", "油气", "电力", "燃气")),
+    "leasing": ("租赁", ("租赁",)),
+    "insurance": ("保险", ("保险",)),
+    "finance": ("金融", ("金融", "银行", "证券")),
+    "service": ("商务服务", ()),
+    "general": ("通用", ()),
+}
+
+
 def _industry(company: models.CompanyInfo | None) -> str:
-    name = (company.industry if company else "").strip().lower()
-    for slug, words in (("technology", ("软件", "信息", "科技", "技术", "互联网")),
-                        ("manufacturing", ("制造", "工业", "生产")),
-                        ("trade", ("贸易", "批发", "零售", "电商", "商贸")),
-                        ("service", ("服务", "咨询"))):
-        if any(word in name for word in words):
-            return slug
-    return "general"
+    name = "".join(((company.industry or "") if company else "").lower().split()).replace("、", "")
+    if name in INDUSTRIES:
+        return name
+    matches = [slug for slug, (label, words) in INDUSTRIES.items()
+               if name == label or any(word in name for word in words)]
+    if matches:
+        return matches[0] if len(matches) == 1 else "general"
+    if "技术" in name or "信息" in name:
+        return "technology"
+    if "生产" in name:
+        return "manufacturing"
+    return "service" if "服务" in name or "咨询" in name else "general"
 
 
 # CW 业务明细建议，非强制科目。仅补齐旧报表已支持的父科目。
@@ -251,7 +273,13 @@ DETAIL_PACKS = {
     "general": {"6602": "办公费 邮电通讯费 差旅费 租赁费 水电费 车辆费用 业务招待费 审计费 咨询费", "6603": "银行手续费 利息支出 利息收入"},
     "manufacturing": {"5001": "直接材料 直接人工 燃料和动力 制造费用",
                       "5101": "车间折旧费 车间水电费 车间管理人员薪酬"},
-    "trade": {"1405": "外购商品", "6601": "广告费 展览费 包装费"},
+    "trade": {"1405": "外购商品", "6601": "广告宣传费 展览费 包装费", "6001": "商品销售收入"},
+    "construction": {"1403": "工程材料", "6001": "工程收入", "6401": "工程成本"},
+    "agriculture": {"1403": "种苗 肥料 饲料", "5001": "种植成本 养殖成本", "1405": "农产品"},
+    "hospitality": {"1403": "餐饮原料", "6001": "住宿收入 餐饮收入", "6401": "客房成本 餐饮成本"},
+    "logistics": {"6001": "运输收入 仓储收入", "6401": "运输成本 仓储成本"},
+    "leasing": {"6001": "经营租赁收入", "6401": "经营租赁成本"},
+    "energy": {"1403": "燃料 备品备件", "5001": "直接人工 燃料和动力"},
     "technology": {"5301": "费用化支出 资本化支出", "6602": "软件服务费"},
     "service": {"5201": "直接人工 外包服务费", "6001": "服务收入"},
 }
@@ -263,6 +291,7 @@ def _detail_plan(db, lock=False):
     company = db.scalar(query.with_for_update() if lock else query)
     industry = _industry(company)
     rows = []
+    needed = {}
     for group in dict.fromkeys(("general", industry)):
         details = dict(DETAIL_PACKS.get(group, {}))
         if group == "general":
@@ -270,16 +299,32 @@ def _detail_plan(db, lock=False):
             if company and company.taxpayer_kind == "general":
                 details["2221"] += " 应交增值税（进项税额）"
         for code, names in details.items():
-            query = select(models.Account).where(models.Account.tenant_id == tenant, models.Account.code == code)
-            parent = db.scalar(query.with_for_update() if lock else query)
-            existing = set(db.scalars(select(models.SubAccount.name).where(
-                models.SubAccount.tenant_id == tenant, models.SubAccount.account_id == parent.id))) if parent else set()
             for name in names.split():
-                status = ("父科目不兼容" if not parent or not _compatible(parent) else
-                          "已设置" if name in existing else "可补齐")
-                rows.append(dict(parent_id=parent.id if parent else None, code=code,
-                                 parent=CW_CHART[code][0], name=name, status=status))
-    return dict(version="2026.12.3", tenant=tenant, industry=industry, standard=_standard(company), rows=rows)
+                needed[code, name] = "通用明细" if group == "general" else "行业明细"
+    # 含尚缺明细的规则，排除本账套停用和已覆盖项。按科目与明细去重。
+    for rule in list_rule_packs(db)["rules"]:
+        if rule["disabled"] or rule["overridden"]:
+            continue
+        for line in rule["lines"]:
+            if line.get("sub_account_name"):
+                needed[line["account_code"], line["sub_account_name"]] = "规则必需"
+    query = select(models.Account).where(models.Account.tenant_id == tenant,
+                models.Account.code.in_({code for code, _ in needed})).order_by(models.Account.code)
+    parents = {p.code: p for p in db.scalars(query.with_for_update() if lock else query)}
+    existing = {}
+    for sub in db.scalars(select(models.SubAccount).where(models.SubAccount.tenant_id == tenant)):
+        key = (sub.account_id, sub.name)
+        existing[key] = existing.get(key, False) or sub.is_active
+    for (code, name), source in sorted(needed.items()):
+        parent = parents.get(code)
+        parent_id = parent.id if parent else None
+        key = (parent_id, name)
+        status = ("父科目不兼容" if not parent or not _compatible(parent) else
+                  "可补齐" if key not in existing else "已设置" if existing[key] else "已停用")
+        rows.append(dict(parent_id=parent_id, code=code, source=source,
+                         parent=CW_CHART.get(code, ("未知科目",))[0], name=name, status=status))
+    return dict(version=PACK_VERSION, tenant=tenant, industry=industry, industry_label=INDUSTRIES[industry][0],
+                standard=_standard(company), rows=rows)
 
 
 @router.get("/detail-pack", dependencies=[Depends(_admin)])
@@ -351,18 +396,20 @@ def system_pack_disabled(db: Session, evidence: Evidence) -> bool:
     """停用系统规则时不能再由旧内置候选或模型悄悄给出同条件结论。"""
     if len(evidence.signals) != 1:
         return False
-    standard = _standard(db.scalar(select(models.CompanyInfo).where(
-        models.CompanyInfo.tenant_id == _tenant()).limit(1)))
+    company = db.scalar(select(models.CompanyInfo).where(
+        models.CompanyInfo.tenant_id == _tenant()).limit(1))
+    standard = _standard(company)
     if not standard:
         return False
-    return db.scalar(select(FinancialRulePresetOverride.id).join(
-        FinancialRulePreset, FinancialRulePreset.code == FinancialRulePresetOverride.preset_code).where(
+    disabled = db.scalars(select(FinancialRulePreset).join(
+        FinancialRulePresetOverride, FinancialRulePreset.code == FinancialRulePresetOverride.preset_code).where(
         FinancialRulePresetOverride.tenant_id == _tenant(),
         FinancialRulePresetOverride.disabled.is_(True),
         FinancialRulePreset.standard == standard,
         FinancialRulePreset.signal == evidence.signals[0],
         FinancialRulePreset.role == evidence.role,
-        FinancialRulePreset.event == evidence.event).limit(1)) is not None
+        FinancialRulePreset.event == evidence.event))
+    return any(not row.industries or _industry(company) in row.industries for row in disabled)
 
 
 @router.get("/packs", dependencies=[Depends(_admin)])
@@ -375,31 +422,60 @@ def list_rule_packs(db: Session = Depends(get_db)):
     rows = db.scalars(select(FinancialRulePreset).where(
         FinancialRulePreset.auto_apply.is_(True),
         FinancialRulePreset.standard == standard).order_by(FinancialRulePreset.code)).all() if standard else []
-    accounts = db.scalars(select(models.Account).where(
-        models.Account.tenant_id == _tenant(), models.Account.is_active.is_(True))).all()
-    active_codes = {account.code for account in accounts if _compatible(account)}
-    active_ids = {account.id for account in accounts}
-    code_by_id = {account.id: account.code for account in accounts}
-    subs = db.scalars(select(models.SubAccount).where(
-        models.SubAccount.tenant_id == _tenant(),
-        models.SubAccount.is_active.is_(True),
-        models.SubAccount.account_id.in_(active_ids))).all()
-    active_subs = {(code_by_id[sub.account_id], sub.name) for sub in subs}
-    def usable(row: FinancialRulePreset) -> bool:
-        return all(line["account_code"] in active_codes and (
-            not line.get("sub_account_name") or
-            (line["account_code"], line["sub_account_name"]) in active_subs)
-            for line in row.lines)
-    return {"standard": standard, "industry": industry,
-            "pack_version": "2026.12.3", "rules": [
+    from collections import Counter
+
+    rows = [row for row in rows if not row.industries or industry in row.industries]
+    accounts = {a.code: a for a in db.scalars(select(models.Account).where(
+        models.Account.tenant_id == _tenant()))}
+    subs = {}
+    for sub in db.scalars(select(models.SubAccount).where(models.SubAccount.tenant_id == _tenant())):
+        key = sub.account_id, sub.name
+        subs[key] = subs.get(key, False) or sub.is_active
+
+    def condition(rule):
+        return rule.role, rule.event, rule.signal
+
+    counts = Counter(condition(row) for row in rows if row.code not in disabled)
+    approved = {condition(r): r for r in db.scalars(select(FinancialRule).where(
+        FinancialRule.tenant_id == _tenant(), FinancialRule.status == "approved"))}
+
+    def availability(row):
+        reasons = []
+        override = approved.get(condition(row))
+        if override:
+            reasons.append("同条件已有账套批准版本")
+            if override.company_tax_id != company.tax_number.strip().upper():
+                reasons.append("账套批准版本税号已变化，请重新核定")
+        if row.code in disabled:
+            reasons.append("本账套已停用")
+        if counts[condition(row)] > 1:
+            reasons.append("多个启用模板条件相同")
+        for line in row.lines:
+            code, name = line["account_code"], line.get("sub_account_name")
+            parent = accounts.get(code)
+            if not parent:
+                reasons.append(f"{code} 一级科目缺失")
+            elif not parent.is_active:
+                reasons.append(f"{code} 一级科目已停用")
+            elif not _compatible(parent):
+                reasons.append(f"{code} 名称、类别或余额方向不兼容")
+            elif name and not subs.get((parent.id, name)):
+                status = "已停用" if (parent.id, name) in subs else "缺失"
+                reasons.append(f"{code} 明细 {name} {status}")
+        return dict(usable=not reasons, unavailable_reasons=list(dict.fromkeys(reasons)),
+                    overridden=bool(override), override_name=override.name if override else None)
+
+    return {"standard": standard, "industry": industry, "industry_label": INDUSTRIES[industry][0],
+            "pack_version": PACK_VERSION, "rules": [
                 {"code": row.code, "name": row.name, "signal": row.signal,
                  "role": row.role, "event": row.event, "lines": row.lines,
                  "rationale": row.rationale,
                  "required_evidence": row.required_evidence,
                  "source_note": row.source_note,
                  "references": references_for_preset(row.standard, row.signal, row.lines),
-                 "disabled": row.code in disabled, "usable": usable(row)}
-                for row in rows if not row.industries or industry in row.industries]}
+                 "standard": row.standard, "industries": row.industries, "pack_version": row.pack_version,
+                 "disabled": row.code in disabled, **availability(row)}
+                for row in rows]}
 
 
 @router.get("/coverage", dependencies=[Depends(_admin)])
@@ -410,15 +486,7 @@ def account_rule_coverage(db: Session = Depends(get_db)):
         models.Account.tenant_id == _tenant()).order_by(models.Account.code)).all()
     subs = db.scalars(select(models.SubAccount).where(
         models.SubAccount.tenant_id == _tenant()).order_by(models.SubAccount.code)).all()
-    active_codes = {account.code for account in accounts if account.is_active}
-    account_code_by_id = {account.id: account.code for account in accounts}
-    active_subs = {(account_code_by_id.get(sub.account_id), sub.name)
-                   for sub in subs if sub.is_active}
-    referenced = {line["account_code"] for rule in pack["rules"] if not rule["disabled"]
-                  and all(item["account_code"] in active_codes and (
-                      not item.get("sub_account_name") or
-                      (item["account_code"], item["sub_account_name"]) in active_subs)
-                      for item in rule["lines"])
+    referenced = {line["account_code"] for rule in pack["rules"] if rule["usable"]
                   for line in rule["lines"]}
     by_account: dict[int, list] = {}
     for sub in subs:
@@ -428,6 +496,7 @@ def account_rule_coverage(db: Session = Depends(get_db)):
     return {"account_count": len(accounts), "subaccount_count": len(subs),
             "auto_account_count": sum(account.code in referenced for account in accounts),
             "accounts": [{"code": account.code, "name": account.name,
+                          "report_key": reports_cn.report_key(account.name, account.category),
                           "active": account.is_active, "auto_candidate": account.code in referenced,
                           "subaccounts": by_account.get(account.id, [])}
                          for account in accounts]}
