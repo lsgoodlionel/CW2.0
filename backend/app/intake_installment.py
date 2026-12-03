@@ -62,6 +62,8 @@ def build(db,docs,origin_no,kind,line_no=None):
                  and not getattr(e,'credit' if side=='debit' else 'debit') and (line_no is None or e.line_no==line_no)],
                 '未找到唯一对应往来分录，请选择原分录行号')
     find_line(db,tenant,origin.voucher_no,source.line_no)
+    if source.account.category != ('asset' if side=='debit' else 'liability') or source.account.direction!=side:
+        raise HTTPException(409,'原往来科目类别及余额方向不符，请先核对科目语义')
     customer=origin.customer
     if not customer or customer.tenant_id!=tenant or not customer.is_active:
         raise HTTPException(409,'原凭证缺少有效往来单位，不能只凭金额核销')

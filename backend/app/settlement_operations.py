@@ -77,6 +77,21 @@ def used(db,tenant,origin,line,exclude=None):
                     raise HTTPException(409,'原往来凭证已变化，需重新核对全部结算')
                 if voucher.status=='posted':posted+=money(r['amount'])
                 else:pending+=money(r['amount'])
+    # 旧账未标明来源的反向往来不能当作从未结算；保留明确的核对入口。
+    entries,vouchers=models.VoucherEntry,models.Voucher
+    opposite=entries.debit if line.credit else entries.credit
+    query=select(vouchers).join(entries,entries.voucher_id==vouchers.id).where(
+        vouchers.tenant_id==tenant,entries.tenant_id==tenant,vouchers.id!=origin.id,
+        vouchers.voucher_date>=origin.voucher_date,vouchers.status.in_(("draft","posted")),
+        entries.account_id==line.account_id,entries.sub_account==line.sub_account,opposite>0,
+        or_(vouchers.customer_id==origin.customer_id,vouchers.customer_id.is_(None)))
+    if exclude is not None:query=query.where(vouchers.id!=exclude)
+    for other in db.scalars(query).unique():
+        known=db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.tenant_id==tenant,
+            models.VoucherLink.source_id==other.id,models.VoucherLink.relation_type=="write_off",
+            models.VoucherLink.note.in_((NOTE,"智能收集整笔核销"))))
+        if not known:
+            raise HTTPException(409,'同往来明细已有未明确来源的反向记录，请先核对旧账人工结算和原凭证关系')
     return posted,pending
 
 

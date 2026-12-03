@@ -150,3 +150,14 @@ def test_explicit_reference_auto_upload_saves_partial_once(ledger):
     assert Decimal(result['settlements'][0]['remaining'])==65
     assert complete_upload(request,db,None)['existing']
     assert db.query(models.VoucherLink).count()==1
+
+
+def test_unlinked_legacy_manual_settlement_requires_reconciliation(ledger):
+    db,doc,origin,pay=prepare(ledger)
+    old=models.Voucher(tenant_id=1,voucher_no='旧人工付款',voucher_date=date(2026,11,5),status='posted',
+        customer_id=origin.customer_id,total_debit=20,total_credit=20)
+    old.entries=[models.VoucherEntry(tenant_id=1,line_no=1,account_id=origin.entries[0].account_id,debit=20),
+        models.VoucherEntry(tenant_id=1,line_no=2,account_id=db.query(models.Account).filter_by(code='1002').one().id,credit=20)]
+    db.add(old);db.flush()
+    with pytest.raises(HTTPException) as exc:build(db,[pay(1,'90')],origin.voucher_no,'分次付款')
+    assert '未明确来源' in exc.value.detail
