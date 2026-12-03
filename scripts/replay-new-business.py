@@ -47,9 +47,9 @@ ACCOUNTS_BY_CODE = {c: (name, category, direction) for c, name, category, direct
 DETAILS = {name for rows in SUB_ACCOUNTS.values() for name, _ in rows}
 DETAILS.update({"通讯费", "通信费", "手续费", "专用户", "邮电通讯费", "银行手续费", "利息收入", "应交增值税（进项税额）"})
 TERMS = {term for _, values in [*_SIGNALS, *_PURPOSES.values()] for term in values}
-TERMS.update("企业银行服务费 结息 通讯 通信 电信服务 月结账单 付款 充值 已付 已缴 预付 未付款 退款 红冲 退货 冲销 福利 招待 餐饮 娱乐 贷款 个人 失败 未成功 未完成 未到账 未入账 未扣款 已撤销 冲正 退回 待处理 处理中 仅供查询 已作废 回退 退汇 撤回 拒绝 FAILED PENDING".split())
+TERMS.update("投资 注册 资本金 缴税 退款 代发 金融 银行 转账汇款 报销 油费 加油费 车辆租赁费 服务器租赁费 金融服务 转账汇款 企业银行服务费 结息 通讯 通信 电信服务 月结账单 付款 充值 已付 已缴 预付 未付款 退款 红冲 退货 冲销 福利 招待 餐饮 娱乐 贷款 个人 失败 未成功 未完成 未到账 未入账 未扣款 已撤销 冲正 退回 待处理 处理中 仅供查询 已作废 回退 退汇 撤回 拒绝 FAILED PENDING".split())
 CATEGORIES = {
-    "billing_type": {"通信月结账单"}, "tax_display": {"星号"},
+    "billing_type": {"通信月结账单","车辆租赁","服务器租赁"}, "tax_display": {"星号","免税"},
     "bank_kind": {"企业银行收费", "活期结息"},
     "bank_service": {"企业银行服务费", "转账手续费", "活期结息"},
     "bank_account_type": {"基本户", "一般户", "专用户"},
@@ -57,12 +57,12 @@ CATEGORIES = {
     "transaction_status": {"成功", "交易成功", "已完成", "已入账", "已扣款", "已到账", "SUCCESS"},
     "settlement_status": {"已付款", "已付清", "未付款", "尚未付款"},
     "acceptance_status": {"合格", "验收合格", "全部验收合格"},
-    "attachment_type": {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库", "零售小票", "铁路电子客票", "航空行程单"},
+    "claim_approved": {"已通过"}, "attachment_type": {"费用报销单","银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库", "零售小票", "铁路电子客票", "航空行程单"},
     "is_red": {"true", "1", "yes", "是", "false", "0"},
-    "invoice_type": {"红字", "红字发票", "红票", "电子发票", "增值税专用发票", "增值税普通发票"},
+    "invoice_type": {"普通发票","红字", "红字发票", "红票", "电子发票", "增值税专用发票", "增值税普通发票"},
     "tax_type": {"企业所得税", "个人所得税", "印花税", "城市维护建设税", "教育费附加", "地方教育费附加"},
 }
-TYPES = {"invoice", "payment", "payment_proof", "acceptance", "tax_payment", "contract",
+TYPES = {"expense_claim","invoice", "payment", "payment_proof", "acceptance", "tax_payment", "contract",
          "retail_receipt", "order", "ticket", "unknown"}
 REASONS = ("业务日期", "日期", "期间", "付款", "购方", "身份", "往来", "摘要", "金额", "税额",
            "税务", "跨期", "规则", "重复", "归属", "报销", "验收", "冲突", "核对", "回单")
@@ -83,6 +83,7 @@ def shifted(value):
 class Mask:
     def __init__(self):
         self.aliases = defaultdict(dict)
+        self.banks = {}
 
     def alias(self, category, value):
         normalized = "".join(unicodedata.normalize("NFKC", str(value or "")).split()).upper()
@@ -90,16 +91,30 @@ class Mask:
             return ""
         namespace = self.aliases[category]
         index = namespace.setdefault(normalized, len(namespace) + 1)
-        return f"{category}{index:08d}"
+        if category == "AC":
+            return f"99000000{index:012d}"
+        alias = f"{category}{index:08d}"
+        if category == "单位":
+            banks = [v for k, v in self.banks.items() if normalized.startswith(k)]
+            if len(banks) == 1:
+                return banks[0] + "分行" + alias
+        return alias
 
     def detail(self, value):
+        if value in self.banks:
+            return self.banks[value]
         return value if value in DETAILS or not value else self.alias("明细", value)
 
     def value(self, key, raw):
         value = str(raw).strip() if raw is not None else ""
         if not value:
             return ""
-        if key in {"payer_name", "payee_name", "buyer_name", "seller_name", "merchant", "taxpayer_name"}:
+        if key in {"payer_bank", "payee_bank"}:
+            matched = [alias for name, alias in self.banks.items() if value.startswith(name)]
+            return matched[0] + "支行" if len(matched) == 1 else self.alias("分支机构", value)
+        if key == "claim_items":
+            return "|".join(str(money(part)) for part in value.split("|"))
+        if key in {"claimant_name", "payer_name", "payee_name", "buyer_name", "seller_name", "merchant", "taxpayer_name"}:
             return self.alias("单位", value)
         if key in {"taxpayer_id", "buyer_tax_id", "seller_tax_id", "payer_tax_id", "payee_tax_id"}:
             return self.alias("TAX", value)
@@ -142,6 +157,9 @@ class Mask:
 
 
 def build_master(data, mask):
+    mask.banks = {row["name"]: mask.alias("明细", row["name"]) + "银行"
+                  for row in data.get("sub_accounts", []) if row["account_code"] == "1002"
+                  and len(row["name"]) >= 4 and row["name"].endswith("银行")}
     original = data["company"]
     profile = models.CompanyInfo(industry=original.get("industry"), accounting_standard=original.get("accounting_standard"))
     standard = {"small": "小企业会计准则", "enterprise": "企业会计准则"}.get(_standard(profile), "其他")
@@ -243,7 +261,7 @@ def signature(lines):
     return sorted((code, "借" if debit else "贷") for code, _, debit, credit in lines if debit or credit)
 
 
-def replay(db, folder, docs, labels, reference):
+def load_masked(db, folder, docs, labels):
     ids = []
     for label in labels:
         values = docs[label]
@@ -256,16 +274,43 @@ def replay(db, folder, docs, labels, reference):
         db.add(source)
         db.flush()
         ids.append(source.id)
+    return ids
+
+
+def replay(db, folder, docs, labels, reference):
+    ids = load_masked(db, folder, docs, labels)
     result = complete_upload(DocumentSelection(document_ids=ids), db, None)
     status = result["status"]
     output = {"status": status}
     issues = list(result.get("issues", []))
+    children = result.get("items", [])
+    issues.extend(issue for item in children for issue in item.get("issues", []))
+    if children:
+        output["parts"] = dict(Counter(item["status"] for item in children))
+        output["saved_count"] = db.query(models.Voucher).count()
+        if output["saved_count"] != output["parts"].get("draft", 0):
+            raise RuntimeError("批次保存数量不一致")
+    if len(labels) > 1:
+        linked = db.query(IntakeDocument).filter(IntakeDocument.voucher_id.is_not(None)).all()
+        output["linked_documents"] = len(linked)
+        before = {d.id: d.voucher_id for d in linked}
+        if before:
+            count = db.query(models.Voucher).count()
+            complete_upload(DocumentSelection(document_ids=ids), db, None)
+            db.expire_all()
+            after = {d.id: d.voucher_id for d in db.query(IntakeDocument) if d.voucher_id}
+            if before != after or count != db.query(models.Voucher).count():
+                raise RuntimeError("批次重试改变归属或重复保存")
+            output["idempotent"] = True
     if status == "draft":
         voucher = db.get(models.Voucher, result["voucher_id"])
         if voucher.status != "draft" or len(voucher.attachments) != len(ids):
             raise RuntimeError("草稿状态或附件不符")
         lines = [(db.get(models.Account, r.account_id).code, r.sub_account or "", r.debit, r.credit)
                  for r in voucher.entries]
+    elif children:
+        # 部分已保存时，不能将已归属附件再次送入整组预填。
+        lines = []
     else:
         proposal = draft_proposal(db, ids, result.get("business_context", "未说明"), allow_model=False)
         issues.extend(proposal.get("missing", []))
@@ -288,10 +333,16 @@ def replay(db, folder, docs, labels, reference):
     }
     output["review_points"] = [reason for term, reason in checks.items() if any(term in msg for msg in issues)]
     if status == "draft":
-        output["review_points"] = (["暂估应付，核对结算、垫付及前期计提"]
-            if "暂估" in voucher.note else ["核对回单及银行账户明细"])
+        check = ("暂估应付，核对结算、垫付及前期计提" if "暂估" in voucher.note else
+                 "核对报销审批、收款人及原期计提" if "报销" in voucher.note else
+                 "核对租赁标的、所属期和费用化条件" if "租赁" in voucher.note else "核对回单及银行账户明细")
+        output["review_points"] = [check]
     elif not output["review_points"]:
         output["review_points"].append("核对分组及附件归属" if len(ids) > 1 else "核对单据类别及自动保存条件")
+    for phrase in ("申请人与实际收款人不一致", "核对租赁标的", "多笔扣费", "不同月", "汇总发票",
+                   "同一原件对应多组", "不抵扣", "补齐", "验收", "扣费回单", "跨期", "已归属"):
+        if any(phrase in msg for msg in issues):
+            output["review_points"].append(phrase)
     output["accounts"] = signature(lines)
     if reference is not None:
         output["history_accounts"] = signature(reference)
@@ -310,6 +361,34 @@ def replay(db, folder, docs, labels, reference):
     return output
 
 
+def supplements(engine, folder, docs, groups, rows):
+    from app.intake_router import UploadSelection
+    outcomes = []
+    for row in rows:
+        if row["mode"] != "historical_group" or row["status"] != "draft" or len(row["documents"]) < 2:
+            continue
+        labels = groups[row["group"]][0]
+        for last in labels:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN")
+                try:
+                    with Session(conn, join_transaction_mode="create_savepoint") as db:
+                        first = load_masked(db, folder, docs, [k for k in labels if k != last])
+                        before = complete_upload(UploadSelection(document_ids=first, include_related=True), db, None)
+                        more = load_masked(db, folder, docs, [last])
+                        result = complete_upload(UploadSelection(document_ids=more, include_related=True), db, None)
+                        count = db.query(models.Voucher).count()
+                        if count > 1:
+                            raise RuntimeError("补件导致同一业务重复制证")
+                        outcomes.append(dict(group=row["group"], withheld=last, first=before["status"],
+                                             after=result["status"], prior_link=bool(result.get("prior_voucher_ids")),
+                                             drafts=count, linked=db.query(IntakeDocument).filter(
+                                                 IntakeDocument.voucher_id.is_not(None)).count()))
+                finally:
+                    conn.rollback()
+    return outcomes
+
+
 def run(path):
     master, docs, current, attached, groups, count = collect(path)
     set_current_tenant(1)
@@ -319,6 +398,8 @@ def run(path):
     cases = [("current", [label], None, None) for label in current]
     cases.extend(("historical_single", [label], group, category) for label, group, category in attached)
     cases.extend(("historical_group", labels, group, None) for group, (labels, _) in groups.items())
+    if len(docs) <= 100:
+        cases.append(("mixed_batch", list(docs), None, None))
     with tempfile.TemporaryDirectory() as tmp, patch.object(attach_svc, "upload_root", return_value=Path(tmp)):
         for mode, labels, group, category in cases:
             row = dict(mode=mode, documents=labels, group=group, types=[docs[k]["document_type"] for k in labels])
@@ -339,6 +420,7 @@ def run(path):
                 finally:
                     conn.rollback()
             rows.append(row)
+        late = supplements(engine, Path(tmp), docs, groups, rows)
     engine.dispose()
     summary = {"unique_sources": len(docs), "history_vouchers": count, "history_groups": len(groups),
                "scan": Counter(x["scan"] for x in docs.values())}
@@ -353,6 +435,9 @@ def run(path):
                          "type_match": sum(bool(r.get("type_match")) for r in selected),
                          "comparable": sum("accounts_match" in r for r in selected),
                          **{k: sum(bool(r.get(k)) for r in selected) for k in metrics}}
+    mixed = next((r for r in rows if r["mode"] == "mixed_batch"), None)
+    if mixed:
+        summary["mixed_batch"] = {k: mixed[k] for k in ("parts", "linked_documents", "idempotent", "saved_count") if k in mixed}
     safe_index = {}
     for label, doc in docs.items():
         fields = doc["extracted_fields"]
@@ -362,7 +447,9 @@ def run(path):
             "categories": {k: v["value"] for k, v in fields.items()
                            if k in CATEGORIES or k in {"description", "item_summary"}},
         }
-    return {"summary": summary, "cases": rows, "sources": safe_index,
+    summary["supplements"] = dict(cases=len(late), completed=sum(r["after"] == "draft" for r in late),
+                                  prior=sum(r["prior_link"] for r in late))
+    return {"summary": summary, "supplements": late, "cases": rows, "sources": safe_index,
             "method": "独立空账套，历史仅供分组和对照。单张来自多附件凭证时不与整张凭证比对。预填与草稿均可参与比对。历史不是财务标准答案。"}
 
 
