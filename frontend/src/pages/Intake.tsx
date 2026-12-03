@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, Upload, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { http, Account } from '../api'
 import AuthorizationReview from '../components/AuthorizationReview'
 import SettlementOperationsReview from '../components/SettlementOperationsReview'
 import ExpenseSplitReview from '../components/ExpenseSplitReview'
+import RelationSuggestions from '../components/RelationSuggestions'
+import ManualGroupReview from '../components/ManualGroupReview'
 import SettlementGuide from '../components/SettlementGuide'
 
 interface CollectedDocument {
@@ -58,6 +60,13 @@ interface Candidate {
   recommended: boolean
 }
 
+type QueueRow = {
+  name: string
+  phase: '排队中' | '上传识别中' | '已收集' | '上传失败'
+  doc?: CollectedDocument
+  issue?: string
+}
+
 type UploadItem = {
   document_ids: number[]
   evidence?: string[]
@@ -68,9 +77,11 @@ type UploadItem = {
   | { status: 'draft'; voucher_id: number; existing: boolean; matched_rule?: {name:string} }
   | { status: 'prefill'; business_context: string; issues: string[] }
   | { status: 'review'; issues?: string[] }
+  | { status: 'related'; group_id: number; issues?: string[] }
+  | { status: 'attached'; voucher_id: number; issues?: string[] }
 )
 
-type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
+export type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
 
 interface Reconciliation {
   open_prefill?:boolean
@@ -121,13 +132,13 @@ const claimStatusLabel: Record<string, string> = {
   voucher_draft: '凭证待复核/过账', paid: '凭证已过账', voucher_missing: '关联凭证缺失',
 }
 
-const typeLabels: Record<string, string> = {
+const typeLabels: Record<string, string> = {journal_reference:'记账凭证副本',
   expense_split:'费用分割单', split_settlement:'分割结算确认单',
   claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
-const fieldLabels: Record<string, string> = {
+const fieldLabels: Record<string, string> = {reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
   tax_items:'缴款明细',tax_includes_late_fee:'回单含税收滞纳金',
   settlement_origin:'原往来凭证号',settlement_line:'原分录行号',settlement_kind:'结算方式',difference_type:'差额性质',
 
@@ -210,6 +221,11 @@ export default function Intake() {
   const [revision, setRevision] = useState(0)
   const [advanced, setAdvanced] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const [queue, setQueue] = useState<QueueRow[]>([])
+  const [manualReason,setManualReason] = useState('')
+  const [manualOpen, setManualOpen] = useState(false)
+  const currentIds = useRef<number[]>([])
   const uploadLock = useRef(false)
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
   const [failedFiles, setFailedFiles] = useState<string[]>([])
@@ -244,8 +260,19 @@ export default function Intake() {
         http.get<CollectedDocument[] | { items: CollectedDocument[] }>('/intake/documents'),
         http.get<IntakeBatch[]>('/intake/batches'),
       ])
-      setDocuments(Array.isArray(data) ? data : data.items)
-      const available = new Set((Array.isArray(data) ? data : data.items)
+      const rows = Array.isArray(data) ? data : data.items
+      // The main inbox returns the latest 100 only. A duplicate can be much older.
+      const missing = currentIds.current.filter(id => !rows.some(row => row.id === id))
+      const extra: CollectedDocument[] = []
+      for (let i=0; i<missing.length; i+=5) {
+        const requests = missing.slice(i,i+5).map(id => http.get<CollectedDocument>('/intake/documents/'+id))
+        for (const result of await Promise.allSettled(requests)) {
+          if (result.status === 'fulfilled') extra.push(result.value.data)
+        }
+      }
+      const all = [...extra, ...rows]
+      setDocuments(all)
+      const available = new Set(all
         .filter((document) => !document.voucher_id && !document.expense_claim_id)
         .map((document) => document.id))
       setSelectedIds((ids) => ids.filter((id) => available.has(id)))
@@ -275,9 +302,14 @@ export default function Intake() {
   const completeGroups = async (ids:number[], navigateSingle:boolean) => {
     const {data} = await http.post<UploadResult>('/intake/groups/complete-upload',
       {document_ids:ids, include_related:true}, {timeout:120000})
+    await displayResult(data, ids, navigateSingle)
+  }
+
+  const displayResult = async (data:UploadResult, ids:number[], navigateSingle:boolean) => {
     const items = 'items' in data ? data.items : [data]
-    setUploadItems(items)
-    const unresolved = [...new Set(items.flatMap(row => row.status === 'draft' ? [] : row.document_ids))]
+    const affected = new Set(items.flatMap(row=>row.document_ids))
+    setUploadItems(previous => [...items, ...previous.filter(row=>!row.document_ids.some(id=>affected.has(id)))])
+    const unresolved = [...new Set(items.flatMap(row => row.status === 'draft' || row.status === 'attached' ? [] : row.document_ids))]
     setSelectedIds(unresolved.filter(id => ids.includes(id)))
     setSelectedId(unresolved.find(id => ids.includes(id)) ?? ids[0])
     setBusinessContext('未说明')
@@ -302,17 +334,61 @@ export default function Intake() {
     setProcessing(true)
     setFailedFiles([])
     setUploadItems([])
+    currentIds.current = []
+    setSelectedIds([])
+    setQueue(files.map(file=>({name:file.name,phase:'排队中'})))
+    const updateRow = (index:number, patch:Partial<QueueRow>) =>
+      setQueue(rows=>rows.map((row,i)=>i===index ? {...row,...patch} : row))
     const docs: CollectedDocument[] = []
     const failed:string[] = []
     try {
-      for (const file of files) {
-        try { docs.push(await uploadFile(file)) }
-        catch { failed.push(file.name) }
+      let targetBatch = batchId
+      // Keep OCR requests bounded, but group only after the whole selection is accounted for.
+      for (let start=0; start<files.length;) {
+        const chunk = [files[start]]
+        let bytes = files[start].size
+        while (chunk.length<3 && start+chunk.length<files.length) {
+          const next = files[start+chunk.length]
+          if (bytes+next.size>12*1024*1024) break
+          chunk.push(next)
+          bytes += next.size
+        }
+        chunk.forEach((_,i)=>updateRow(start+i,{phase:'上传识别中'}))
+        const fail = (i:number, issue:string) => {
+          failed.push(chunk[i].name)
+          updateRow(start+i,{phase:'上传失败',issue})
+        }
+        try {
+          if (files.length===1) {
+            const doc = await uploadFile(chunk[0])
+            docs.push(doc)
+            updateRow(start,{phase:'已收集',doc})
+          } else {
+            const body = new FormData()
+            chunk.forEach(file=>body.append('files',file))
+            type Bulk = { batch_id:number; results:{index:number;document?:CollectedDocument;error?:string}[] }
+            const response = await http.post<Bulk>('/intake/documents/bulk',body,{
+              params:targetBatch===null ? undefined : {batch_id:targetBatch},timeout:210000,
+            })
+            targetBatch = response.data.batch_id
+            chunk.forEach((_,i)=>{
+              const result = response.data.results.find(r=>r.index===i)
+              if (!result?.document) return fail(i,result?.error || '未收到此份原件的识别结果，请重新核对')
+              docs.push(result.document)
+              updateRow(start+i,{phase:'已收集',doc:result.document})
+            })
+          }
+        } catch (e:any) {
+          const detail = e.response?.data?.detail
+          chunk.forEach((_,i)=>fail(i,typeof detail==='string' ? detail : '请检查文件格式、大小及网络后重试'))
+        }
+        start += chunk.length
       }
+      setBatchId(docs.some(d=>d.duplicate && d.batch_id!==targetBatch) ? null : targetBatch)
       setFailedFiles(failed)
       const ids = [...new Set(docs.map(d => d.id))]
-      if (!ids.length) return
-      if (docs.some(d => d.duplicate && batchId !== null && d.batch_id !== batchId)) setBatchId(null)
+      currentIds.current = ids
+      if (!ids.length) { await loadDocuments(); return }
       setSelectedIds(ids)
       setSelectedId(ids[0])
       if (failed.length) {
@@ -320,7 +396,7 @@ export default function Intake() {
         await loadDocuments()
         return
       }
-      await completeGroups(ids, true)
+      await completeGroups(ids, files.length === 1 && !docs[0].duplicate)
     } catch {
       await loadDocuments().catch(()=>undefined)
       message.warning('本次处理未完成，已成功收集的原件会保留，可勾选后重新匹配')
@@ -340,6 +416,9 @@ export default function Intake() {
     } finally { uploadLock.current = false; setProcessing(false) }
   }
 
+  const references = documents.filter(d=>d.voucher_id && !d.expense_claim_id)
+    .map(d=>({value:d.id,label:'凭证 #'+d.voucher_id+' · 原件 #'+d.id+' · '+d.original_name}))
+  const doneCount = queue.filter(row => row.doc || row.phase==='上传失败').length
   const activeBatch = batches.find((batch) => batch.id === batchId)
   const visibleDocuments = activeBatch
     ? documents.filter((document) => activeBatch.document_ids.includes(document.id))
@@ -355,6 +434,8 @@ export default function Intake() {
       await loadDocuments()
       setUploadItems([])
       setFailedFiles([])
+      currentIds.current = []
+      setQueue([])
       setBatchId(data.id)
       setSelectedId(null)
       setSelectedIds([])
@@ -590,27 +671,39 @@ export default function Intake() {
       <Card>
         <Typography.Paragraph type="secondary">可同时上传多笔业务。系统按组生成待复核草稿，缺件时直接补传即可重新匹配此前未归属的原件，已保存的草稿不会重复创建。</Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
-          <Select style={{ minWidth: 260 }} value={batchId ?? 'all'}
-            onChange={(value) => { setUploadItems([]); setFailedFiles([]); setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
+          <Select disabled={processing || batchBusy} style={{ minWidth: 260 }} value={batchId ?? 'all'}
+            onChange={(value) => { currentIds.current=[]; setQueue([]); setUploadItems([]); setFailedFiles([]); setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
             options={[{ value: 'all', label: '全部文件（含旧资料）' }, ...batches.map((batch) => ({
               value: batch.id,
               label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
             }))]} />
-          <Button onClick={() => void createNewBatch()} loading={batchBusy}>新建收集批次</Button>
-          {activeBatch?.status === 'open' && <Button onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
+          <Button disabled={processing} onClick={() => void createNewBatch()} loading={batchBusy}>新建收集批次</Button>
+          {activeBatch?.status === 'open' && <Button disabled={processing} onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
         </Space>
         {activeBatch && <div style={{ maxWidth: 520, marginBottom: 16 }}>
           <Typography.Text>批次 #{activeBatch.id}：已归属 {activeBatch.assigned} / {activeBatch.total}，待核对 {activeBatch.needs_review}</Typography.Text>
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
         </div>}
         <Space wrap>
-          <Upload disabled={processing || activeBatch?.status === 'finished'} multiple showUploadList={false} accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
-            beforeUpload={(file, files) => {
-              if (file.uid === files[0]?.uid) void processUploads(files)
-              return Upload.LIST_IGNORE
-            }}>
-            <Button type="primary" icon={<InboxOutlined />} loading={processing} disabled={processing || activeBatch?.status === 'finished'}>上传附件并生成待复核草稿</Button>
-          </Upload>
+          <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
+            disabled={processing || batchBusy || activeBatch?.status === 'finished'}
+            onChange={event=>{
+              const files = Array.from(event.currentTarget.files ?? [])
+              event.currentTarget.value = ''
+              void processUploads(files)
+            }}/>
+          <div onDragOver={event=>event.preventDefault()} onDrop={event=>{
+            event.preventDefault()
+            if (!processing && !batchBusy && activeBatch?.status !== 'finished')
+              void processUploads(Array.from(event.dataTransfer.files))
+          }}>
+            <Button type="primary" icon={<InboxOutlined />} loading={processing} onClick={()=>picker.current?.click()}
+              disabled={processing || batchBusy || activeBatch?.status === 'finished'}>上传附件并生成待复核草稿</Button>
+            <Typography.Text type="secondary"> 可多选或拖放至此，最多 100 份</Typography.Text>
+          </div>
+          <Button disabled={processing || !selectedIds.length || selectedIds.length>100}
+            onClick={()=>{setManualReason('经核对原件属于同一笔业务');setManualOpen(true)}}>手动关联所选原件（{selectedIds.length} 份）</Button>
+          {!!selectedIds.length && <Button disabled={processing} onClick={()=>setSelectedIds([])}>清空勾选</Button>}
           {!!selectedIds.length && <Button disabled={processing} onClick={() => void retrySelection()}>
             重新匹配并生成草稿（{selectedIds.length} 份）
           </Button>}
@@ -620,16 +713,54 @@ export default function Intake() {
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
-      <SettlementGuide />
+      <RelationSuggestions ids={selectedIds} revision={revision} disabled={processing} choose={async (ids,reason)=>{
+        currentIds.current=ids; setBatchId(null); setSelectedIds(ids); setSelectedId(ids[0]);
+        setManualReason(reason); await loadDocuments(); setManualOpen(true)
+      }}/>
+      {manualOpen && <ManualGroupReview key={selectedIds.join(',')} ids={selectedIds} references={references} initialReason={manualReason}
+        names={selectedIds.map(id=>documents.find(d=>d.id===id)?.original_name || '原件 #'+id)}
+        close={()=>setManualOpen(false)}
+        complete={async (data:UploadResult)=>{
+          setManualOpen(false)
+          setProcessing(true)
+          uploadLock.current=true
+          try { await displayResult(data, selectedIds, false) }
+          catch { message.warning('关联结果已返回，刷新原件失败，请刷新后核对。') }
+          finally { setProcessing(false); uploadLock.current=false }
+        }}/>}
+      {!!queue.length && <Card size="small" title={`本次上传 · 已处理 ${doneCount} / ${queue.length} 份`}>
+        <Progress percent={Math.floor(doneCount/queue.length*100)} status={failedFiles.length?'exception':processing?'active':'normal'} />
+        <div role="status">{processing && doneCount<queue.length ? '分批识别中，每次请求返回后更新该批结果…' :
+          processing && doneCount===queue.length && !failedFiles.length ? '正在核对原件、归组和生成草稿…' :
+          `已收集 ${queue.filter(row=>row.doc).length} 份，去重后 ${new Set(queue.flatMap(row=>row.doc?[row.doc.id]:[])).size} 份原件`}</div>
+        <div style={{maxHeight:260,overflowY:'auto'}}>
+          {queue.map((row,index)=>{
+            const doc = row.doc
+            const group = doc && uploadItems.find(item=>item.document_ids.includes(doc.id))
+            return <div key={index} style={{paddingBlock:4,overflowWrap:'anywhere'}}>
+              <Tag color={row.issue?'red':doc?'green':'blue'}>{row.phase}</Tag>{index+1}. {row.name}
+              {doc && <> · #{doc.id} {typeLabels[doc.document_type] || '类型待确认'}
+                {doc.duplicate && <Tag color="orange">复用相同原件</Tag>}
+                {group && <Tag>{group.status==='draft'?'草稿 #'+group.voucher_id:group.status==='attached'?'已补件':group.status==='related'?'已关联待补证':'需核对'}</Tag>}
+                {visibleDocuments.some(d=>d.id===doc.id) && <Button type="link" size="small" disabled={processing}
+                  onClick={()=>{ setSelectedId(doc.id); document.getElementById('intake-review')?.scrollIntoView() }}>查看识别</Button>}
+              </>}
+              {row.issue && <Typography.Text type="danger"> · {row.issue}</Typography.Text>}
+            </div>
+          })}
+        </div>
+      </Card>}
       {!!failedFiles.length && <Alert type="warning" showIcon message="上传不完整，本次暂未自动制证"
         description={`未收集：${failedFiles.join('、')}。请重新选择整组文件上传，系统会复用已收集的原件。`} />}
-      {!!uploadItems.length && <Card title={`本次处理 · 待复核草稿 ${uploadItems.filter(i=>i.status==='draft').length} 组 · 需核对 ${uploadItems.filter(i=>i.status!=='draft').length} 组`}>
+      {!!uploadItems.length && <Card title={`本次处理 · 待复核草稿 ${uploadItems.filter(i=>i.status==='draft').length} 组 · 已补件 ${uploadItems.filter(i=>i.status==='attached').length} 组 · 需核对 ${uploadItems.filter(i=>i.status!=='draft' && i.status!=='attached').length} 组`}>
         <List size="small" pagination={{pageSize:6, hideOnSinglePage:true}} dataSource={uploadItems}
           renderItem={item => <List.Item><Space direction="vertical" size={4}>
             <Space wrap>
-              <Tag color={item.status==='draft'?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):'需核对'}</Tag>
+              <Tag color={item.status==='draft'||item.status==='attached'?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):
+                item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:'需核对'}</Tag>
+              {item.status==='attached' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">核对凭证 #{item.voucher_id}</Button>}
               <span>{item.document_ids.map(id => documents.find(d=>d.id===id)?.original_name || '原件 #'+id).join('、')}</span>
-              {item.status==='draft' && <Button size="small" onClick={()=>navigate('/vouchers/'+item.voucher_id)}>复核草稿 #{item.voucher_id}</Button>}
+              {item.status==='draft' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">复核草稿 #{item.voucher_id}</Button>}
               {item.prior_voucher_ids?.map(id=><Button key={id} size="small" onClick={()=>navigate('/vouchers/'+id)}>核对原凭证 #{id}</Button>)}
               {item.status==='review' && claimFor(item) && <Button size="small" disabled={applying}
                 onClick={()=>{const claim=claimFor(item); if(claim) applyMatches([claim])}}>确认补到报销单</Button>}
@@ -641,12 +772,13 @@ export default function Intake() {
             {item.next_step && <Typography.Text strong>{item.next_step}</Typography.Text>}
           </Space></List.Item>} />
       </Card>}
-      <Row gutter={[16, 16]}>
+      <SettlementGuide />
+      <Row id="intake-review" gutter={[16, 16]}>
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
           <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
             renderItem={(item) => (
               <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
-                {!item.voucher_id && !item.expense_claim_id && <Checkbox checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
+                {!item.voucher_id && !item.expense_claim_id && <Checkbox disabled={processing} aria-label={'选择原件 '+item.original_name} checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
                 <List.Item.Meta title={item.original_name} description={
                   <Space size={8}>
