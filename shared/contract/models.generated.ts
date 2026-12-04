@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 199 个类型。
+ * 共 229 个类型。
  */
 /* eslint-disable */
 
@@ -65,6 +65,30 @@ export interface AccountUpdate {
   category?: string | null
   direction?: string | null
   is_active?: boolean | null
+}
+
+export interface Acquisition {
+  source_ref: string
+  complete?: boolean
+  key: string
+  kind: 'non_common' | 'common'
+  acquisition_on: string
+  ownership_after: number | string
+  consideration: number | string
+  identifiable_assets_fair_value: number | string
+  liabilities_fair_value: number | string
+  deferred_tax_assets: number | string
+  deferred_tax_liabilities: number | string
+  tax_reviewed?: boolean
+  bargain_reassessment_complete?: boolean
+  previous_interest_fair_value?: number | string
+  previous_interest_carrying?: number | string
+  previous_reclassifiable_oci?: number | string
+  previous_interest_measurement_reviewed?: boolean
+  ultimate_controller_book_net_assets?: number | string | null
+  common_control_not_temporary?: boolean
+  available_capital_reserve?: number | string | null
+  comparative_restatement_reviewed?: boolean
 }
 
 /** 某业务类型当前启用的流程;exists 为 false 时其余字段为空。 */
@@ -223,6 +247,17 @@ export interface BatchCreate {
   idempotency_key?: string | null
 }
 
+export interface Cash {
+  basis: string
+  complete?: boolean
+  opening: number | string
+  closing: number | string
+  fx: number | string
+  excluded_money: number | string
+  other_equivalents: number | string
+  lines?: app__sector_statements__CashLine[]
+}
+
 export interface CashElimination {
   source_ref: string
   complete?: boolean
@@ -234,12 +269,6 @@ export interface CashEliminationLine {
   entity_id: string
   item: string
   adjustment: number | string
-}
-
-export interface CashLine {
-  item: string
-  amount: number | string
-  source_ref: string
 }
 
 export interface CashPeriod {
@@ -314,6 +343,46 @@ export interface CompanyUpdate {
   large_voucher_threshold?: number | string
 }
 
+export interface ComplexCashPeriod {
+  source_ref: string
+  complete?: boolean
+  entities: EntityCash[]
+  eliminations?: CashElimination[]
+  excluded_money: number | string
+  non_money_equivalents: number | string
+  internal_flows_complete?: boolean
+  currency: string
+}
+
+export interface ComplexConsolidationIn {
+  year: number
+  reporting_currency?: string
+  policy_id?: string
+  parent_id?: string | null
+  scope_complete?: boolean
+  entities?: GroupEntity[]
+  ownership?: Ownership[]
+  translations?: FXTranslation[]
+  eliminations?: Elimination[]
+  acquisitions?: Acquisition[]
+  disposals?: Disposal[]
+}
+
+export interface ComplexStatementsIn {
+  current: ComplexConsolidationIn
+  comparative?: ComplexConsolidationIn | null
+  bridges?: PeriodBridge[]
+  departed_results?: DepartedResults[]
+  cash_current?: ComplexCashPeriod | null
+  cash_comparative?: ComplexCashPeriod | null
+  equity_current?: EquityPeriod | null
+  equity_comparative?: EquityPeriod | null
+  profit_current?: ProfitFacts | null
+  profit_comparative?: ProfitFacts | null
+  nonfinancial_group?: boolean
+  listing_status?: 'unspecified' | 'cross_listed' | 'domestic_listed' | 'nonlisted' | 'early_adopter'
+}
+
 export interface ConsolidationIn {
   parent_id: string
   entities: Entity[]
@@ -386,6 +455,24 @@ export interface Control {
 
 export interface CreatedOut {
   id: number
+}
+
+export interface CreditLoss {
+  basis?: string
+  complete?: boolean
+  stages?: CreditStage[]
+  opening?: number | string | null
+  provision?: number | string | null
+  other_change?: number | string | null
+  writeoffs?: number | string | null
+  recoveries?: number | string | null
+  closing?: number | string | null
+}
+
+export interface CreditStage {
+  stage: 1 | 2 | 3
+  gross?: number | string | null
+  allowance?: number | string | null
 }
 
 export interface CustomerBrief {
@@ -491,6 +578,46 @@ export interface DataImportOut {
   vouchers: number
   attachments: number
   links: number
+  reporting_workspaces: number
+}
+
+export interface DecisionIn {
+  expected_revision: number
+  fingerprint: string
+  decision: 'submit' | 'accept' | 'reject' | 'refresh'
+  basis: string
+}
+
+export interface DepartedResults {
+  source_ref: string
+  complete?: boolean
+  entity_id: string
+  period_from: string
+  period_to: string
+  net_profit: number | string
+  internal_returns_eliminated?: boolean
+  lines?: TrialLine[]
+}
+
+export interface Disposal {
+  source_ref: string
+  complete?: boolean
+  key: string
+  disposal_on: string
+  kind: 'loss_of_control' | 'retained_control'
+  prior_interest: number | string
+  disposed_interest: number | string
+  proceeds: number | string
+  net_assets_excluding_goodwill: number | string
+  goodwill: number | string
+  retained_interest_fair_value: number | string
+  retained_interest_carrying: number | string
+  reclassifiable_oci_to_profit: number | string
+  control_conclusion_reviewed?: boolean
+  valuation_reviewed?: boolean
+  oci_treatment_reviewed?: boolean
+  is_bundled_transaction?: boolean
+  bundle_accounting_reviewed?: boolean
 }
 
 export interface DocumentPreviewIn {
@@ -505,17 +632,6 @@ export interface DocumentSelection {
 export interface DraftSelection {
   document_ids: number[]
   voucher: VoucherCreate
-}
-
-export interface EPS {
-  source_ref: string
-  complete?: boolean
-  applicable: boolean
-  ordinary_weighted_shares?: number | string | null
-  preferred_dividends?: number | string | null
-  potential_dilution?: boolean | null
-  diluted_weighted_shares?: number | string | null
-  dilution_profit_adjustment?: number | string | null
 }
 
 export interface Elimination {
@@ -605,7 +721,7 @@ export interface EntityCash {
   opening: number | string
   closing: number | string
   fx: number | string
-  lines?: CashLine[]
+  lines?: app__consolidated_statements__CashLine[]
 }
 
 /** 凭证分录。允许负数金额(红字冲销):一行仍只填借方或贷方。 */
@@ -628,6 +744,21 @@ export interface EntryOut {
   sub_account_id: number | null
   debit: string
   credit: string
+}
+
+export interface Equity {
+  basis: string
+  complete?: boolean
+  opening: Record<string, number | string>
+  changes?: EquityChange[]
+  other_equity_split?: Record<string, number | string>
+}
+
+export interface EquityChange {
+  basis: string
+  complete?: boolean
+  kind: 'net_profit' | 'oci' | 'capital' | 'distribution' | 'reserve' | 'transfer' | 'policy_change' | 'prior_error' | 'other'
+  cells: Record<string, number | string>
 }
 
 export interface EquityMovement {
@@ -765,6 +896,33 @@ export interface ExpenseMetaOut {
   status: Record<string, string>
 }
 
+export interface FXLine {
+  account_name: string
+  category: 'asset' | 'liability' | 'equity' | 'profit' | 'cost'
+  closing: number | string
+  movement?: number | string
+  basis: 'closing' | 'historical' | 'transaction' | 'average' | 'retained'
+  rate?: number | string | null
+  source_ref: string
+  retained_opening_local?: number | string | null
+  retained_opening_translated?: number | string | null
+  retained_changes?: RetainedChange[]
+}
+
+export interface FXTranslation {
+  source_ref: string
+  complete?: boolean
+  entity_id: string
+  source_currency: string
+  target_currency: string
+  closing_rate: number | string
+  average_rate_representative?: boolean
+  cta_tax_effect: number | string
+  tax_treatment_reviewed?: boolean
+  tax_effect_already_in_trial?: boolean
+  lines: FXLine[]
+}
+
 export interface FactIn {
   key: string
   value?: unknown
@@ -798,6 +956,21 @@ export interface FinanceOut {
   debt_ratio: number
   gross_margin: number
   net_margin: number
+}
+
+export interface GroupEntity {
+  source_ref: string
+  complete?: boolean
+  entity_id: string
+  name: string
+  year: number
+  currency: string
+  policy_id: string
+  standard?: string
+  control?: Control | null
+  balances: TrialLine[]
+  profit_excludes_closing_and_internal_returns?: boolean
+  oci_excludes_internal_returns?: boolean
 }
 
 export interface HealthOut {
@@ -839,6 +1012,36 @@ export interface InstanceSubmit {
   applicant_employee_id?: number | null
 }
 
+export interface InsuranceGroup {
+  basis?: string
+  complete?: boolean
+  group_id?: string
+  portfolio?: string
+  kind?: 'issued' | 'reinsurance' | null
+  method?: 'GMM' | 'PAA' | null
+  fulfilment_future?: number | string | null
+  risk_adjustment?: number | string | null
+  incurred_claims?: number | string | null
+  reported_liability?: number | string | null
+  csm_opening?: number | string | null
+  csm_new?: number | string | null
+  csm_interest?: number | string | null
+  csm_future_change?: number | string | null
+  csm_fx?: number | string | null
+  csm_release?: number | string | null
+  csm_closing?: number | string | null
+  loss_opening?: number | string | null
+  loss_added?: number | string | null
+  loss_released?: number | string | null
+  loss_closing?: number | string | null
+  paa_remaining_liability?: number | string | null
+  coverage_months?: number | null
+  paa_approximation_basis?: string
+  underlying_group?: string | null
+  ceded_share?: number | string | null
+  loss_recovery?: number | string | null
+}
+
 export interface LedgerGroupOut {
   title: string
   code: string
@@ -872,6 +1075,14 @@ export interface LedgerTypesOut {
   qty_amount: string
   cash_journal: string
   bank_journal: string
+}
+
+export interface LineFact {
+  basis: string
+  complete?: boolean
+  item: string
+  value?: number | string | null
+  status?: 'confirmed' | 'not_applicable'
 }
 
 export interface LinkedVoucher {
@@ -980,12 +1191,20 @@ export interface MoneyOut {
   total: number
 }
 
-export interface OCI {
+export interface NoteEvidence {
+  rule_id: string
   source_ref: string
+  narrative?: string
+  rows?: Record<string, unknown>[]
   complete?: boolean
-  parent_nonreclassifiable?: Record<string, number | string>
-  parent_reclassifiable?: Record<string, number | string>
-  minority: number | string
+}
+
+export interface NotesInput {
+  year: number
+  listing_status?: 'unspecified' | 'nonlisted' | 'domestic_listed' | 'cross_listed' | 'early_adopter'
+  consolidated?: boolean
+  scope_complete?: boolean
+  evidence?: NoteEvidence[]
 }
 
 export interface OfficialReportsOut {
@@ -1033,8 +1252,61 @@ export interface OrgUnitUpdate {
   note?: string | null
 }
 
+export interface Ownership {
+  source_ref: string
+  complete?: boolean
+  owner_id: string
+  child_id: string
+  share: number | string
+  investment_account: string
+  investment_carrying: number | string
+  recognized_goodwill?: number | string
+  measurement_adjusted?: boolean
+}
+
 export interface PackSwitchIn {
   disabled: boolean
+}
+
+export interface PeriodBridge {
+  source_ref: string
+  complete?: boolean
+  event_key: string
+  kind: 'acquisition' | 'disposal'
+  entity_id: string
+  owner_id: string
+  period_from: string
+  period_to: string
+  adjusted_trial_source_ref: string
+  opening_net_assets: number | string
+  change_to_event: number | string
+  event_net_assets: number | string
+  change_after_event?: number | string | null
+  ending_net_assets?: number | string | null
+  asset_change_after_event?: number | string | null
+  liability_change_after_event?: number | string | null
+  deferred_tax_asset_change?: number | string | null
+  deferred_tax_liability_change?: number | string | null
+  cash_at_change: number | string
+  goodwill_impairment?: number | string
+  adjustments_source_ref: string
+  gain_account?: string
+  other_gain_in_same_account?: number | string
+  comparative_restatement_source_ref?: string
+}
+
+export interface PeriodEvidence {
+  basis: string
+  complete?: boolean
+  line_facts?: LineFact[]
+  cash?: Cash | null
+  equity?: Equity | null
+  oci?: app__sector_statements__OCI | null
+  eps?: app__sector_statements__EPS | null
+  risks?: Risk[]
+  credit_loss?: CreditLoss | null
+  insurance_groups?: InsuranceGroup[]
+  insurance_scope_complete?: boolean
 }
 
 export interface PermissionActionOut {
@@ -1099,8 +1371,8 @@ export interface ProfitFacts {
   complete?: boolean
   discontinued_profit: number | string
   line_details?: Record<string, number | string>
-  oci?: OCI | null
-  eps?: EPS | null
+  oci?: app__consolidated_statements__OCI | null
+  eps?: app__consolidated_statements__EPS | null
 }
 
 export interface ProposalSelection {
@@ -1155,6 +1427,13 @@ export interface ResetPwIn {
   new_password: string
 }
 
+export interface RetainedChange {
+  source_ref: string
+  complete?: boolean
+  local_change: number | string
+  transaction_rate: number | string
+}
+
 export interface ReversalConfirmation {
   preview_token: string
   confirmed_full_reversal: boolean
@@ -1166,6 +1445,14 @@ export interface ReviewIn {
   responsibility: string
   evidence: string
   listing_status?: 'unspecified' | 'nonlisted' | 'domestic_listed' | 'cross_listed' | 'early_adopter'
+  notes_workspace_id?: number | null
+}
+
+export interface Risk {
+  basis: string
+  complete?: boolean
+  key: 'credit' | 'liquidity' | 'market' | 'fair_value' | 'impairment'
+  conclusion: string
 }
 
 export interface RoleIn {
@@ -1199,6 +1486,13 @@ export interface SealMeta {
 export interface SealUpdateOut {
   configured: boolean
   kind: string
+}
+
+export interface SectorStatementsIn {
+  year: number
+  sector?: 'bank' | 'securities' | 'insurance' | null
+  current: PeriodEvidence
+  comparative: PeriodEvidence
 }
 
 export interface ServiceSchedule {
@@ -1761,4 +2055,73 @@ export interface WorkflowMetaOut {
   approver_types: Record<string, string>
   biz_types: Record<string, string>
   status: Record<string, string>
+}
+
+export interface WorkspaceIn {
+  title: string
+  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements'
+  year: number
+  payload: Record<string, unknown>
+  synthetic?: boolean
+}
+
+export interface WorkspaceUpdate {
+  title: string
+  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements'
+  year: number
+  payload: Record<string, unknown>
+  synthetic?: boolean
+  expected_revision: number
+}
+
+export interface app__consolidated_statements__CashLine {
+  item: string
+  amount: number | string
+  source_ref: string
+}
+
+export interface app__consolidated_statements__EPS {
+  source_ref: string
+  complete?: boolean
+  applicable: boolean
+  ordinary_weighted_shares?: number | string | null
+  preferred_dividends?: number | string | null
+  potential_dilution?: boolean | null
+  diluted_weighted_shares?: number | string | null
+  dilution_profit_adjustment?: number | string | null
+}
+
+export interface app__consolidated_statements__OCI {
+  source_ref: string
+  complete?: boolean
+  parent_nonreclassifiable?: Record<string, number | string>
+  parent_reclassifiable?: Record<string, number | string>
+  minority: number | string
+}
+
+export interface app__sector_statements__CashLine {
+  basis: string
+  complete?: boolean
+  item: string
+  amount: number | string
+}
+
+export interface app__sector_statements__EPS {
+  basis: string
+  complete?: boolean
+  applicable: boolean
+  ordinary_weighted_shares?: number | string | null
+  preferred_dividends?: number | string | null
+  dilution_applicable?: boolean | null
+  diluted_weighted_shares?: number | string | null
+  dilution_profit_adjustment?: number | string | null
+}
+
+export interface app__sector_statements__OCI {
+  basis: string
+  complete?: boolean
+  nonreclassifiable: number | string
+  reclassifiable: number | string
+  tax_effect: number | string
+  reclassification: number | string
 }

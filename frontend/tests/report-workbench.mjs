@@ -9,11 +9,22 @@ let browser,page
 try{
  await server.listen();browser=await chromium.launch({channel:'chrome',headless:true});page=await browser.newPage();page.setDefaultTimeout(12000)
  const errors=[],writes=[];page.on('pageerror',e=>errors.push(e.message));let review
+ let workspace
+ const workspaceResult={pending:[{title:'应收账款',reason:'须核实资料'}],errors:[],notes:[{id:'receivables',title:'应收账款明细',status:'pending',required:true,trigger_reason:'存在已过账应收账款',source:{title:'准则依据',url:'https://kjs.mof.gov.cn/'},missing:[],subledger_rows:[{name:'应收账款',sub_account:'合成客户',opening:'99999999999999.99',debit:'0.02',credit:'0.01',closing:'100000000000000.00',sources:[{entry_id:1,voucher_id:1,voucher_no:'SAMPLE-1'}]}]}]}
  let company={id:1,name:'合成企业',accountant:'历史主管',accountant_employee_id:null,large_voucher_threshold:'0'}
  await page.route('**/api/**',async route=>{
   const path=new URL(route.request().url()).pathname;let data={}
   if(['POST','PUT'].includes(route.request().method()))writes.push({path,body:route.request().postDataJSON()})
   if(path==='/api/reports/package')data={fingerprint:'a'.repeat(64),can_submit:true,blockers:[],sections:[{key:'notes',title:'合成附注章节',basis:'准则第30号',source_url:'https://kjs.mof.gov.cn/',status:'confirmed',facts:[]}],reviews:review?[{id:1,...review,actor_name:'制表人',current:true}]:[]}
+  if(path==='/api/reports/package'&&new URL(route.request().url()).searchParams.get('notes_workspace_id')==='10')data.notes_source={id:10,title:workspace.title,revision:workspace.revision}
+  if(path==='/api/reports/workspaces'){
+   if(route.request().method()==='POST'){workspace={...route.request().postDataJSON(),id:10,revision:1,status:'draft',status_label:'草稿',kind_label:'法定附注',stale:false,ready:false,fingerprint:'b'.repeat(64),events:[],result:workspaceResult};data=workspace}
+   else data=workspace?[workspace]:[]
+  }
+  if(path==='/api/reports/workspaces/10'){
+   if(route.request().method()==='PUT')workspace={...workspace,...route.request().postDataJSON(),revision:workspace.revision+1}
+   data=workspace
+  }
   if(path==='/api/reports/package/reviews'){review=route.request().postDataJSON();data=review}
   if(path==='/api/reports/sector')data={pending:[{item:'现金流',reason:'缺少用途证据'}],sheets:[{title:'资产负债表',rows:[{item:'发放贷款及垫款',current:'100',previous:null,formula:'净额',source_accounts:['贷款'] }]}]}
   if(path==='/api/reports/consolidation/preview')data={errors:[],pending:['须核实控制范围'],rows:[{category:'asset',account_name:'银行存款',closing:'2200',movement:'0',sources:[{entity_id:'P',source_ref:'TB-P'}]}]}
@@ -27,12 +38,26 @@ try{
  })
  await page.route('**/fixture*',r=>r.fulfill({contentType:'text/html',body:'<div id="entry"></div><script type="module" src="/workbench.jsx"></script>'}))
  const url=server.resolvedUrls.local[0]+'fixture';await page.goto(url)
+ await page.getByRole('button',{name:'按企业信息新建底稿',exact:true}).click()
+ await page.getByText('底稿已保存，可随时重新打开',{exact:true}).waitFor()
+ await page.getByRole('button',{name:/应收账款明细/}).click()
+ await page.getByRole('button',{name:'从账内明细预填调节表',exact:true}).click()
+ assert.equal(await page.getByRole('textbox',{name:'应收账款明细changes0',exact:true}).inputValue(),'0.010000')
+ assert.equal(await page.getByRole('textbox',{name:'应收账款明细closing0',exact:true}).inputValue(),'100000000000000.00')
+ await page.getByRole('button',{name:'保存修订并重新核验',exact:true}).click()
+ await page.getByText('修订已保存，旧签收不再适用于新修订',{exact:true}).waitFor()
+ assert.equal(workspace.payload.evidence[0].complete,false)
+ assert.equal(workspace.payload.evidence[0].rows[0].changes,'0.010000')
+ await page.getByRole('button',{name:'将已保存附注纳入核验包',exact:true}).click()
+ await page.getByText('本核验包采用：2026年法定附注模板 · 修订2',{exact:true}).waitFor()
  await page.getByRole('button',{name:/合成附注章节/}).waitFor()
  const basis=page.getByRole('textbox',{name:'核验结论依据',exact:true});await basis.fill('合成完整证据与台账核验')
  assert.equal(await basis.inputValue(),'合成完整证据与台账核验')
  await page.getByRole('button',{name:'保存核验记录',exact:true}).click()
  await page.getByText('当前快照的人工核验记录已保存',{exact:true}).waitFor()
- assert.equal(writes[0].body.decision,'submit');assert.equal(writes[0].body.fingerprint,'a'.repeat(64))
+ const reviewWrite=writes.find(item=>item.path==='/api/reports/package/reviews')
+ assert.equal(reviewWrite.body.decision,'submit');assert.equal(reviewWrite.body.fingerprint,'a'.repeat(64))
+ assert.equal(reviewWrite.body.notes_workspace_id,10)
  await page.getByRole('tab',{name:'金融保险专用核对',exact:true}).click();await page.getByRole('button',{name:'读取本企业专用核对表',exact:true}).click()
  await page.getByText('发放贷款及垫款',{exact:true}).waitFor();await page.getByText('待核对',{exact:true}).waitFor()
  await page.getByRole('tab',{name:'合并范围与抵销底稿',exact:true}).click()
@@ -51,6 +76,6 @@ try{
  await page.getByText('人员与审批已保存',{exact:true}).waitFor()
  assert.equal(company.accountant_employee_id,12);assert.equal(company.accountant,'合成主管')
  assert.deepEqual(errors,[])
- console.log('Passed report review UI, sector pending evidence, consolidation trial/statements import and supervisor employee association')
+ console.log('Passed saved workspace, exact ledger prefill, report review, sector evidence, consolidation and supervisor association')
 }catch(error){console.error('Synthetic UI diagnostics',await page?.locator('body').innerText());throw error}
 finally{await browser?.close();await server.close()}

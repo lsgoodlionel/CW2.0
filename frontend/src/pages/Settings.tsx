@@ -313,7 +313,8 @@ function DataBackup() {
         try {
           const r = await http.post('/data/import', fd, { timeout: 10 * 60 * 1000 })
           message.success(
-            `导入成功:科目 ${r.data.accounts}、凭证 ${r.data.vouchers}、附件 ${r.data.attachments}`,
+            `导入成功:科目 ${r.data.accounts}、凭证 ${r.data.vouchers}、附件 ${r.data.attachments}`+
+              (r.data.reporting_workspaces?`、财务底稿 ${r.data.reporting_workspaces}（恢复后需重新计算与复核）`:''),
           )
           // 整站恢复会按备份重建账号,原登录令牌随之失效:直接探测(绕过 401 拦截器的"登录已过期"提示)
           const me = await axios.get('/api/auth/me', {

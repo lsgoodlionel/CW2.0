@@ -1,6 +1,7 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useState,useRef} from 'react'
 import {Alert,Button,Card,Collapse,Input,List,Select,Space,Table,Tag,Tabs,Upload,message} from 'antd'
 import {http} from '../api'
+import SavedReportWorkspaces from './SavedReportWorkspaces'
 
 function failure(error:any){return typeof error.response?.data?.detail==='string'?error.response.data.detail:'操作未完成，请检查年度、企业信息和输入资料'}
 async function download(path:string,filename:string,params:any,body?:any){
@@ -13,21 +14,27 @@ export default function ReportWorkbench({year,listingStatus='unspecified'}:{year
  const [sector,setSector]=useState<any>();const [sectorError,setSectorError]=useState('')
  const [consolidated,setConsolidated]=useState<any>();const [input,setInput]=useState<any>()
  const [statements,setStatements]=useState<any>();const [statementsInput,setStatementsInput]=useState<any>()
- const params={year,listing_status:listingStatus}
- async function load(){try{setData((await http.get('/reports/package',{params})).data);setError('')}catch(e){setError(failure(e))}}
- useEffect(()=>{setData(undefined);setEvidence('');setConsolidated(undefined);setInput(undefined);setStatements(undefined);setStatementsInput(undefined);void load()},[year,listingStatus])
+ const [notesId,setNotesId]=useState<number>();const [tab,setTab]=useState('saved')
+ const latest=useRef(0)
+ const params={year,listing_status:listingStatus,notes_workspace_id:notesId}
+ async function load(){const request=++latest.current;try{const data=(await http.get('/reports/package',{params})).data;if(request===latest.current){setData(data);setError('')}}catch(e){if(request===latest.current)setError(failure(e))}}
+ useEffect(()=>{setData(undefined);setEvidence('');setConsolidated(undefined);setInput(undefined);setStatements(undefined);setStatementsInput(undefined)},[year,listingStatus])
+ useEffect(()=>{void load();return()=>{latest.current++}},[year,listingStatus,notesId])
+ useEffect(()=>{setNotesId(undefined)},[year,listingStatus])
  async function review(){
   if(!evidence.trim()){message.warning('请填写本次核验的资料与结论依据');return}
   setBusy(true)
   try{await http.post('/reports/package/reviews',{fingerprint:data.fingerprint,decision,evidence,
-   responsibility:decision==='submit'?'制表提交':'企业会计主管',listing_status:listingStatus},{params:{year}});await load();message.success('当前快照的人工核验记录已保存')}
+   responsibility:decision==='submit'?'制表提交':'企业会计主管',listing_status:listingStatus,notes_workspace_id:notesId},{params:{year}});await load();message.success('当前快照的人工核验记录已保存')}
   catch(e){message.error(failure(e))}finally{setBusy(false)}
  }
- return <Tabs destroyOnHidden items={[
+ return <Tabs activeKey={tab} onChange={setTab} destroyOnHidden items={[
+  {key:'saved',label:'默认模板与保存底稿',children:<SavedReportWorkspaces year={year} listingStatus={listingStatus} defaults={data?.statutory_notes} onUseNotes={id=>{setNotesId(id);setTab('package')}}/>},
   {key:'package',label:'附注核验包与主管复核',children:<Space direction="vertical" style={{width:'100%'}}>
    {error&&<Alert type="error" message={error} action={<Button onClick={load}>重新读取</Button>}/>}
    <Alert type="info" message="系统汇总账内数据，主管只核验事实和例外" description="签收由企业信息中关联的在职会计主管使用本人绑定账号完成；制表提交与复核须为不同账号。账务或披露变化后旧签收失效。系统记录不替代专业资格认证、审计或正式报送。"/>
    {data&&<>
+    {data.notes_source&&<Alert type="info" message={`本核验包采用：${data.notes_source.title} · 修订${data.notes_source.revision}`}/>}
     <Space wrap><Button onClick={load}>重新核对当前快照</Button><Button onClick={()=>download('/reports/package/export',`财务核验包-${year}.xlsx`,params).catch(e=>message.error(failure(e)))}>下载附注与核验包</Button><a href="/settings/personnel">设置会计主管与人员关联</a></Space>
     {!!data.blockers.length&&<Card title="集中待处理事项" size="small"><List size="small" pagination={{pageSize:6}} dataSource={data.blockers} renderItem={(text:any)=><List.Item>{text}</List.Item>}/></Card>}
     <Collapse items={data.sections.map((section:any)=>({key:section.key,label:<>{section.title} <Tag>{section.status==='pending'?'待核对':section.status==='derived'?'自动取数':'已确认'}</Tag></>,children:<>
