@@ -56,3 +56,25 @@ GET /api/reports/export-excel?report_type=...&year=...&month=...&quarter=...
 GET /api/tax/audit?as_of=YYYY-MM-DD
     → 税务凭证、财务报表与税务申报记录联动审查
 ```
+
+
+## 2026-12-04 附注、专用核对与真人复核
+
+附注核验包由GET `/api/reports/package`生成，按企业信息切换小企业第86条八项与一般企业列报章节；GET `/export`导出章节、数值来源及人工记录。数值附注采用借方正、贷方负；权益矩阵采用列报方向，不能混用。必要披露事实存储于租户/年度`report_facts`，不确定性保留待核实。
+
+POST `/api/reports/package/reviews`记录当前SHA256快照的submit/accept/reject。账号身份来自认证，主管对应CompanyInfo.accountant_employee_id与实际Employee任职，历史姓名须本租户全档案唯一且在职才能只读匹配。主管必须绑定本人User.employee_id，管理员也不能冒充；同账号或同员工另一账号不能自审。账务、准则、主管或披露内容变化会改变快照，历史复核不再是当前签收。记录本身不是专业资格或审计认证，正式报送资格独立核实。
+
+金融行业采用GET `/api/reports/sector`及`/export-excel`，限定准则、实际行业、币种及已核验年度。未映射、组合计量、现金流与权益事项缺证据均返回null及中文状态；部分已映射利润不得当作完整利润。合并试算由POST `/api/reports/consolidation/preview`处理显式导入资料，同口径一层结构、控制三要素、单体及抵销平衡、来源上限与少数权益均检查，不跨账套读取或写原账。结转后的零发生额不能替代净利润来源。
+
+合同结算按独立合同明细分别列合同资产/合同负债，不跨合同净额抵销。合同履约成本流动性不明暂列工作底稿并明确例外；不能从余额科目猜现金用途。
+
+公开依据：[小企业准则](https://kjs.mof.gov.cn/zhengcefabu/201111/P020111118325852319878.pdf)、[列报准则2014](https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46218.htm)、[2026修订及生效](https://kjs.mof.gov.cn/zhengcefabu/202608/t20260805_3994927.htm)、[金融报表格式](https://kjs.mof.gov.cn/gongzuotongzhi/201812/P020181227598151630019.pdf)、[保险报表格式](https://kjs.mof.gov.cn/zhengcefabu/202212/P020221230621221738072.pdf)。工程核验条件不等于法规已经由系统穷尽覆盖。
+
+合并四表接口：GET `/api/reports/consolidation/statements/template`下载中文输入说明及合成示例；POST `/preview`或`/export-excel`使用current/comparative试算、两期现金与权益事项、OCI/EPS证据生成四表。`statements_ready`动态代表当前有限数值核验具备，不等于`filing_ready`或真人签收。依据[财会〔2019〕16号](https://www.mof.gov.cn/zcsjtsgb/gfxwj/201909/t20190919_3583704.htm)，不沿用废止旧合并格式作为新四表依据。范围限恒定直接控制的一层、非金融、同口径2019—2026年度；范围变化、复杂收购、外币折算、后续新列报准则等仍是例外。
+
+
+### 2026-12-04 授权接续后的最终放行记录
+
+用户授权的新窗口继续定位，捕获焦点/input事件确认rc-select弹层mousedown会安排延迟恢复焦点，导致依据输入落入只读下拉框；先前HMR或重建解释被此证据取代。布尔选项弹层阻止该mousedown冒泡，保留正常选项点击与键盘路径。实际鼠标点击后立即输入中文、保存及刷新10/10通过，逐项断言焦点不跳回、PUT完整依据、刷新新GET及confirmed。另一次Chrome使用真实FastAPI披露路由及隔离SQLite，PUT/GET200且数据库完整中文依据与状态一致，其余报表接口fixture。日志保留既有私有目录cw-v31-disclosure-mouse-pass.log与cw-v31-disclosure-mouse-real-http.log。前端构建及diff检查通过。原阶段失败记录保留，不能继续作为当前阻塞。
+
+本轮代码可以统一提交并普通推送至登记main，CI/GHCR/自动Release按最终提交另记；实际主管真实账套签收、真实模型第二轮、完整金融精算计量与复杂合并仍不宣称通过。
