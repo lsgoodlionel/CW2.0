@@ -351,6 +351,8 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
             return {"voucher_id": existing.id, "status": "draft", "warnings": ["已存在同一原件草稿"]}
     if any(document.voucher_id or document.expense_claim_id for document in documents):
         raise HTTPException(409, "部分原件已归属其他凭证或报销单")
+    from .financial_automation import prepare_defaults
+    prepare_defaults(db, _tenant_id(), '/api/intake/groups/auto-draft')
     proposal = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
                           payload.tax_choices, payload.confirmed_date)
     if not proposal["ready_to_save"]:
@@ -612,6 +614,8 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         db.scalar(select(models.CompanyInfo.id).where(
             models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
     docs = _load_documents(db, ids)
+    from .financial_automation import prepare_defaults
+    defaults = prepare_defaults(db, tenant, '/api/intake/groups/complete-upload')
     items, pending, linked = [], [], defaultdict(list)
     for doc in docs:
         if doc.expense_claim_id or (not doc.voucher_id and doc.status == "assigned"):
@@ -660,7 +664,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
             if isinstance(exc, ValidationError):
                 detail = "草稿分录字段校验未通过，请核对摘要、金额和科目明细"
             items.append(dict(status="review", document_ids=keys, issues=[detail]))
-    if any(item["status"] == "draft" and not item["existing"] for item in items):
+    if defaults['created'] or any(item["status"] == "draft" and not item["existing"] for item in items):
         db.commit()
         db.expire_all()
     if len(items) == 1:

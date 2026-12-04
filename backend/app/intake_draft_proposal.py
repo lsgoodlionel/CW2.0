@@ -327,7 +327,12 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                     "source": candidate.source, "feedback_id": candidate.feedback_id,
                 }
     else:
-        result["matched_rule"] = {"name": rule.name, "source": "system" if hasattr(rule, "pack_version") else "tenant"}
+        from .financial_rules import _industry, INDUSTRIES
+        from .financial_automation import matching_basis
+        result["matched_rule"] = {"name": rule.name, "source": "system" if hasattr(rule, "pack_version") else "tenant",
+            "version": rule.pack_version if hasattr(rule, "pack_version") else rule.version,
+            "code": rule.code if hasattr(rule, "code") else str(rule.id),
+            "matching_basis": matching_basis(company, INDUSTRIES[_industry(company)][0])}
         if bill_date and (not hasattr(rule, "pack_version") or len(rule.lines) != 2 or
                 {(line["side"], line.get("template_code", line["account_code"])) for line in rule.lines}
                 != {("debit", "6602"), ("credit", "2202")}):

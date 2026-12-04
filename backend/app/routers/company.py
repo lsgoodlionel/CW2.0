@@ -41,8 +41,16 @@ def read_company(db: Session = Depends(get_db)):
 @router.put("", response_model=schemas.CompanyOut)
 def update_company(payload: schemas.CompanyUpdate, db: Session = Depends(get_db)):
     company = _get_or_create(db)
+    from ..financial_automation import prepare_defaults, overview
+    before = overview(db)['version']
     for field, value in payload.model_dump().items():
         setattr(company, field, value)
+    db.flush()
+    prepare_defaults(db, company.tenant_id, '/api/company')
+    after = overview(db)['version']
+    if before != after:
+        db.add(models.OperationLog(tenant_id=company.tenant_id, action_type='account', action='企业自动财务方案更新',
+            method='PUT', path='/api/company', summary=f'默认方案 {before} → {after}；企业例外和人工停用保留', status_code=200))
     db.commit()
     db.refresh(company)
     return company

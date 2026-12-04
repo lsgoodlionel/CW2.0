@@ -198,7 +198,10 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         "attachments": [],
     }
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == voucher.tenant_id).order_by(models.CompanyInfo.id).limit(1))
-    data["company_identity"] = (company.name, company.tax_number, company.accounting_standard) if company else None
+    data["company_identity"] = (company.name, company.tax_number, company.accounting_standard,
+                                company.industry, company.taxpayer_kind) if company else None
+    from .financial_automation import review_policy_stamp
+    data['financial_policy'] = review_policy_stamp(db, voucher.tenant_id)
     attachments = db.scalars(select(models.Attachment).where(
         models.Attachment.tenant_id == voucher.tenant_id,
         models.Attachment.voucher_id == voucher.id).order_by(models.Attachment.id)).all()

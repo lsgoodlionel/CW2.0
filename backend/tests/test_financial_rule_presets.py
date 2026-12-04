@@ -143,7 +143,7 @@ def test_industry_detail_plan_and_rule_availability_share_tenant_scope():
     set_current_tenant(1)
     try:
         with Session(engine) as db:
-            company = CompanyInfo(tenant_id=1, industry="住宿和餐饮业", tax_number="TEST")
+            company = CompanyInfo(tenant_id=1, name="测试企业", industry="住宿和餐饮业", tax_number="TEST")
             db.add(company)
             db.add_all(Account(tenant_id=1, code=code, name=name, category=category, direction=direction)
                        for code, name, category, direction in ACCOUNTS)

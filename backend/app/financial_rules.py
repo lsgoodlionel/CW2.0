@@ -303,7 +303,7 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
-PACK_VERSION = "2026.12.5"
+PACK_VERSION = "2026.12.6"
 INDUSTRIES = {
     "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
     "manufacturing": ("制造", ("制造", "工业")),
@@ -433,7 +433,8 @@ def match_system_preset(db: Session, evidence: Evidence,
     company = company or db.scalar(select(models.CompanyInfo).where(
         models.CompanyInfo.tenant_id == tenant_id).limit(1))
     standard = _standard(company)
-    if not standard:
+    from .financial_automation import matching_missing
+    if not standard or matching_missing(company, evidence.role):
         return None
     approved = db.scalar(select(FinancialRule.id).where(
         FinancialRule.tenant_id == tenant_id,
@@ -506,6 +507,7 @@ def list_rule_packs(db: Session = Depends(get_db)):
         FinancialRule.tenant_id == _tenant(), FinancialRule.status == "approved"))}
 
     def availability(row):
+        from .financial_automation import matching_basis, matching_missing
         reasons = []
         override = approved.get(condition(row))
         if override:
@@ -518,7 +520,13 @@ def list_rule_packs(db: Session = Depends(get_db)):
             reasons.append("多个启用模板条件相同")
         lines, issues = chart.resolve(row.lines)
         reasons.extend(issues)
+        reasons.extend('企业资料待补：'+r['label'] for r in matching_missing(company, row.role))
+        state = ('blocked' if override and override.company_tax_id != company.tax_number.strip().upper() else
+                 'overridden' if override else 'disabled' if row.code in disabled else
+                 'enabled' if not reasons else
+                 'pending_details' if all(' 明细 ' in r and r.endswith(' 缺失') for r in reasons) else 'blocked')
         return dict(lines=lines, usable=not reasons, unavailable_reasons=list(dict.fromkeys(reasons)),
+                    activation_state=state, matching_basis=matching_basis(company, INDUSTRIES[industry][0]),
                     overridden=bool(override), override_name=override.name if override else None,
                     override_id=override.id if override else None, override_version=override.version if override else None)
 
@@ -545,6 +553,7 @@ def account_rule_coverage(db: Session = Depends(get_db)):
         models.SubAccount.tenant_id == _tenant()).order_by(models.SubAccount.code)).all()
     # Match named details only inside their own parent. Parent-only entries do not cover every child.
     from collections import defaultdict
+    from .financial_automation import account_policy
     references = defaultdict(set)
     usable = defaultdict(set)
     for rule in pack["rules"]:
@@ -558,18 +567,28 @@ def account_rule_coverage(db: Session = Depends(get_db)):
     referenced = {code for (code, name), rules in usable.items() if name is None and rules}
     by_account: dict[int, list] = {}
     codes = {account.id: account.code for account in accounts}
+    by_id = {account.id: account for account in accounts}
     for sub in subs:
         key = codes.get(sub.account_id), sub.name
         by_account.setdefault(sub.account_id, []).append({"code": sub.code, "name": sub.name,
-            "active": sub.is_active, "rule_count": len(references[key]), "usable_count": len(usable[key])})
+            "active": sub.is_active, "rule_count": len(references[key]), "usable_count": len(usable[key]),
+            "policy": account_policy(by_id[sub.account_id], sub)})
     return {"account_count": len(accounts), "subaccount_count": len(subs),
+            "policy_covered_count": len(accounts), "policy_subaccount_count": len(subs),
             "auto_account_count": sum(account.code in referenced for account in accounts),
             "accounts": [{"code": account.code, "name": account.name,
                           "report_key": reports_cn.report_key(account.name, account.category),
                           "active": account.is_active, "auto_candidate": account.code in referenced,
                           "rule_count": len(references[(account.code, None)]),
+                          "policy": account_policy(account),
                           "subaccounts": by_account.get(account.id, [])}
                          for account in accounts]}
+
+
+@router.get('/automation', dependencies=[Depends(_admin)])
+def automation_overview(db: Session = Depends(get_db)):
+    from .financial_automation import overview
+    return overview(db)
 
 
 class PackSwitchIn(BaseModel):
