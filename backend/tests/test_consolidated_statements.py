@@ -87,6 +87,15 @@ def test_statement_workbook_does_not_execute_external_formula_text():
     assert book['范围与勾稽']['B1'].data_type=='s'
 
 
+def test_cash_elimination_cannot_inflate_internal_gross_receipts_or_payments():
+    from app.consolidated_statements import CashEliminationLine
+    from pydantic import ValidationError
+    import pytest
+    for amount in ('0','50'):
+        with pytest.raises(ValidationError):
+            CashEliminationLine(entity_id='P',item='销售商品、提供劳务收到的现金',adjustment=amount)
+
+
 def test_internal_cash_transfer_is_eliminated_from_both_sides_with_source_and_no_change_to_group_cash():
     data=example();parent,sub=data['current']['entities']
     parent['balances'][0]['closing']='1650';sub['balances'][0]['closing']='1150'

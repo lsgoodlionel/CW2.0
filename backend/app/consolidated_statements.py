@@ -47,7 +47,7 @@ class EntityCash(Evidence):
 class CashEliminationLine(Strict):
     entity_id:str=Field(min_length=1,max_length=80)
     item:str=Field(min_length=1,max_length=150)
-    adjustment:Decimal=Field(max_digits=20,decimal_places=2)
+    adjustment:Decimal=Field(lt=0,max_digits=20,decimal_places=2)
 
 
 class CashElimination(Evidence):
