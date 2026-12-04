@@ -1,6 +1,7 @@
 import { FillDetails } from './IndustryPackControl'
+import AccountMigrationReview, { MigrationPlan } from '../components/AccountMigrationReview'
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Tabs, message } from 'antd'
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Tabs, Tooltip, message } from 'antd'
 import { Link, useSearchParams } from 'react-router-dom'
 import { http, Account } from '../api'
 
@@ -9,7 +10,7 @@ type Rule = { id: number; name: string; version: number; status: string; signal:
 type ReferenceLink = { document_id: string; page: number; label: string }
 type Preset = Omit<Rule, 'id' | 'version' | 'status'> & { code: string; standard: string; required_evidence: string; source_note: string; references: ReferenceLink[] }
 type ReferenceDocument = { id: string; title: string; authority: string; standard: string; category: string; status: string; pdf_url: string; official_url: string; pages: number; sha256: string; description: string }
-type StandardAccount = { code: string; name: string; category: string; page?: number; section_page?: number; current_name?: string; current_code_by_name?: string; voucher_entry_count: number; migration_blocker: boolean; status: string }
+type StandardAccount = { code: string; name: string; category: string; page?: number; section_page?: number; current_name?: string; current_code_by_name?: string; voucher_entry_count: number; migration_blocker: boolean; status: string; migration_action?:string; migration_reason?:string }
 type AccountComparison = { standard: 'small' | 'enterprise'; source_title: string; source_url: string; catalog_status: string; migration: { blocking_code_collisions: number; voucher_entry_count: number; unmapped_legacy_accounts: { code: string; name: string; voucher_entry_count: number }[]; report_status: string }; accounts: StandardAccount[] }
 type AccountPack = { standard: string; industry: string; mode: string; accounts: StandardAccount[] }
 type PackRule = Preset & { disabled: boolean; usable: boolean; overridden:boolean; override_name:string|null; override_id:number|null; override_version:number|null; unavailable_reasons:string[] }
@@ -35,16 +36,15 @@ export default function FinancialRules() {
   const setActiveTab = (tab:string) => update({tab})
   const pagination = (name:string, pageSize:number, count=Infinity) => ({pageSize, showSizeChanger:false,
     current:Math.min(Math.max(1,Math.ceil(count/pageSize)),Math.max(1, Math.floor(Number(param(name))) || 1)), onChange:(n:number) => update({[name]:String(n)},true)})
-  const [migrationPlan, setMigrationPlan] = useState<{token:string;rows:{id:number;old_code:string;old_name:string;code:string;name:string;blocked:boolean;reason:string}[]}|null>(null)
-  const [migrationIds,setMigrationIds] = useState<number[]>([])
+  const [migrationPlan, setMigrationPlan] = useState<MigrationPlan|null>(null)
   const prepareMigration = async () => {
-    try { const {data}=await http.get('/financial-rules/account-migration'); setMigrationPlan(data); setMigrationIds(data.rows.filter((r:{blocked:boolean})=>!r.blocked).map((r:{id:number})=>r.id)) }
+    try { const {data}=await http.get<MigrationPlan>('/financial-rules/account-migration'); setMigrationPlan(data) }
     catch { message.error('迁移预览读取失败，请核对企业准则') }
   }
-  const applyMigration = async () => {
+  const applyMigration = async (ids:number[], syncSubaccounts:boolean) => {
     if (!migrationPlan) return
     setSaving(true)
-    try { await http.post('/financial-rules/account-migration',{token:migrationPlan.token,account_ids:migrationIds});setMigrationPlan(null);reload();message.success('科目及规则编码已同步，请复核报表和账簿') }
+    try { const {data}=await http.post('/financial-rules/account-migration',{token:migrationPlan.token,account_ids:ids,sync_subaccounts:syncSubaccounts});setMigrationPlan(null);reload();message.success(data.message || '缺科目及所选编号已处理，历史关联保留，请复核报表和账簿') }
     catch(e:any) { message.error(e.response?.data?.detail || '迁移失败，请刷新预览') }
     finally {setSaving(false)}
   }
@@ -214,19 +214,16 @@ export default function FinancialRules() {
       <Card title="准则科目目录与旧账迁移预览">
         <Select value={accountStandard} style={{ width: 200, marginBottom: 12 }} options={[{ value: 'small', label: '小企业会计准则' }, { value: 'enterprise', label: '企业会计准则' }]}
           onChange={v => update({standard:v,mp:''},true)} />
-        <Button type="primary" onClick={prepareMigration}>按企业准则调整官方编号</Button>
-        <Modal title="核对官方科目调整" open={!!migrationPlan} onCancel={()=>setMigrationPlan(null)} onOk={applyMigration} confirmLoading={saving} okButtonProps={{disabled:!migrationIds.length}} okText="调整所选科目">
-          <p>默认选择全部可确定对应关系的科目，也可逐项选择。保留科目ID、明细编号和历史凭证关联，同步账套规则及模型反馈编码。目标编号占用时须同时选择关联科目。同码异义且无法确定含义的科目须先核对。</p>
-          <Table rowKey="id" size="small" dataSource={migrationPlan?.rows} rowSelection={{getCheckboxProps:r=>({disabled:r.blocked}),selectedRowKeys:migrationIds,onChange:keys=>setMigrationIds(keys as number[])}} columns={[
-            {title:'原编号',dataIndex:'old_code'},{title:'原名称',dataIndex:'old_name'},{title:'官方编号',dataIndex:'code'},{title:'官方名称',dataIndex:'name'},{title:'依据',dataIndex:'reason'}]} />
-        </Modal>
+        <Button type="primary" onClick={prepareMigration}>补齐缺科目并调整官方编号</Button>
+        <AccountMigrationReview plan={migrationPlan} displayedStandard={accountStandard} saving={saving}
+          close={()=>setMigrationPlan(null)} submit={applyMigration} />
         <Button onClick={() => update({industry:'',standard:'',filter:'1',mp:''},true)}>跟随企业设置</Button>
         <Button style={{ marginLeft: 8, marginBottom: 12 }} onClick={downloadMigrationPreview} disabled={!migrationReady || migrationError}>导出只读迁移预览</Button>
         {migrationError && <Alert type="error" message="迁移对照读取失败，请重新读取" action={<Button onClick={reload}>重试</Button>}/>}
-        <Alert type="warning" showIcon message={accountComparison?.catalog_status || '加载中'} description={`预览不修改历史账务。当前账套已有 ${accountComparison?.migration.voucher_entry_count ?? '—'} 条凭证分录；其中 ${accountComparison?.migration.blocking_code_collisions ?? '—'} 个同码异名科目已被使用，不能直接覆盖。${accountComparison?.migration.report_status || ''}`} style={{ marginBottom: 12 }} />
+        <Alert type="warning" showIcon message={accountComparison?.catalog_status || '加载中'} description={`预览不修改历史账务。当前账套已有 ${accountComparison?.migration.voucher_entry_count ?? '—'} 条凭证分录；${accountComparison?.migration.blocking_code_collisions ?? '—'} 项仍需核对。保留身份的安全迁号可包含已用科目，不自动改含义。${accountComparison?.migration.report_status || ''}`} style={{ marginBottom: 12 }} />
         <p>{accountComparison?.source_title} · <a href={accountComparison?.source_url} target="_blank" rel="noreferrer">查看原文来源</a></p>
         <p><Link to="/accounts">管理当前账套科目</Link> · <Button type="link" onClick={() => setActiveTab('coverage')}>查看规则覆盖</Button></p>
-        <p>现有账套中不在该目录的科目：{accountComparison?.migration.unmapped_legacy_accounts.length ?? '—'} 个；须按业务逐项判断保留、对应或停用。</p>
+        <p>目录外既有或自设科目：{accountComparison?.migration.unmapped_legacy_accounts.length ?? '—'} 个。系统保留其身份与历史引用；仅含义不明或有引用的占号项需核对，不要求逐项改成官方科目。</p>
         <Space style={{ marginBottom: 12 }}><Button onClick={() => update({filter:filtered?'':'1',mp:''},true)}>{filtered ? "显示全部" : "仅行业建议"}</Button><Select value={packIndustry} onChange={v => update({industry:v,filter:'1',mp:''},true)} style={{ width: 190 }} options={[
           ['general', '一般'], ['technology', '科技'], ['manufacturing', '制造'], ['trade', '商贸'], ['service', '服务'],
           ['hospitality','住宿餐饮'], ['logistics','物流运输'], ['finance', '金融'], ['insurance', '保险'], ['construction', '建筑'], ['agriculture', '农业'], ['energy', '能源'], ['leasing', '租赁'],
@@ -234,7 +231,7 @@ export default function FinancialRules() {
         <Table rowKey="code" size="small" loading={!migrationReady && !migrationError} dataSource={migrationRows} pagination={pagination('mp',15,migrationRows.length)} columns={[
           { title: '类别', dataIndex: 'category' }, { title: '官方编号', dataIndex: 'code' }, { title: '官方科目', dataIndex: 'name' },
           { title:'同名编号', render:(_,r:StandardAccount) => r.current_code_by_name ? <Link to={'/accounts?code='+encodeURIComponent(r.current_code_by_name)}>{r.current_code_by_name}</Link> : '—'}, { title: '当前同码科目', render: (_: unknown, item: StandardAccount) => item.current_name || '—' },
-          { title: '对照', render: (_: unknown, item: StandardAccount) => <Tag color={item.migration_blocker ? 'red' : item.status === '一致' ? 'green' : 'orange'}>{item.status}{item.migration_blocker ? ` · 已用 ${item.voucher_entry_count} 笔` : ''}</Tag> },
+          { title: '对照', render: (_: unknown, item: StandardAccount) => <Tooltip title={item.migration_reason || '查看调整预览核对处理依据'}><Tag color={item.migration_blocker ? 'red' : item.status === '一致' ? 'green' : 'orange'}>{item.status}{['create','update'].includes(item.migration_action || '') && !item.migration_blocker ? ' · 可预览处理' : ''}{item.voucher_entry_count ? ` · 已用 ${item.voucher_entry_count} 笔` : ''}</Tag></Tooltip> },
           { title: '原文', render: (_: unknown, item: StandardAccount) => item.section_page ? <Button size="small" onClick={() => openReference({ document_id: 'small_appendix', page: item.section_page!, label: item.name })}>账务处理 · 第 {item.section_page} 页</Button> : <a href={accountComparison?.source_url} target="_blank" rel="noreferrer">应用指南目录</a> },
         ]} />
       </Card>
