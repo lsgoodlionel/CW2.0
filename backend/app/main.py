@@ -78,6 +78,11 @@ app.include_router(sector_statements.router)
 app.include_router(complex_consolidation.router)
 from . import complex_statements
 app.include_router(complex_statements.router)
+from . import valuation_workpapers,regulatory_workpapers
+app.include_router(valuation_workpapers.router)
+app.include_router(regulatory_workpapers.router)
+from . import insurance_regulatory_forms
+app.include_router(insurance_regulatory_forms.router)
 from . import sector_reports, consolidated_reports
 app.include_router(sector_reports.router)
 app.include_router(consolidated_reports.router)

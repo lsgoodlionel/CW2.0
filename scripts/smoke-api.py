@@ -167,6 +167,23 @@ def main():
         status, complex_result=call('POST','/api/reports/consolidation/complex/statements/preview',scenarios['example'])
         check('复杂多层两期四表计算',status==200 and complex_result.get('statements_ready') is True,status)
 
+    status, valuation_template=call('GET',f'/api/reports/valuation/template?year={today.year}')
+    check('估值空白模板及中文参数模式',status==200 and bool(valuation_template.get('input_schema')) and valuation_template.get('synthetic') is False,status)
+    if status==200:
+        dcf=next(case['input'] for case in valuation_template['examples'] if case['input']['kind']=='dcf')
+        status, valuation=call('POST','/api/reports/workspaces',dict(title='隔离合成DCF测算',kind='valuation',year=today.year,payload=dcf,synthetic=True))
+        check('DCF真实HTTP保存及手算200',status==201 and valuation.get('ready') is True and valuation.get('result',{}).get('measures',{}).get('discounted_value')=='200',status)
+        if status==201:
+            status, valuation_excel=call('GET',f'/api/reports/workspaces/{valuation["id"]}/export',raw=True)
+            check('估值底稿实际Excel导出',status==200 and isinstance(valuation_excel,bytes) and valuation_excel[:2]==b'PK',status)
+            status, denied=call('POST',f'/api/reports/workspaces/{valuation["id"]}/decisions',dict(decision='submit',expected_revision=valuation['revision'],fingerprint=valuation['fingerprint'],basis='合成测算不应提交实际签收'))
+            check('合成估值底稿不能提交真实签收',status==409,status)
+    status, regulatory=call('GET',f'/api/reports/regulatory/template?year={today.year}')
+    check('监管目录明确表式覆盖边界',status==200 and bool(regulatory.get('catalog')) and bool(regulatory.get('input_schema')),status)
+    if status==200:
+        status, _=call('POST','/api/reports/regulatory/preview',regulatory['blank'])
+        check('非金融小企不能冒用金融监管表',status==409,status)
+
     status, backup = call("GET", "/api/data/export", raw=True)
     check("导出备份 zip", status == 200 and isinstance(backup, bytes) and backup[:2] == b"PK", status)
     if isinstance(backup, bytes) and backup[:2] == b"PK":
@@ -190,7 +207,7 @@ def main():
         status, notes = call('GET',f'/api/reports/disclosures?year={today.year}')
         check('恢复后披露事实仍在',status==200 and any(f['key']=='compliance_statement' and f['status']=='confirmed' for f in notes.get('facts',[])),status)
         status, restored_workspaces=call('GET',f'/api/reports/workspaces?year={today.year}')
-        check('恢复后财务底稿保留',status==200 and isinstance(restored_workspaces,list) and len(restored_workspaces)==1,status)
+        check('恢复后财务底稿保留',status==200 and isinstance(restored_workspaces,list) and len(restored_workspaces)==2 and {row['kind'] for row in restored_workspaces}=={'statutory_notes','valuation'},status)
         if status==200 and isinstance(restored_workspaces,list) and restored_workspaces:
             status, restored_workspace=call('GET',f'/api/reports/workspaces/{restored_workspaces[0]["id"]}')
             check('恢复后保留归档并要求重新核验',status==200 and restored_workspace.get('stale') is True and len(restored_workspace.get('revisions',[]))==1,status)

@@ -1,0 +1,1698 @@
+{
+  "version": "2021-CROSS-II-excel-with-2023-overlay",
+  "source_page": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=1027902",
+  "company_xlsx": "https://www.nfra.gov.cn/chinese/docfile/2021/3212b9e91f91457cb805e2ba1d36b90c.xlsx",
+  "company_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+  "group_xlsx": "https://www.nfra.gov.cn/chinese/docfile/2021/461714323fb942789ed58a4aaa1aa14e.xlsx",
+  "tables": [
+    {
+      "scope": "company",
+      "sheet": "S01-偿付能力状况表",
+      "code": "S01",
+      "formula_count": 25,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": true
+    },
+    {
+      "scope": "company",
+      "sheet": "S02-实际资本表",
+      "code": "S02",
+      "formula_count": 12,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": true
+    },
+    {
+      "scope": "company",
+      "sheet": "S03-认可资产表",
+      "code": "S03",
+      "formula_count": 48,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": true
+    },
+    {
+      "scope": "company",
+      "sheet": "S04-认可负债表",
+      "code": "S04",
+      "formula_count": 12,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": true
+    },
+    {
+      "scope": "company",
+      "sheet": "S05-最低资本表",
+      "code": "S05",
+      "formula_count": 14,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": true
+    },
+    {
+      "scope": "company",
+      "sheet": "AC01-资本工具表",
+      "code": "AC01",
+      "formula_count": 5,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "ST01-季度压力测试",
+      "code": "ST01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "L01-寿险合同未到期责任准备金负债",
+      "code": "L01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR01-财险和人身险公司非寿险业务保险风险-保费和准备金风险",
+      "code": "IR01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR01-财险和人身险公司非寿险业务保险风险-融资性信用保证险",
+      "code": "IR01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR02-财产和人身险公司非寿险业务保险风险-巨灾风险",
+      "code": "IR02",
+      "formula_count": 1,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR03-再保险公司非寿险再保险业务保险风险-保费和准备金风险",
+      "code": "IR03",
+      "formula_count": 17,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR04-再保险公司非寿险再保险业务保险风险-巨灾风险",
+      "code": "IR04",
+      "formula_count": 2,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IR05-寿险业务保险风险",
+      "code": "IR05",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "LT01-穿透后投资资产表 ",
+      "code": "LT01",
+      "formula_count": 92,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IN01-人身保险公司利率风险",
+      "code": "IN01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IN02-再保险公司利率风险",
+      "code": "IN02",
+      "formula_count": 8,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "IN03-人身保险公司利率风险资产",
+      "code": "IN03",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "CT01-集中度风险资产表",
+      "code": "CT01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR01-股票（未套保及不符合条件的套保）",
+      "code": "基础资产MR01",
+      "formula_count": 3,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR02-股票（符合条件的套期保值）",
+      "code": "基础资产MR02",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR03-优先股",
+      "code": "基础资产MR03",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR04-无固定期限资本债券",
+      "code": "基础资产MR04",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR05-未上市股权",
+      "code": "基础资产MR05",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR06-对子公司、合营企业和联营企业的长期股权投资",
+      "code": "基础资产MR06",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR07-证券投资基金",
+      "code": "基础资产MR07",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR08-可转债、可交换债",
+      "code": "基础资产MR08",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR09-利率类金融衍生品",
+      "code": "基础资产MR09",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR10-其他金融衍生品-股指期货（不符合条件套保）",
+      "code": "基础资产MR10",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR11-投资性房地产",
+      "code": "基础资产MR11",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR12-境外固定收益类资产",
+      "code": "基础资产MR12",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR13-境外权益类资产（长期股权投资）",
+      "code": "基础资产MR13",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR14-境外权益类资产（其他权益）",
+      "code": "基础资产MR14",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产MR15-境外权益类资产（投资性房地产）",
+      "code": "基础资产MR15",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR01-现金及流动性管理工具",
+      "code": "基础资产CR01",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR02-银行存款",
+      "code": "基础资产CR02",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR03-金融债",
+      "code": "基础资产CR03",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR04-企业债、公司债",
+      "code": "基础资产CR04",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR05-非金融企业债务融资工具",
+      "code": "基础资产CR05",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR06-其他债券类资产",
+      "code": "基础资产CR06",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR07-套期保值的外汇远期和利率互换",
+      "code": "基础资产CR07",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR08-应收利息",
+      "code": "基础资产CR08",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "基础资产CR09-对企业或个人的债权资产",
+      "code": "基础资产CR09",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR16-权益类信托计划",
+      "code": "非基础资产MR16",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR17-组合类保险资管产品",
+      "code": "非基础资产MR17",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR18-股权投资计划",
+      "code": "非基础资产MR18",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR19-股权投资基金",
+      "code": "非基础资产MR19",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR20-债转股投资计划",
+      "code": "非基础资产MR20",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR21-商业银行理财产品",
+      "code": "非基础资产MR21",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR22-特殊目的载体SPV",
+      "code": "非基础资产MR22",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR23-不动产金融产品",
+      "code": "非基础资产MR23",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR24-公募基础设施证券投资基金",
+      "code": "非基础资产MR24",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR25-境外固定收益类非基础资产",
+      "code": "非基础资产MR25",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产MR26-境外权益类非基础资产",
+      "code": "非基础资产MR26",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "MR27-汇率风险所涉项目明细表",
+      "code": "MR27",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产CR10-固定收益类信托计划",
+      "code": "非基础资产CR10",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产CR11-债权投资计划",
+      "code": "非基础资产CR11",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非基础资产CR12-资产支持计划",
+      "code": "非基础资产CR12",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR13-再保分出",
+      "code": "非投资资产CR13",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR14-再保分入",
+      "code": "非投资资产CR14",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR15-应收保费",
+      "code": "非投资资产CR15",
+      "formula_count": 9,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR16-其他应收及预付款项",
+      "code": "非投资资产CR16",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR17-保单质押贷款",
+      "code": "非投资资产CR17",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "company",
+      "sheet": "非投资资产CR18-债务担保",
+      "code": "非投资资产CR18",
+      "formula_count": 0,
+      "source_xlsx_sha256": "0f6d5d7c2789e1b97d3e4159786c2e811a232feba11ff7f39c91b179cab776dd",
+      "supported": false
+    },
+    {
+      "scope": "group",
+      "sheet": "保险控股型集团偿付能力状况表",
+      "code": "保险控股型集团偿付能力状况表",
+      "formula_count": 0,
+      "source_xlsx_sha256": "36a54ebb370cf81df212c712a27e7c0a852f17bfe88384c7047f3c413382b744",
+      "supported": false
+    },
+    {
+      "scope": "group",
+      "sheet": "保险控股型集团实际资本表",
+      "code": "保险控股型集团实际资本表",
+      "formula_count": 0,
+      "source_xlsx_sha256": "36a54ebb370cf81df212c712a27e7c0a852f17bfe88384c7047f3c413382b744",
+      "supported": false
+    },
+    {
+      "scope": "group",
+      "sheet": "非保险控股型集团和混合型集团偿付能力状况表",
+      "code": "非保险控股型集团和混合型集团偿付能力状况表",
+      "formula_count": 0,
+      "source_xlsx_sha256": "36a54ebb370cf81df212c712a27e7c0a852f17bfe88384c7047f3c413382b744",
+      "supported": false
+    }
+  ],
+  "main_tables": [
+    {
+      "code": "S01",
+      "sheet": "S01-偿付能力状况表",
+      "rows": [
+        {
+          "line": "1",
+          "item": "认可资产",
+          "excel_row": 5,
+          "source_formulas": {}
+        },
+        {
+          "line": "2",
+          "item": "认可负债",
+          "excel_row": 6,
+          "source_formulas": {}
+        },
+        {
+          "line": "3",
+          "item": "实际资本",
+          "excel_row": 7,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.1",
+          "item": "核心一级资本",
+          "excel_row": 8,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.2",
+          "item": "核心二级资本",
+          "excel_row": 9,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.3",
+          "item": "附属一级资本",
+          "excel_row": 10,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.4",
+          "item": "附属二级资本",
+          "excel_row": 11,
+          "source_formulas": {}
+        },
+        {
+          "line": "4",
+          "item": "最低资本",
+          "excel_row": 12,
+          "source_formulas": {
+            "D": "'S05-最低资本表'!D37"
+          }
+        },
+        {
+          "line": "4.1",
+          "item": "量化风险最低资本",
+          "excel_row": 13,
+          "source_formulas": {
+            "D": "'S05-最低资本表'!D5"
+          }
+        },
+        {
+          "line": "4.1.1",
+          "item": "寿险业务保险风险最低资本",
+          "excel_row": 14,
+          "source_formulas": {
+            "D": "'S05-最低资本表'!D6"
+          }
+        },
+        {
+          "line": "4.1.2",
+          "item": "非寿险业务保险风险最低资本",
+          "excel_row": 15,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C11",
+            "D": "'S05-最低资本表'!D11"
+          }
+        },
+        {
+          "line": "4.1.3",
+          "item": "市场风险最低资本",
+          "excel_row": 16,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C15",
+            "D": "'S05-最低资本表'!D15"
+          }
+        },
+        {
+          "line": "4.1.4",
+          "item": "信用风险最低资本",
+          "excel_row": 17,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C23",
+            "D": "'S05-最低资本表'!D23"
+          }
+        },
+        {
+          "line": "4.1.5",
+          "item": "量化风险分散效应",
+          "excel_row": 18,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C27",
+            "D": "'S05-最低资本表'!D27"
+          }
+        },
+        {
+          "line": "4.1.6",
+          "item": "特定类别保险合同损失吸收效应",
+          "excel_row": 19,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C28",
+            "D": "'S05-最低资本表'!D28"
+          }
+        },
+        {
+          "line": "4.2",
+          "item": "控制风险最低资本",
+          "excel_row": 20,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C31",
+            "D": "'S05-最低资本表'!D31"
+          }
+        },
+        {
+          "line": "4.3",
+          "item": "附加资本",
+          "excel_row": 21,
+          "source_formulas": {
+            "C": "'S05-最低资本表'!C32",
+            "D": "'S05-最低资本表'!D32"
+          }
+        },
+        {
+          "line": "5",
+          "item": "核心偿付能力溢额",
+          "excel_row": 22,
+          "source_formulas": {
+            "C": "(C8+C9)-C12",
+            "D": "(D8+D9)-D12"
+          }
+        },
+        {
+          "line": "6",
+          "item": "核心偿付能力充足率",
+          "excel_row": 23,
+          "source_formulas": {
+            "C": "IF(C12=0,\"\",(C8+C9)/C12)",
+            "D": "IF(D12=0,\"\",(D8+D9)/D12)"
+          }
+        },
+        {
+          "line": "7",
+          "item": "综合偿付能力溢额",
+          "excel_row": 24,
+          "source_formulas": {
+            "C": "C7-C12",
+            "D": "D7-D12"
+          }
+        },
+        {
+          "line": "8",
+          "item": "综合偿付能力充足率",
+          "excel_row": 25,
+          "source_formulas": {
+            "C": "IF(C12=0,\"\",C7/C12)",
+            "D": "IF(D12=0,\"\",D7/D12)"
+          }
+        }
+      ]
+    },
+    {
+      "code": "S02",
+      "sheet": "S02-实际资本表",
+      "rows": [
+        {
+          "line": "1",
+          "item": "核心一级资本",
+          "excel_row": 5,
+          "source_formulas": {
+            "C": "C6+C7",
+            "D": "D6+D7"
+          }
+        },
+        {
+          "line": "1.1",
+          "item": "净资产",
+          "excel_row": 6,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2",
+          "item": "对净资产的调整额",
+          "excel_row": 7,
+          "source_formulas": {
+            "C": "SUM(C8:C15)",
+            "D": "SUM(D8:D15)"
+          }
+        },
+        {
+          "line": "1.2.1",
+          "item": "各项非认可资产的账面价值",
+          "excel_row": 8,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.2",
+          "item": "长期股权投资的认可价值与账面价值的差额",
+          "excel_row": 9,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.3",
+          "item": "投资性房地产（包括保险公司以物权方式或通过子公司等方式持有的投资性房地产）的公允价值增值（扣除减值、折旧及所得税影响）",
+          "excel_row": 10,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.4",
+          "item": "递延所得税资产（由经营性亏损引起的递延所得税资产除外）",
+          "excel_row": 11,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.5",
+          "item": "对农业保险提取的大灾风险准备金",
+          "excel_row": 12,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.6",
+          "item": "计入核心一级资本的保单未来盈余",
+          "excel_row": 13,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.7",
+          "item": "符合核心一级资本标准的负债类资本工具且按规定可计入核心一级资本的金额",
+          "excel_row": 14,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.8",
+          "item": "银保监会规定的其他调整项目",
+          "excel_row": 15,
+          "source_formulas": {}
+        },
+        {
+          "line": "2",
+          "item": "核心二级资本",
+          "excel_row": 16,
+          "source_formulas": {
+            "C": "SUM(C17:C20)",
+            "D": "SUM(D17:D20)"
+          }
+        },
+        {
+          "line": "2.1",
+          "item": "优先股",
+          "excel_row": 17,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.2",
+          "item": "计入核心二级资本的保单未来盈余",
+          "excel_row": 18,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.3",
+          "item": "其他核心二级资本",
+          "excel_row": 19,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.4",
+          "item": "减：超限额应扣除的部分",
+          "excel_row": 20,
+          "source_formulas": {}
+        },
+        {
+          "line": "3",
+          "item": "附属一级资本",
+          "excel_row": 21,
+          "source_formulas": {
+            "C": "SUM(C22:C29)",
+            "D": "SUM(D22:D29)"
+          }
+        },
+        {
+          "line": "3.1",
+          "item": "次级定期债务",
+          "excel_row": 22,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.2",
+          "item": "资本补充债券",
+          "excel_row": 23,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.3",
+          "item": "可转换次级债",
+          "excel_row": 24,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.4",
+          "item": "递延所得税资产（由经营性亏损引起的递延所得税资产除外）",
+          "excel_row": 25,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.5",
+          "item": "投资性房地产（包括保险公司以物权方式或通过子公司等方式持有的投资性房地产）公允价值增值可计入附属一级资本的金额（扣除减值、折旧及所得税影响）",
+          "excel_row": 26,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.6",
+          "item": "计入附属一级资本的保单未来盈余",
+          "excel_row": 27,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.7",
+          "item": "其他附属一级资本",
+          "excel_row": 28,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.8",
+          "item": "减：超限额应扣除的部分",
+          "excel_row": 29,
+          "source_formulas": {}
+        },
+        {
+          "line": "4",
+          "item": "附属二级资本",
+          "excel_row": 30,
+          "source_formulas": {
+            "C": "SUM(C31:C33)",
+            "D": "SUM(D31:D33)"
+          }
+        },
+        {
+          "line": "4.1",
+          "item": "应急资本等其他附属二级资本",
+          "excel_row": 31,
+          "source_formulas": {}
+        },
+        {
+          "line": "4.2",
+          "item": "计入附属二级资本的保单未来盈余",
+          "excel_row": 32,
+          "source_formulas": {}
+        },
+        {
+          "line": "4.3",
+          "item": "减：超限额应扣除的部分",
+          "excel_row": 33,
+          "source_formulas": {}
+        },
+        {
+          "line": "5",
+          "item": "实际资本合计",
+          "excel_row": 34,
+          "source_formulas": {
+            "C": "C5+C16+C21+C30",
+            "D": "D5+D16+D21+D30"
+          }
+        }
+      ]
+    },
+    {
+      "code": "S03",
+      "sheet": "S03-认可资产表",
+      "rows": [
+        {
+          "line": "1",
+          "item": "现金及流动性管理工具",
+          "excel_row": 6,
+          "source_formulas": {
+            "C": "SUM(C7:C9)",
+            "D": "SUM(D7:D9)",
+            "E": "C6+D6",
+            "F": "SUM(F7:F9)",
+            "G": "SUM(G7:G9)",
+            "H": "F6+G6"
+          }
+        },
+        {
+          "line": "1.1",
+          "item": "库存现金",
+          "excel_row": 7,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2",
+          "item": "活期存款",
+          "excel_row": 8,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3",
+          "item": "流动性管理工具",
+          "excel_row": 9,
+          "source_formulas": {}
+        },
+        {
+          "line": "2",
+          "item": "投资资产",
+          "excel_row": 10,
+          "source_formulas": {
+            "C": "SUM(C11:C25)",
+            "D": "SUM(D11:D25)",
+            "E": "C10+D10",
+            "F": "SUM(F11:F25)",
+            "G": "SUM(G11:G25)",
+            "H": "F10+G10"
+          }
+        },
+        {
+          "line": "2.1",
+          "item": "定期存款",
+          "excel_row": 11,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.2",
+          "item": "协议存款",
+          "excel_row": 12,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.3",
+          "item": "政府债券",
+          "excel_row": 13,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.4",
+          "item": "金融债券",
+          "excel_row": 14,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.5",
+          "item": "企业债券",
+          "excel_row": 15,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.6",
+          "item": "公司债券",
+          "excel_row": 16,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.7",
+          "item": "权益投资",
+          "excel_row": 17,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.8",
+          "item": "资产证券化产品",
+          "excel_row": 18,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.9",
+          "item": "保险资产管理产品",
+          "excel_row": 19,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.10",
+          "item": "商业银行理财产品",
+          "excel_row": 20,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.11",
+          "item": "信托计划",
+          "excel_row": 21,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.12",
+          "item": "基础设施投资",
+          "excel_row": 22,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.13",
+          "item": "投资性房地产",
+          "excel_row": 23,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.14",
+          "item": "衍生金融资产",
+          "excel_row": 24,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.15",
+          "item": "其他投资资产",
+          "excel_row": 25,
+          "source_formulas": {}
+        },
+        {
+          "line": "3",
+          "item": "在子公司、合营企业和联营企业中的权益",
+          "excel_row": 26,
+          "source_formulas": {
+            "E": "C26+D26",
+            "H": "F26+G26"
+          }
+        },
+        {
+          "line": "4",
+          "item": "再保险资产",
+          "excel_row": 27,
+          "source_formulas": {
+            "C": "SUM(C28:C31)",
+            "D": "SUM(D28:D31)",
+            "E": "C27+D27",
+            "F": "SUM(F28:F31)",
+            "G": "SUM(G28:G31)",
+            "H": "F27+G27"
+          }
+        },
+        {
+          "line": "4.1",
+          "item": "应收分保准备金",
+          "excel_row": 28,
+          "source_formulas": {}
+        },
+        {
+          "line": "4.2",
+          "item": "应收分保账款",
+          "excel_row": 29,
+          "source_formulas": {}
+        },
+        {
+          "line": "4.3",
+          "item": "存出分保保证金",
+          "excel_row": 30,
+          "source_formulas": {}
+        },
+        {
+          "line": "4.4",
+          "item": "其他再保险资产",
+          "excel_row": 31,
+          "source_formulas": {}
+        },
+        {
+          "line": "5",
+          "item": "应收及预付款项",
+          "excel_row": 32,
+          "source_formulas": {
+            "C": "SUM(C33:C39)",
+            "D": "SUM(D33:D39)",
+            "E": "C32+D32",
+            "F": "SUM(F33:F39)",
+            "G": "SUM(G33:G39)",
+            "H": "F32+G32"
+          }
+        },
+        {
+          "line": "5.1",
+          "item": "应收保费",
+          "excel_row": 33,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.2",
+          "item": "应收利息",
+          "excel_row": 34,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.3",
+          "item": "应收股利",
+          "excel_row": 35,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.4",
+          "item": "预付赔款",
+          "excel_row": 36,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.5",
+          "item": "存出保证金",
+          "excel_row": 37,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.6",
+          "item": "保单质押贷款",
+          "excel_row": 38,
+          "source_formulas": {}
+        },
+        {
+          "line": "5.7",
+          "item": "其他应收和暂付款",
+          "excel_row": 39,
+          "source_formulas": {}
+        },
+        {
+          "line": "6",
+          "item": "固定资产",
+          "excel_row": 40,
+          "source_formulas": {
+            "C": "SUM(C41:C46)",
+            "D": "SUM(D41:D46)",
+            "E": "C40+D40",
+            "F": "SUM(F41:F46)",
+            "G": "SUM(G41:G46)",
+            "H": "F40+G40"
+          }
+        },
+        {
+          "line": "6.1",
+          "item": "自用房屋",
+          "excel_row": 41,
+          "source_formulas": {}
+        },
+        {
+          "line": "6.2",
+          "item": "机器设备",
+          "excel_row": 42,
+          "source_formulas": {}
+        },
+        {
+          "line": "6.3",
+          "item": "交通运输设备",
+          "excel_row": 43,
+          "source_formulas": {}
+        },
+        {
+          "line": "6.4",
+          "item": "在建工程",
+          "excel_row": 44,
+          "source_formulas": {}
+        },
+        {
+          "line": "6.5",
+          "item": "办公家具",
+          "excel_row": 45,
+          "source_formulas": {}
+        },
+        {
+          "line": "6.6",
+          "item": "其他固定资产",
+          "excel_row": 46,
+          "source_formulas": {}
+        },
+        {
+          "line": "7",
+          "item": "土地使用权",
+          "excel_row": 47,
+          "source_formulas": {
+            "E": "C47+D47",
+            "H": "F47+G47"
+          }
+        },
+        {
+          "line": "8",
+          "item": "独立账户资产",
+          "excel_row": 48,
+          "source_formulas": {
+            "E": "C48+D48",
+            "H": "F48+G48"
+          }
+        },
+        {
+          "line": "9",
+          "item": "其他认可资产",
+          "excel_row": 49,
+          "source_formulas": {
+            "C": "SUM(C50:C52)",
+            "D": "SUM(D50:D52)",
+            "E": "C49+D49",
+            "F": "SUM(F50:F52)",
+            "G": "SUM(G50:G52)",
+            "H": "F49+G49"
+          }
+        },
+        {
+          "line": "9.1",
+          "item": "递延所得税资产",
+          "excel_row": 50,
+          "source_formulas": {}
+        },
+        {
+          "line": "9.2",
+          "item": "应急资本",
+          "excel_row": 51,
+          "source_formulas": {}
+        },
+        {
+          "line": "9.3",
+          "item": "其他",
+          "excel_row": 52,
+          "source_formulas": {}
+        },
+        {
+          "line": "10",
+          "item": "合计",
+          "excel_row": 53,
+          "source_formulas": {
+            "C": "C6+C10+C26+C27+C32+C40+C47+C48+C49",
+            "D": "D6+D10+D26+D27+D32+D40+D47+D48+D49",
+            "E": "E6+E10+E26+E27+E32+E40+E47+E48+E49",
+            "F": "F6+F10+F26+F27+F32+F40+F47+F48+F49",
+            "G": "G6+G10+G26+G27+G32+G40+G47+G48+G49",
+            "H": "H6+H10+H26+H27+H32+H40+H47+H48+H49"
+          }
+        }
+      ]
+    },
+    {
+      "code": "S04",
+      "sheet": "S04-认可负债表",
+      "rows": [
+        {
+          "line": "1",
+          "item": "准备金负债",
+          "excel_row": 5,
+          "source_formulas": {
+            "C": "C6+C9",
+            "D": "D6+D9"
+          }
+        },
+        {
+          "line": "1.1",
+          "item": "未到期责任准备金",
+          "excel_row": 6,
+          "source_formulas": {
+            "C": "C7+C8",
+            "D": "D7+D8"
+          }
+        },
+        {
+          "line": "1.1.1",
+          "item": "寿险合同未到期责任准备金",
+          "excel_row": 7,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.1.2",
+          "item": "非寿险合同未到期责任准备金",
+          "excel_row": 8,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2",
+          "item": "未决赔款责任准备金",
+          "excel_row": 9,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.1",
+          "item": "其中：已发生未报案未决赔款准备金",
+          "excel_row": 10,
+          "source_formulas": {}
+        },
+        {
+          "line": "2",
+          "item": "金融负债",
+          "excel_row": 11,
+          "source_formulas": {
+            "C": "SUM(C12:C15)",
+            "D": "SUM(D12:D15)"
+          }
+        },
+        {
+          "line": "2.1",
+          "item": "卖出回购证券",
+          "excel_row": 12,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.2",
+          "item": "保户储金及投资款",
+          "excel_row": 13,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.3",
+          "item": "衍生金融负债",
+          "excel_row": 14,
+          "source_formulas": {}
+        },
+        {
+          "line": "2.4",
+          "item": "其他金融负债",
+          "excel_row": 15,
+          "source_formulas": {}
+        },
+        {
+          "line": "3",
+          "item": "应付及预收款项",
+          "excel_row": 16,
+          "source_formulas": {
+            "C": "SUM(C17:C25)",
+            "D": "SUM(D17:D25)"
+          }
+        },
+        {
+          "line": "3.1",
+          "item": "应付保单红利",
+          "excel_row": 17,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.2",
+          "item": "应付赔付款",
+          "excel_row": 18,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.3",
+          "item": "预收保费",
+          "excel_row": 19,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.4",
+          "item": "应付分保账款",
+          "excel_row": 20,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.5",
+          "item": "应付手续费及佣金",
+          "excel_row": 21,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.6",
+          "item": "应付职工薪酬",
+          "excel_row": 22,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.7",
+          "item": "应交税费",
+          "excel_row": 23,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.8",
+          "item": "存入分保保证金",
+          "excel_row": 24,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.9",
+          "item": "其他应付及预收款项",
+          "excel_row": 25,
+          "source_formulas": {}
+        },
+        {
+          "line": "4",
+          "item": "预计负债",
+          "excel_row": 26,
+          "source_formulas": {}
+        },
+        {
+          "line": "5",
+          "item": "独立账户负债",
+          "excel_row": 27,
+          "source_formulas": {}
+        },
+        {
+          "line": "6",
+          "item": "资本性负债",
+          "excel_row": 28,
+          "source_formulas": {}
+        },
+        {
+          "line": "7",
+          "item": "其他认可负债",
+          "excel_row": 29,
+          "source_formulas": {
+            "C": "SUM(C30:C32)",
+            "D": "SUM(D30:D32)"
+          }
+        },
+        {
+          "line": "7.1",
+          "item": "递延所得税负债",
+          "excel_row": 30,
+          "source_formulas": {}
+        },
+        {
+          "line": "7.2",
+          "item": "现金价值保证",
+          "excel_row": 31,
+          "source_formulas": {}
+        },
+        {
+          "line": "7.3",
+          "item": "所得税准备",
+          "excel_row": 32,
+          "source_formulas": {}
+        },
+        {
+          "line": "8",
+          "item": "认可负债合计",
+          "excel_row": 33,
+          "source_formulas": {
+            "C": "C5+C11+C16+C26+C27+C28+C29",
+            "D": "D5+D11+D16+D26+D27+D28+D29"
+          }
+        }
+      ]
+    },
+    {
+      "code": "S05",
+      "sheet": "S05-最低资本表",
+      "rows": [
+        {
+          "line": "1",
+          "item": "量化风险最低资本",
+          "excel_row": 5,
+          "source_formulas": {
+            "D": "D6+D11+D15+D23-D27-D28"
+          }
+        },
+        {
+          "line": "1.1",
+          "item": "寿险业务保险风险最低资本合计",
+          "excel_row": 6,
+          "source_formulas": {
+            "D": "SUM(D7:D9)-D10"
+          }
+        },
+        {
+          "line": "1.1.1",
+          "item": "寿险业务保险风险-损失发生风险最低资本",
+          "excel_row": 7,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.1.2",
+          "item": "寿险业务保险风险-退保风险最低资本",
+          "excel_row": 8,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.1.3",
+          "item": "寿险业务保险风险-费用风险最低资本",
+          "excel_row": 9,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.1.4",
+          "item": "寿险业务保险风险-风险分散效应",
+          "excel_row": 10,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2",
+          "item": "非寿险业务保险风险最低资本合计",
+          "excel_row": 11,
+          "source_formulas": {
+            "C": "SUM(C12,C13,-C14)",
+            "D": "SUM(D12,D13,-D14)"
+          }
+        },
+        {
+          "line": "1.2.1",
+          "item": "非寿险业务保险风险-保费及准备金风险最低资本",
+          "excel_row": 12,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.2",
+          "item": "非寿险业务保险风险-巨灾风险最低资本",
+          "excel_row": 13,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.2.3",
+          "item": "非寿险业务保险风险-风险分散效应",
+          "excel_row": 14,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3",
+          "item": "市场风险-最低资本合计",
+          "excel_row": 15,
+          "source_formulas": {
+            "C": "SUM(C16:C21)-C22",
+            "D": "SUM(D16:D21)-D22"
+          }
+        },
+        {
+          "line": "1.3.1",
+          "item": "市场风险-利率风险最低资本",
+          "excel_row": 16,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.2",
+          "item": "市场风险-权益价格风险最低资本",
+          "excel_row": 17,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.3",
+          "item": "市场风险-房地产价格风险最低资本",
+          "excel_row": 18,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.4",
+          "item": "市场风险-境外固定收益类资产价格风险最低资本",
+          "excel_row": 19,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.5",
+          "item": "市场风险-境外权益类资产价格风险最低资本",
+          "excel_row": 20,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.6",
+          "item": "市场风险-汇率风险最低资本",
+          "excel_row": 21,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.3.7",
+          "item": "市场风险-风险分散效应",
+          "excel_row": 22,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.4",
+          "item": "信用风险-最低资本合计",
+          "excel_row": 23,
+          "source_formulas": {
+            "C": "SUM(C24,C25,-C26)",
+            "D": "SUM(D24,D25,-D26)"
+          }
+        },
+        {
+          "line": "1.4.1",
+          "item": "信用风险-利差风险最低资本",
+          "excel_row": 24,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.4.2",
+          "item": "信用风险-交易对手违约风险最低资本",
+          "excel_row": 25,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.4.3",
+          "item": "信用风险-风险分散效应",
+          "excel_row": 26,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.5",
+          "item": "量化风险分散效应",
+          "excel_row": 27,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.6",
+          "item": "特定类别保险合同损失吸收效应",
+          "excel_row": 28,
+          "source_formulas": {
+            "C": "MIN(C29:C30)",
+            "D": "MIN(D29:D30)"
+          }
+        },
+        {
+          "line": "1.6.1",
+          "item": "损失吸收调整-不考虑上限",
+          "excel_row": 29,
+          "source_formulas": {}
+        },
+        {
+          "line": "1.6.2",
+          "item": "损失吸收效应调整上限",
+          "excel_row": 30,
+          "source_formulas": {}
+        },
+        {
+          "line": "2",
+          "item": "控制风险最低资本",
+          "excel_row": 31,
+          "source_formulas": {}
+        },
+        {
+          "line": "3",
+          "item": "附加资本",
+          "excel_row": 32,
+          "source_formulas": {
+            "C": "SUM(C33:C36)",
+            "D": "SUM(D33:D36)"
+          }
+        },
+        {
+          "line": "3.1",
+          "item": "逆周期附加资本",
+          "excel_row": 33,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.2",
+          "item": "D-SII附加资本",
+          "excel_row": 34,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.3",
+          "item": "G-SII附加资本",
+          "excel_row": 35,
+          "source_formulas": {}
+        },
+        {
+          "line": "3.4",
+          "item": "其他附加资本",
+          "excel_row": 36,
+          "source_formulas": {}
+        },
+        {
+          "line": "4",
+          "item": "最低资本",
+          "excel_row": 37,
+          "source_formulas": {
+            "C": "C5+C31+C32",
+            "D": "D5+D31+D32"
+          }
+        }
+      ]
+    }
+  ]
+}

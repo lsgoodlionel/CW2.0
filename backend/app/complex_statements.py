@@ -12,11 +12,12 @@ from pydantic import Field, model_validator
 
 from .complex_consolidation import ComplexConsolidationIn, Strict, Evidence, build_complex, template as complex_template
 from .consolidated_statements import (CashPeriod,EntityCash,EquityPeriod,ProfitFacts,EQ_COLUMNS,CASH_ITEMS,FLOW,
-    map_statement_rows,_profit_facts,_equity,_number,statements_workbook,SOURCE,PDF_SOURCE)
+    map_statement_rows,_profit_facts,_equity,_number,statements_workbook as _base_statements_workbook,SOURCE,PDF_SOURCE)
 from .consolidated_reports import TrialLine
 from .report_disclosures import _read
+from .consolidation_periods import OwnershipPeriod,OwnershipTransaction,CommonRestatement,validate_common,apply_periods,apply_reclassification
 
-VERSION='2026.12.4-complex-statements-1'
+VERSION='2026.12.4-complex-statements-2'
 ZERO=Decimal(0)
 
 
@@ -76,11 +77,18 @@ class ComplexStatementsIn(Strict):
     equity_comparative:EquityPeriod|None=None
     profit_current:ProfitFacts|None=None
     profit_comparative:ProfitFacts|None=None
+    ownership_periods:list[OwnershipPeriod]=Field(default_factory=list,max_length=500,title='持股期间与实际损益分段')
+    ownership_transactions:list[OwnershipTransaction]=Field(default_factory=list,max_length=200,title='保留控制的权益交易')
+    common_restatements:list[CommonRestatement]=Field(default_factory=list,max_length=50,title='同控合并追溯重述证据')
     nonfinancial_group:bool=False
     listing_status:Literal['unspecified','cross_listed','domestic_listed','nonlisted','early_adopter']='unspecified'
 
     @model_validator(mode='after')
     def valid(self):
+        if len({r.key for r in self.ownership_transactions})!=len(self.ownership_transactions):raise ValueError('持股交易标识重复')
+        if len({r.equity_movement_source_ref for r in self.ownership_transactions})!=len(self.ownership_transactions):raise ValueError('各笔权益交易须关联独立变动行，不能重复使用同一来源')
+        if len({r.entity_id for r in self.common_restatements})!=len(self.common_restatements):raise ValueError('同一主体同年重复同控合并须先核定一揽子或分步处理，不能重复追溯')
+        if len({r.event_key for r in self.common_restatements})!=len(self.common_restatements):raise ValueError('同控重述事项重复')
         if not self.current.entities:raise ValueError('四表必须提供真实集团试算，收购/处置测算请使用事项工作流')
         if self.comparative and not self.comparative.entities:raise ValueError('比较期必须提供真实集团试算')
         if len({(b.kind,b.event_key) for b in self.bridges})!=len(self.bridges):raise ValueError('事项期间桥接重复')
@@ -117,13 +125,17 @@ def _entity_rows(payload,result,ident):
 def _net(rows):return sum((Decimal(x['closing']) for x in rows if x['category'] in {'asset','liability','cost'}),ZERO)
 
 
-def _bridge(payload,current,previous,pending):
+def _bridge(payload,current,previous,pending,common_valid=None):
     """证明已计入的期间/计量，不将独立收购测算伪装为调整后总账。"""
     now={e.entity_id:e for e in payload.current.entities};old={e.entity_id:e for e in payload.comparative.entities} if payload.comparative else {}
     acq={x.key:x for x in payload.current.acquisitions};disposed={x.key:x for x in payload.current.disposals}
     bridges={(b.kind,b.event_key):b for b in payload.bridges};departed={x.entity_id:x for x in payload.departed_results}
     justified_add=set();justified_drop=set();cash_changes=[]
     for key,case in acq.items():
+        if case.kind=='common':
+            if not (common_valid or {}).get(key):pending.append('同控收购'+key+'缺已通过的三时点追溯及入账核验')
+            else:justified_add.add(next(r.entity_id for r in payload.common_restatements if r.event_key==key))
+            continue
         bridge=bridges.get(('acquisition',key));measurement=next(x for x in current['complex']['acquisitions'] if x['key']==key)
         if not bridge:
             pending.append('收购'+key+'只有测算，缺取得控制期间和PPA已调整试算桥接');continue
@@ -160,10 +172,12 @@ def _bridge(payload,current,previous,pending):
         justified_add.add(bridge.entity_id);cash_changes.append((bridge,'acquisition'))
     for key,case in disposed.items():
         bridge=bridges.get(('disposal',key));measurement=next(x for x in current['complex']['disposals'] if x['key']==key)
+        if case.kind=='retained_control':
+            matched=[t for t in payload.ownership_transactions if t.key==key and t.changed_on==case.disposal_on and t.share_before==case.prior_interest and t.share_after==case.prior_interest-case.disposed_interest and t.consideration==case.proceeds and t.net_assets_at_change==case.net_assets_excluding_goodwill]
+            if len(matched)!=1:pending.append('保留控制处置'+key+'须按变更日分段核验少数损益及资本公积，不能用期末持股率分摊全年利润')
+            continue
         if not bridge:
             pending.append('处置'+key+'只有收益测算，缺处置前损益、现金与净资产桥接');continue
-        if case.kind=='retained_control':
-            pending.append('保留控制处置'+key+'须按变更日分段核验少数损益及资本公积，不能用期末持股率分摊全年利润');continue
         if not bridge.complete or bridge.entity_id not in old or bridge.entity_id in now or bridge.owner_id not in now:
             pending.append('失控处置'+key+'范围退出及桥接来源不一致');continue
         if bridge.period_from!=date(payload.current.year,1,1) or bridge.period_to!=case.disposal_on:pending.append('处置'+key+'损益须包含期初至丧失控制日')
@@ -196,7 +210,7 @@ def _bridge(payload,current,previous,pending):
         if set(old)-set(now)-justified_drop:pending.append('退出范围没有已核验处置期间桥接')
         old_links={(x.owner_id,x.child_id):x.share for x in payload.comparative.ownership};new_links={(x.owner_id,x.child_id):x.share for x in payload.current.ownership}
         for pair in set(old_links)&set(new_links):
-            if old_links[pair]!=new_links[pair]:pending.append('持续范围持股比例变化须分段利润及权益交易调整，不能只用期末比例')
+            if old_links[pair]!=new_links[pair] and not any(s.year==payload.current.year for s in payload.ownership_periods):pending.append('持续范围持股比例变化须分段利润及权益交易调整，不能只用期末比例')
     expected={(b.kind,b.event_key) for b in payload.bridges};known={('acquisition',k) for k in acq}|{('disposal',k) for k in disposed}
     if expected-known:pending.append('存在无对应实际收购/处置事项的桥接，不能混用其他年度资料')
     expected_departed={b.entity_id for b in payload.bridges if b.kind=='disposal' and b.event_key in disposed and disposed[b.event_key].kind=='loss_of_control'}
@@ -265,7 +279,11 @@ def _build(payload):
         if payload.comparative.year!=year-1 or payload.current.reporting_currency!=payload.comparative.reporting_currency or payload.current.policy_id!=payload.comparative.policy_id:pending.append('两期年度、报告币种或政策不一致')
         if payload.comparative.parent_id!=payload.current.parent_id:pending.append('两期母公司变更须另核重组/反向购买及比较期重述，不能直接并列')
     else:pending.append('缺完整比较期，比较栏保留待核验')
-    changes=_bridge(payload,current,previous,pending)
+    common_valid,restatement_details,reclass=validate_common(payload,current,previous,pending)
+    apply_reclassification(current,reclass.get('current_closing',ZERO),'同控追溯资本及留存分类',pending,'本期')
+    if previous:apply_reclassification(previous,reclass.get('comparative_closing',ZERO),'同控追溯资本及留存分类',pending,'比较期')
+    changes=_bridge(payload,current,previous,pending,common_valid)
+    period_details=apply_periods(payload,current,previous,pending)
     _profit_facts(current,payload.profit_current,pending,'本期')
     if previous:_profit_facts(previous,payload.profit_comparative,pending,'比较期')
     cash,cash_checks,cash_sources=_cash(payload.current,current,payload.cash_current,pending,'本期',changes)
@@ -284,8 +302,8 @@ def _build(payload):
     for label,items in [('本期',current['checks']),('比较期',previous['checks'] if previous else {}),('本期现金',cash_checks),('比较期现金',old_cash_checks),('本期权益',eq_checks),('比较期权益',prior_eq_checks)]:checks.update({label+'-'+k:str(v) for k,v in items.items()})
     return dict(version=VERSION,year=year,company=current['consolidation']['parent'],currency=payload.current.reporting_currency,format='财会〔2019〕16号多层/境外折算合并四表',
         sheets=sheets,checks=checks,pending=sorted(set(pending)),errors=[],worksheet_ready=not pending,statements_ready=not pending,filing_ready=False,review_only=True,source_url=SOURCE,pdf_source=PDF_SOURCE,
-        calculations=dict(current=current['complex'],comparative=previous['complex'] if previous else None),
-        limitations=['支持已有完整来源的无环多层及境外经营折算四表，不假造一层集团','收购须实际控制期间、PPA及现金桥接；处置须退出前损益和来源，测算结果不自动重复入账','同控追溯、保控部分处置的分段归属及复杂组PPA仍有专门核验项，不能只按期末股比处理全年利润','数值具备不等于完整法定附注、审计或专业签收'])
+        calculations=dict(current=current['complex'],comparative=previous['complex'] if previous else None,common_restatements=restatement_details,ownership_periods=period_details),
+        limitations=['支持已有完整来源的无环多层及境外经营折算四表，不假造一层集团','收购须实际控制期间、PPA及现金桥接；处置须退出前损益和来源，测算结果不自动重复入账','同控追溯须最终共同控制起点、三时点原数/重述试算及事件入账；持股变化用真实分段利润而非按天均摊，复杂组PPA及循环持股仍须专门核验','数值具备不等于完整法定附注、审计或专业签收'])
 
 
 def build_complex_statements(payload:ComplexStatementsIn):
@@ -296,6 +314,33 @@ def build_complex_statements(payload:ComplexStatementsIn):
 
 def workspace_validate(raw_dict):return ComplexStatementsIn.model_validate(raw_dict).model_dump(mode='json')
 def workspace_preview(db,raw_dict):return build_complex_statements(ComplexStatementsIn.model_validate(raw_dict))
+
+
+def statements_workbook(data):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    book=load_workbook(BytesIO(_base_statements_workbook(data)))
+    details=data.get('calculations',{})
+    if details.get('common_restatements'):
+        sheet=book.create_sheet('同控追溯对照')
+        sheet.append(['事项','最终控制方','共同控制起点','时点','年度','科目类别','科目','原数','重述数','调整差额','期间发生调整','来源'])
+        for event in details['common_restatements']:
+            for point in event['snapshots']:
+                for row in point['adjustments']:sheet.append([event['event_key'],event['ultimate_controller'],event['common_control_from'],point['point'],point['year'],row['category'],row['account_name'],row['original'],row['restated'],row['difference'],row['movement_difference'],point['source_ref']])
+    if details.get('ownership_periods'):
+        sheet=book.create_sheet('持股期间归属')
+        sheet.append(['年度','项目','起日或交易日','止日','主体/交易','经济比例','归母净利润','少数损益','资本变动','留存变动','少数权益变动','来源'])
+        for period in details['ownership_periods']:
+            sheet.append([period['year'],'期间合计','','','','',period['parent_profit'],period['minority_profit'],'','','','实际分段损益计算；不按天数平均'])
+            for row in period['segments']:
+                if 'transaction' in row:sheet.append([period['year'],'保控权益交易',row['date'],'',row['transaction'],'','','',row['capital_reserve_change'],row['retained_earnings_change'],row['minority_equity_change'],'与权益变动逐笔衔接；处置损益0'])
+                else:
+                    for ident,share in row['effective_ownership'].items():sheet.append([period['year'],'经济归属',row['period_from'],row['period_to'],ident,share,'','','','','',row['source_ref']])
+    for sheet in book:
+        for cells in sheet:
+            for cell in cells:
+                if isinstance(cell.value,str):cell.data_type='s'
+    out=BytesIO();book.save(out);return out.getvalue()
 
 
 router=APIRouter(prefix='/api/reports/consolidation/complex/statements',tags=['complex-statements'],dependencies=[Depends(_read)])
@@ -327,9 +372,13 @@ def template():
     eq_now=dict(eq_old,movements=[dict(kind='综合收益总额',complete=True,source_ref='仅合成归母200少数100',cells={'未分配利润':'200','少数股东权益':'100'})])
     example=dict(current=current,comparative=prior,cash_current=cash_now,cash_comparative=cash_old,equity_current=eq_now,equity_comparative=eq_old,profit_current=deepcopy(profit),profit_comparative=deepcopy(profit),nonfinancial_group=True)
     examples=json.loads(Path(__file__).with_name('complex_statement_examples.json').read_text())
-    return dict(synthetic=True,title='多层及境外折算两期合并四表',notice='仅合成示例；不得将测算商誉/处置收益直接作为已调整单体账，须保留取得控制期间、现金与比较桥接。',example=example,examples=examples,version=VERSION,source_url=SOURCE,pdf_source=PDF_SOURCE,
+    examples.update(json.loads(Path(__file__).with_name('consolidation_period_examples.json').read_text()))
+    return dict(input_schema=ComplexStatementsIn.model_json_schema(),synthetic=True,title='多层及境外折算两期合并四表',notice='仅合成示例；不得将测算商誉/处置收益直接作为已调整单体账，须保留取得控制期间、现金与比较桥接。',example=example,examples=examples,version=VERSION,source_url=SOURCE,pdf_source=PDF_SOURCE,
         fields={'current/comparative':'两期真实复杂集团资料，控制树可多层，境外报表按CAS19折算；没有虚构一层主体',
                 'bridges':'收购/处置的真实控制期间、PPA净资产、商誉、现金和试算来源衔接',
                 'departed_results':'已退出主体期初至丧失控制日损益，即使0也须有已核验来源',
                 'cash_current/cash_comparative':'报告币种实际期间现金，覆盖在期内受控但已退出主体；收购/处置现金按来源调整范围和净额',
+                'common_restatements':'同控三时点原范围/重述/最终控制方账面试算、共同控制起点和法律合并日实际资本及留存入账；系统保留原数与差额',
+                'ownership_periods':'全年无缺口闭区间，各主体真实分段利润和OCI、完整直接持股图，不能按天均摊',
+                'ownership_transactions':'与分段边界一一对应的保控交易、交易日持续计算净资产试算、逐笔权益变动来源；不确认处置损益',
                 'equity_current/profit_current':'两期权益事项及OCI/EPS等明细来源，缺失保留待核验'})
