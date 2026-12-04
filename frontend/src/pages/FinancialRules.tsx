@@ -1,5 +1,6 @@
 import { FillDetails } from './IndustryPackControl'
 import AccountMigrationReview, { MigrationPlan } from '../components/AccountMigrationReview'
+import FinancialAutomationOverview, { AutomationProfile, AccountPolicy, AccountPolicyDetails } from '../components/FinancialAutomationOverview'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Tabs, Tooltip, message } from 'antd'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -13,11 +14,11 @@ type ReferenceDocument = { id: string; title: string; authority: string; standar
 type StandardAccount = { code: string; name: string; category: string; page?: number; section_page?: number; current_name?: string; current_code_by_name?: string; voucher_entry_count: number; migration_blocker: boolean; status: string; migration_action?:string; migration_reason?:string }
 type AccountComparison = { standard: 'small' | 'enterprise'; source_title: string; source_url: string; catalog_status: string; migration: { blocking_code_collisions: number; voucher_entry_count: number; unmapped_legacy_accounts: { code: string; name: string; voucher_entry_count: number }[]; report_status: string }; accounts: StandardAccount[] }
 type AccountPack = { standard: string; industry: string; mode: string; accounts: StandardAccount[] }
-type PackRule = Preset & { disabled: boolean; usable: boolean; overridden:boolean; override_name:string|null; override_id:number|null; override_version:number|null; unavailable_reasons:string[] }
+type PackRule = Preset & { disabled: boolean; usable: boolean; overridden:boolean; override_name:string|null; override_id:number|null; override_version:number|null; unavailable_reasons:string[]; matching_basis?:string[]; activation_state?:string }
 type PackCatalog = { standard: string | null; industry: string; industry_label:string; pack_version: string; rules: PackRule[] }
-type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number;
+type Coverage = { account_count: number; subaccount_count: number; auto_account_count: number; policy_covered_count?:number; policy_subaccount_count?:number;
   accounts: { code: string; name: string; active: boolean; report_key:string|null; auto_candidate: boolean; rule_count:number;
-    subaccounts: { code: string; name: string; active: boolean; rule_count:number; usable_count:number }[] }[] }
+    policy?:AccountPolicy; subaccounts: { code: string; name: string; active: boolean; rule_count:number; usable_count:number; policy?:AccountPolicy }[] }[] }
 const signals = ['采购预付', '办公用品暂估', '审计服务', '财务代理', '公务用车', '业务招待', '银行账户管理费', '银行手续费', '银行利息', '服务器租赁', '车辆租赁', '通讯服务', '车辆燃油', '技术服务', '办公租赁', '软件服务', '办公用品', '物业服务', '办公电费', '办公水费', '差旅服务', '办公维修', '广告推广', '销售运输', '借款利息', '生产材料', '库存商品采购', '股东出资', '短期借款到账', '短期借款归还', '客户回款', '供应商付款', '工资发放', '税费缴纳', '备用金借支', '报销款支付', '支付可退押金', '收取可退押金', '员工归还备用金']
 const events = [{ value: 'invoice_only', label: '仅取得发票' }, { value: 'payment_confirmed', label: '已核实付款' }, { value: 'unpaid', label: '尚未付款' }, { value: 'reimbursement', label: '费用报销' }, { value: 'service_fulfilled', label: '服务已履约' }, { value: 'advance_fulfilled', label: '预收服务已履约' }, { value: 'bank_interest_received', label: '银行利息已入账' }, { value: 'inventory_received_paid', label: '存货验收入库且已付款' }, { value: 'inventory_received_unpaid', label: '存货验收入库尚未付款' }, { value: 'bank_transaction_confirmed', label: '银行回单用途已核实' }]
 const statusLabel: Record<string, string> = { draft: '待审批', approved: '已批准', retired: '已停用' }
@@ -30,9 +31,10 @@ export default function FinancialRules() {
     Object.entries(values).forEach(([k,v]) => v ? next.set(k,v) : next.delete(k))
     setSearchParams(next, {replace})
   }
-  const tabs = ['catalog','coverage','editor','versions','feedback','references','migration','reader']
+  const tabs = ['auto','catalog','coverage','editor','versions','feedback','references','migration','reader']
   const activeTab = tabs.includes(param('tab')) ? param('tab') :
-    param('preset') || param('signal') ? 'editor' : 'catalog'
+    param('preset') || param('signal') ? 'editor' : 'auto'
+  const advanced = param('advanced') === '1' || ['editor','feedback','references','migration','reader'].includes(activeTab)
   const setActiveTab = (tab:string) => update({tab})
   const pagination = (name:string, pageSize:number, count=Infinity) => ({pageSize, showSizeChanger:false,
     current:Math.min(Math.max(1,Math.ceil(count/pageSize)),Math.max(1, Math.floor(Number(param(name))) || 1)), onChange:(n:number) => update({[name]:String(n)},true)})
@@ -53,6 +55,8 @@ export default function FinancialRules() {
   const [rules, setRules] = useState<Rule[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
   const [pack, setPack] = useState<PackCatalog | null>(null)
+  const [automation, setAutomation] = useState<AutomationProfile|null>(null)
+  const [automationError,setAutomationError] = useState(false)
   const [coverage, setCoverage] = useState<Coverage | null>(null)
   const [coverageError, setCoverageError] = useState(false)
   const [selectedPreset, setSelectedPreset] = useState<Preset | null>(null)
@@ -85,7 +89,11 @@ export default function FinancialRules() {
   }
   useEffect(() => {
     void refresh(); void refreshPack(); void refreshCoverage()
+    let active = true
+    http.get<AutomationProfile>('/financial-rules/automation').then(({data})=>{if(active){setAutomation(data);setAutomationError(false)}})
+      .catch(()=>{if(active)setAutomationError(true)})
     http.get<Account[]>('/accounts').then(({ data }) => setAccounts(data.filter((a) => a.is_active)))
+    return ()=>{active=false}
   }, [revision])
   useEffect(() => {
     window.addEventListener('focus', reload)
@@ -177,18 +185,19 @@ export default function FinancialRules() {
   const drill = (code:string, detail='') => update({tab:'catalog',parent:code,detail,q:'',rp:'',unavailable:''})
   const catalog = pack?.rules.filter(rule => (!param('parent') || rule.lines.some(line =>
     line.account_code === param('parent') && (!param('detail') || line.sub_account_name === param('detail')))) && (!param('unavailable') || !rule.usable) &&
-    [rule.name, rule.signal, ...rule.lines.flatMap(line => [line.account_code,line.sub_account_name || ''])].some(v => v.includes(query))) || []
+    [rule.code, rule.name, rule.signal, ...rule.lines.flatMap(line => [line.account_code,line.sub_account_name || ''])].some(v => v.includes(query))) || []
   return <Space direction="vertical" style={{ width: '100%' }} size="middle">
     <Space wrap>
       <Link to="/settings/registration" target="_blank">{pack?.industry_label || '主营行业'}</Link>
       <Link to="/settings/finance" target="_blank">{pack?.standard === 'small' ? '小企业会计准则' : pack?.standard === 'enterprise' ? '企业会计准则' : '设置准则'}</Link>
       <Link to="/accounts" target="_blank">管理科目</Link>
-      <FillDetails after={reload}/>
+      <Button size="small" onClick={()=>update({advanced:advanced?'':'1',tab:advanced?'auto':activeTab})}>{advanced?'收起高级设置':'特殊情况与高级设置'}</Button>
+      {advanced && <details><summary style={{cursor:'pointer'}}>手工补齐明细工具</summary><FillDetails after={reload}/></details>}
     </Space>
     <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
-      { key: 'catalog', label: '适用规则包' }, { key: 'coverage', label: '科目覆盖' },
-      { key: 'editor', label: '新建/调整规则' }, { key: 'versions', label: '账套规则版本' },
-      { key: 'feedback', label: '模型反馈' }, { key: 'migration', label: '科目迁移对照' }, { key: 'references', label: '法规目录' },
+      { key: 'auto', label: '企业自动方案' }, { key: 'catalog', label: '适用规则包' }, { key: 'coverage', label: '科目覆盖' },
+      { key: 'versions', label: '默认与例外版本' },
+      ...(advanced ? [{ key: 'editor', label: '例外规则调整' }, { key: 'feedback', label: '模型反馈' }, { key: 'migration', label: '科目迁移对照' }, { key: 'references', label: '法规目录' }] : []),
       ...(activeTab === 'reader' ? [{key:'reader',label:'原文预览'}] : []),
     ]} />
     {activeTab === 'references' ? <>
@@ -236,8 +245,9 @@ export default function FinancialRules() {
         ]} />
       </Card>
     </> : <>
+    {activeTab === 'auto' && <FinancialAutomationOverview profile={automation} error={automationError} refresh={reload} navigate={setActiveTab}/>}
     {activeTab === 'catalog' && <>
-    <Alert type="warning" showIcon message="系统规则包自动给出草案，不自动过账" description="企业信息中的会计准则和行业决定适用包；本账套批准版本优先。金额、税务和结算仍须核对原件。当前科目表和报表以既有 CW 账套为基线，切换准则不会迁移既有账务。" />
+    <Alert type="info" showIcon message="适用规则包已按企业信息自动匹配，无需复制初始化" description="这是系统默认业务规则。企业特殊口径才需要建立账套覆盖版本；人工停用保持有效。业务发生时按原件条件决定能否制证，生成后不自动过账；切换准则不会改写既有账务。" />
     <Card title={`当前适用规则包 · ${pack?.pack_version || '加载中'}`}>
       <p>{pack?.standard === 'small' ? '小企业会计准则' : pack?.standard === 'enterprise' ? '企业会计准则' : '请先设置执行会计准则'} · 行业档案：{pack?.industry_label || '待识别'} · {pack?.rules.filter((rule) => !rule.disabled && rule.usable).length || 0} 条可用自动候选</p>
       <Space wrap style={{marginBottom:12}}>
@@ -251,20 +261,20 @@ export default function FinancialRules() {
           {l.side === 'debit' ? '借' : '贷'} {l.account_code ? <Link target="_blank" to={'/accounts?code='+encodeURIComponent(l.account_code)}>{l.account_code} {l.sub_account_name}</Link> : '待匹配'}{l.template_code && l.account_code !== l.template_code && <small>（系统原编号 {l.template_code}）</small>}
         </div>) },
         { title:'状态', render:(_:unknown,item:PackRule) => <>
-          <Tag color={item.usable?'green':'default'}>{item.disabled?'已停用':item.overridden?'账套版本优先':item.usable?'自动候选':'待处理'}</Tag>
+          <Tag color={item.usable?'green':item.activation_state==='pending_details'?'blue':'default'}>{item.activation_state==='overridden'?'企业例外版本优先':item.disabled?'人工停用':item.activation_state==='pending_details'?'使用时自动准备明细':item.usable?'已自动启用':'需核对例外'}</Tag>
           {item.override_id && <Button type="link" onClick={() => update({tab:'versions',version:String(item.override_id),vp:''})}>{item.override_name} v{item.override_version}</Button>}
           {item.unavailable_reasons?.map(reason => <div key={reason}>{reason}</div>)}
         </> },
         { title:'依据', render:(_:unknown,item:PackRule) => <details><summary style={{cursor:'pointer'}}>条件与原文</summary>
-          <p>{item.rationale}</p><p>{item.required_evidence}</p><p>{item.source_note}</p>
+          {item.matching_basis?.map((reason,i)=><p key={i}>{reason}</p>)}<p>{item.rationale}</p><p>{item.required_evidence}</p><p>{item.source_note}</p>
           {item.references?.map((link,i) => <Button key={i} size="small" onClick={() => openReference(link)}>{link.label}</Button>)}
         </details> },
-        { title: '调整', render: (_: unknown, item: PackRule) => <Space><Button size="small" onClick={() => fillPreset(item)}>新建账套覆盖版本</Button><Button size="small" onClick={() => void switchPack(item)}>{item.disabled ? '启用' : '停用'}</Button></Space> },
+        { title: '特殊调整', render: (_: unknown, item: PackRule) => <details><summary style={{cursor:'pointer'}}>仅例外时调整</summary><Space direction="vertical"><Button size="small" onClick={() => fillPreset(item)}>新建账套覆盖版本</Button><Button size="small" onClick={() => void switchPack(item)}>{item.disabled ? '恢复系统规则' : '停用此规则'}</Button></Space></details> },
       ]} />
     </Card>
     </>}
     {activeTab === 'coverage' && <Card title="当前账套科目与规则覆盖">
-      <p>一级科目 {coverage?.account_count ?? '—'} 个，二级科目 {coverage?.subaccount_count ?? '—'} 个；当前适配包直接涉及一级科目 {coverage?.auto_account_count ?? '—'} 个。其余科目保留手工建规则入口，不能由票面关键词推断资本化、减值或税务口径。</p>
+      <p>一级科目 {coverage?.account_count ?? '—'} 个、明细 {coverage?.subaccount_count ?? '—'} 个；通用核验覆盖 {coverage?.policy_covered_count ?? '—'} 个一级科目和 {coverage?.policy_subaccount_count ?? '—'} 个明细，无需逐项设置。业务制证模板直接涉及 {coverage?.auto_account_count ?? '—'} 个一级科目，仍须满足原件、用途和期间条件。</p>
       <Button onClick={() => update({tab:'migration',filter:'1'})}>对照准则科目与行业目录</Button>
       <p>会小企与税务归集根据名称和类别对应科目，仅用于归集核对，不代表企业准则正式报表。</p>
       <Space wrap style={{marginBottom:12}}>
@@ -278,10 +288,13 @@ export default function FinancialRules() {
         { title: '科目', width:180, render: (_, item) => <Link target="_blank" to={'/accounts?code='+encodeURIComponent(item.code)}>{item.code} {item.name}{!item.active && '（停用）'}</Link> },
         { title: '明细科目', render: (_, item) => item.subaccounts.length ?
           <details><summary style={{cursor:'pointer'}}>{item.subaccounts.length} 项</summary>{item.subaccounts.map(s =>
-            <div key={s.code}>{s.code} {s.name} · {s.rule_count ? <Button type="link" size="small" onClick={() => drill(item.code,s.name)}>{s.usable_count}/{s.rule_count} 条可用</Button> : <><span>暂无预设</span> <Button size="small" onClick={() => newAccountRule(item.code,s.name)}>新建规则</Button></>}{!s.active && '（停用）'}</div>)}</details> : '—' },
+            <div key={s.code}>{s.code} {s.name} · {s.rule_count ? <Button type="link" size="small" onClick={() => drill(item.code,s.name)}>{s.usable_count}/{s.rule_count} 条可用业务模板</Button> : <span>沿用父科目通用核验</span>}{!s.active && '（停用）'}<AccountPolicyDetails policy={s.policy}/>{advanced && <Button size="small" onClick={() => newAccountRule(item.code,s.name)}>特殊口径调整</Button>}</div>)}</details> : '—' },
         { title:'会小企与税务归集', render:(_,item) => item.report_key ? '已映射' : <Tag color="orange">无映射</Tag> },
-        { title: '系统规则', render: (_, item) =>
-          item.rule_count ? <Button type="link" onClick={() => drill(item.code)}>{item.rule_count} 条预设{item.auto_candidate?' · 有候选':''}</Button> : <Space>暂无预设<Button size="small" onClick={() => newAccountRule(item.code)}>新建规则</Button></Space> },
+        { title: '系统核验与业务模板', render: (_, item) => <Space direction="vertical" size={2}>
+          <AccountPolicyDetails policy={item.policy}/>
+          {item.rule_count ? <Button type="link" onClick={() => drill(item.code)}>{item.rule_count} 条业务预设{item.auto_candidate?' · 有可用规则':''}</Button> : <span>特殊业务按证据判断，无需先建规则</span>}
+          {advanced && <Button size="small" onClick={() => newAccountRule(item.code)}>特殊口径调整</Button>}
+        </Space> },
       ]} />
     </Card>}
     {activeTab === 'feedback' && <Card title="模型建议人工反馈"><Space direction="vertical"><span>智能收集页可记录采纳、修正或拒绝。此处导出受控标签与科目计数，供开发者总结；不含原始票据、姓名或税号，也不会自动发布财务规则。</span><Button onClick={() => void downloadFeedback()}>下载当前账套脱敏反馈包</Button></Space></Card>}
@@ -318,6 +331,12 @@ export default function FinancialRules() {
       </Form>
     </Card>}
     {activeTab === 'versions' && <>
+      <Card title="当前系统自动基线" loading={!automation && !automationError}>
+        {automationError ? <Alert type="warning" message="自动基线读取失败" action={<Button onClick={reload}>重新读取</Button>}/> : <>
+          <p><Tag color={automation?.ready?'green':'orange'}>{automation?.ready?'自动生效 · 无需初始化':'企业资料待补全'}</Tag><code>{automation?.version}</code> · 系统包 {automation?.pack_version}</p>
+          <p>该版本由当前企业资料、实际适用规则及人工覆盖状态自动计算；资料或规则变化后自动重新匹配。下方账套版本仅记录企业特殊调整，空白不代表没有生效规则。</p>
+        </>}
+      </Card>
       <Card title={`系统预设基线 · ${pack?.pack_version || '加载中'}`}>
         <p>{pack?.industry_label} · {pack?.standard === 'small' ? '小企业会计准则' : pack?.standard === 'enterprise' ? '企业会计准则' : '待设置执行准则'} · 当前有 {baseline.length} 条可用预设。调整后在本账套生成独立版本。</p>
         <Table rowKey="code" size="small" loading={!pack} dataSource={baseline}
@@ -329,9 +348,9 @@ export default function FinancialRules() {
           ]}/>
       </Card>
       <Card title="当前账套规则版本">
-      <p>系统预设按企业资料直接匹配，本页记录由本账套新建、批准或停用的规则。<Button type="link" onClick={() => setActiveTab('catalog')}>查看预设或创建覆盖版本</Button></p>
+      <p>这里只记录企业特殊口径。正常使用沿用自动基线，不需要复制、初始化或逐条批准；批准的企业版本优先，停用后保留历史。<Button type="link" onClick={() => setActiveTab('catalog')}>查看自动规则与特殊调整</Button></p>
       {param('version') && <Button onClick={() => update({version:'',vp:''})}>显示全部账套版本</Button>}
-      <Table rowKey="id" dataSource={rules.filter(r => !param('version') || String(r.id) === param('version'))} locale={{emptyText:'当前没有符合条件的账套版本'}} pagination={pagination('vp',10,param('version')?1:rules.length)} columns={[
+      <Table rowKey="id" dataSource={rules.filter(r => !param('version') || String(r.id) === param('version'))} locale={{emptyText:'没有企业例外版本，沿用系统自动基线即可'}} pagination={pagination('vp',10,param('version')?1:rules.length)} columns={[
       { title: '名称', dataIndex: 'name' }, { title: '版本', dataIndex: 'version', render: (v: number) => `v${v}` },
       { title: '标签', dataIndex: 'signal' }, { title: '角色', dataIndex: 'role', render: (v: string) => v === 'buyer' ? '购方' : v === 'seller' ? '销方' : '银行往来' },
       { title: '事件', dataIndex: 'event', render: (v: string) => events.find((e) => e.value === v)?.label || v },

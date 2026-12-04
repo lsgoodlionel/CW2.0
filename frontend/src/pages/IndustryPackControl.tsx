@@ -53,9 +53,9 @@ export function ProfileLinks({ company, after }: {company?:Company|null; after?:
   const saved = company || profile
   return <Space wrap style={{marginBottom:12}}>
     {saved && <span>已保存 · {saved.accounting_standard} · {saved.industry || '未设置行业'}</span>}
-    <FillDetails after={after}/>
-    <Link to="/financial-rules?tab=catalog" target="_blank">适用规则</Link>
-    <Link to="/financial-rules?tab=migration" target="_blank">科目迁移对照</Link>
+    <span>保存企业资料或首次制证时自动准备常规规则与明细，无需逐项初始化。</span>
+    <Link to="/financial-rules?tab=auto" target="_blank">查看企业自动方案</Link>
+    <details><summary style={{cursor:'pointer'}}>特殊情况与高级工具</summary><Space direction="vertical"><FillDetails after={after}/><Link to="/financial-rules?tab=migration" target="_blank">科目迁移对照</Link></Space></details>
     {company ? <Link to="/accounts" target="_blank">会计科目</Link> : <Link to="/settings/finance" target="_blank">企业设置</Link>}
   </Space>
 }
