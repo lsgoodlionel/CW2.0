@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 258 个类型。
+ * 共 281 个类型。
  */
 /* eslint-disable */
 
@@ -248,8 +248,89 @@ export interface BalanceSheetRowOut {
   begin: number | null
 }
 
+export interface BankIn {
+  year: number
+  report_on: string
+  bank_class?: 'unconfirmed' | 'first' | 'second' | 'third'
+  domestic_systemic?: boolean | null
+  global_systemic?: boolean | null
+  listed?: boolean | null
+  advanced_method?: boolean | null
+  classification_source_ref?: string
+  classification?: ClassificationProfile
+  established_on?: string | null
+  first_new_rules_report_on?: string | null
+  first_report_source_ref?: string
+  first_report_exemption_source_ref?: string
+  systemic_zero_exemption_source_ref?: string
+  special_rules_reviewed?: boolean
+  special_rules_source_ref?: string
+  unit?: string
+  periods?: BankPeriod[]
+}
+
+export interface BankPeriod {
+  source_ref?: string
+  complete?: boolean
+  as_of: string
+  cells?: Cell[]
+  ledger_scope_equal?: boolean | null
+  scope_source_ref?: string
+  scope_entities?: string[]
+  assets_scope_adjustment?: number | string | null
+  liabilities_scope_adjustment?: number | string | null
+  equity_scope_adjustment?: number | string | null
+  minimum_eight_percent_standard?: boolean | null
+  capital_requirement_source_ref?: string
+  temporary_reserve_exemption?: boolean | null
+  liquidity_averaging?: 'unconfirmed' | 'end' | 'daily'
+  liquidity_basis_source_ref?: string
+}
+
 export interface BatchCreate {
   idempotency_key?: string | null
+}
+
+export interface BundleProfitSegment {
+  source_ref: string
+  complete?: boolean
+  period_from: string
+  period_to: string
+  net_profit: number | string
+  other_net_asset_change?: number | string | null
+  lines?: TrialLine[]
+}
+
+export interface BundleStage {
+  source_ref: string
+  complete?: boolean
+  changed_on: string
+  share_before: number | string
+  share_after: number | string
+  proceeds: number | string
+  net_assets_at_change: number | string
+  trial: TrialLine[]
+  oci_movement_source_ref: string
+  minority_movement_source_ref: string
+  control_retained?: boolean
+}
+
+export interface BundledDisposal {
+  source_ref: string
+  complete?: boolean
+  disposal_key: string
+  owner_id: string
+  entity_id: string
+  bundle_judgement_source_ref: string
+  stages: BundleStage[]
+  profits: BundleProfitSegment[]
+  other_reclassifiable_oci: number | string
+  reclassification_source_ref: string
+  original_common_control: boolean
+  origin_source_ref: string
+  historical_common_control_capital: number | string
+  common_capital_to_profit: number | string
+  common_capital_to_retained: number | string
 }
 
 export interface CSM {
@@ -317,9 +398,50 @@ export interface CashPeriod {
   internal_flows_complete?: boolean
 }
 
+export interface Cell {
+  source_ref?: string
+  complete?: boolean
+  table: 'CC1' | 'OV1' | 'KM1' | 'T3' | 'T4' | 'AUX'
+  line: string
+  column?: 'value' | 'rwa' | 'minimum'
+  value?: number | string | null
+}
+
 export interface ChangePwIn {
   old_password: string
   new_password: string
+}
+
+export interface ClaimPayment {
+  source_ref?: string
+  complete?: boolean
+  key: string
+  paid_on: string
+  amount: number | string
+  recovery_cost?: number | string
+  incurred_on?: string | null
+  annual_spot_rate?: number | string | null
+}
+
+export interface ClassificationPoint {
+  source_ref?: string
+  complete?: boolean
+  as_of?: string | null
+  adjusted_exposure?: number | string | null
+  foreign_claims?: number | string | null
+  foreign_liabilities?: number | string | null
+}
+
+export interface ClassificationProfile {
+  baseline?: ClassificationPoint
+  baseline_kind?: 'unconfirmed' | 'initial_2022' | 'regulatory'
+  baseline_regulatory_ref?: string
+  monitoring?: ClassificationPoint[]
+  continuity_source_ref?: string
+  approved_class?: 'unconfirmed' | 'first' | 'second' | 'third'
+  reported_on?: string | null
+  effective_on?: string | null
+  transition_source_ref?: string
 }
 
 export interface CommonRestatement {
@@ -411,6 +533,8 @@ export interface ComplexConsolidationIn {
   policy_id?: string
   parent_id?: string | null
   scope_complete?: boolean
+  reciprocal_ordinary_rights_confirmed?: boolean
+  reciprocal_rights_source_ref?: string
   entities?: GroupEntity[]
   ownership?: Ownership[]
   translations?: FXTranslation[]
@@ -433,6 +557,7 @@ export interface ComplexStatementsIn {
   ownership_periods?: OwnershipPeriod[]
   ownership_transactions?: OwnershipTransaction[]
   common_restatements?: CommonRestatement[]
+  bundled_disposals?: BundledDisposal[]
   nonfinancial_group?: boolean
   listing_status?: 'unspecified' | 'cross_listed' | 'domestic_listed' | 'nonlisted' | 'early_adopter'
 }
@@ -517,6 +642,30 @@ export interface CoverageUnit {
 
 export interface CreatedOut {
   id: number
+}
+
+export interface Credit {
+  source_ref?: string
+  complete?: boolean
+  instrument_id?: string
+  original_on?: string | null
+  opening_on?: string | null
+  final_recovery_on?: string | null
+  annual_rate?: number | string | null
+  rate_basis_confirmed?: boolean
+  rate_source_ref?: string
+  credit_status_source_ref?: string
+  initial_purchase_price?: number | string | null
+  initial_expected?: Payment[]
+  actual_receipts?: Payment[]
+  actual_receipts_complete?: boolean
+  opening_net_book?: number | string | null
+  opening_cumulative_allowance?: number | string | null
+  current_gross_book?: number | string | null
+  expected_paths?: Path[]
+  cashflow_modification?: boolean
+  derecognition_not_required?: boolean
+  modification_source_ref?: string
 }
 
 export interface CreditLoss {
@@ -690,6 +839,33 @@ export interface DepartedResults {
   lines?: TrialLine[]
 }
 
+export interface DetailsIn {
+  year: number
+  as_of?: string | null
+  mode?: 'official_grid' | 'risk_rollup' | 'stress'
+  unit?: string
+  table_ids?: string[]
+  cells?: GridCell[]
+  insurance_source?: InsuranceSource | null
+  risks?: RiskLine[]
+  expected_risk_totals?: Record<string, number | string>
+  risk_totals_source_ref?: string
+  stress_frequency?: 'quarterly' | 'annual'
+  required_stress_keys?: string[]
+  risk_totals_as_of?: string | null
+  risk_totals_scope?: 'unconfirmed' | 'company' | 'group'
+  scenarios?: StressScenario[]
+  reverse?: ReverseStress | null
+  import_sha256?: string | null
+  scope?: 'unconfirmed' | 'company' | 'group'
+  scope_source_ref?: string
+  scope_complete?: boolean
+  current_rules_source_ref?: string
+  group_net_assets?: number | string | null
+  group_prudential_adjustment?: number | string | null
+  group_statement_source_ref?: string
+}
+
 export interface Disposal {
   source_ref: string
   complete?: boolean
@@ -709,6 +885,10 @@ export interface Disposal {
   oci_treatment_reviewed?: boolean
   is_bundled_transaction?: boolean
   bundle_accounting_reviewed?: boolean
+  original_common_control?: boolean | null
+  original_common_origin_source_ref?: string
+  original_common_capital_to_profit?: number | string | null
+  original_common_capital_to_retained?: number | string | null
 }
 
 export interface DocumentPreviewIn {
@@ -1091,6 +1271,15 @@ export interface FinanceOut {
   net_margin: number
 }
 
+export interface GridCell {
+  source_ref?: string
+  complete?: boolean
+  table: string
+  cell: string
+  value?: number | string | null
+  text_value?: string | null
+}
+
 export interface GroupEntity {
   source_ref: string
   complete?: boolean
@@ -1229,6 +1418,13 @@ export interface InsuranceRegulatoryIn {
   previous?: InsurancePeriod
   latest_rules_reviewed?: boolean
   latest_rules_source_ref?: string
+}
+
+export interface InsuranceSource {
+  workspace_id: number
+  revision: number
+  fingerprint: string
+  lines?: Record<string, string[]>
 }
 
 export interface LedgerGroupOut {
@@ -1386,6 +1582,18 @@ export interface ManualSelection {
   reason: string
 }
 
+export interface MeasurementIn {
+  year: number
+  measurement_date: string
+  currency?: string
+  unit?: 'yuan' | 'ten_thousand_yuan'
+  kind: 'paa' | 'vfa' | 'poci' | 'stage3'
+  paa?: PAA | null
+  vfa?: VFA | null
+  poci?: Credit | null
+  stage3?: Credit | null
+}
+
 export interface MemberAddIn {
   username: string
   is_tenant_admin?: boolean
@@ -1513,10 +1721,68 @@ export interface OwnershipTransaction {
   control_retained?: boolean
   bundled_transaction?: boolean
   equity_movement_source_ref: string
+  owner_equity_before?: TrialLine[]
+  intraday_order?: number | null
+  intraday_order_source_ref?: string
+}
+
+export interface PAA {
+  source_ref?: string
+  complete?: boolean
+  group_id?: string
+  coverage_start?: string | null
+  coverage_end?: string | null
+  period_start?: string | null
+  period_end?: string | null
+  longest_contract_months?: number | null
+  approximation_basis?: string
+  cashflow_volatility_not_significant?: boolean
+  contract_scope_source_ref?: string
+  opening_lrc_excluding_loss?: number | string | null
+  opening_loss_component?: number | string | null
+  premiums_received?: number | string | null
+  acquisition_cash?: number | string | null
+  opening_acquisition_asset?: number | string | null
+  acquisition_policy?: 'capitalize' | 'expense'
+  acquisition_amortization?: number | string | null
+  financing_adjustment?: number | string | null
+  financing_source_ref?: string
+  investment_component?: number | string | null
+  adjusted_premiums_total?: number | string | null
+  revenue_method?: 'time' | 'expected_service'
+  risk_periods?: RiskPeriod[]
+  revenue_pattern_source_ref?: string
+  loss_indicator?: boolean | null
+  fulfilment_remaining?: number | string | null
+  loss_assessment_source_ref?: string
+  incurred_claims?: ClaimPayment[]
+  claims_complete?: boolean
+  claims_discount_exemption?: boolean
+  claims_annual_rate?: number | string | null
+  claims_rate_source_ref?: string
+  claims_risk_adjustment?: number | string | null
+  claims_ra_source_ref?: string
 }
 
 export interface PackSwitchIn {
   disabled: boolean
+}
+
+export interface Path {
+  source_ref?: string
+  complete?: boolean
+  key: string
+  probability: number | string
+  payments?: Payment[]
+}
+
+export interface Payment {
+  source_ref?: string
+  complete?: boolean
+  key: string
+  paid_on: string
+  amount: number | string
+  recovery_cost?: number | string
 }
 
 export interface PeriodBridge {
@@ -1746,6 +2012,7 @@ export interface RestatedSnapshot {
   original: ComplexConsolidationIn
   restated: ComplexConsolidationIn
   ultimate_controller_entities?: GroupEntity[]
+  ultimate_controller_group?: ComplexConsolidationIn | null
   capital_reserve_available: number | string
 }
 
@@ -1759,6 +2026,15 @@ export interface RetainedChange {
 export interface ReversalConfirmation {
   preview_token: string
   confirmed_full_reversal: boolean
+}
+
+export interface ReverseStress {
+  source_ref?: string
+  complete?: boolean
+  actual_loss_per_unit?: number | string | null
+  core_loss_per_unit?: number | string | null
+  minimum_increase_per_unit?: number | string | null
+  linear_valid_to?: number | string | null
 }
 
 export interface ReviewIn {
@@ -1777,12 +2053,41 @@ export interface Risk {
   conclusion: string
 }
 
+export interface RiskLine {
+  source_ref?: string
+  complete?: boolean
+  s05_line?: string
+  factor_mode?: 'catalog' | 'verified_custom'
+  asset_category?: string
+  bank_type?: 'unconfirmed' | 'large_state' | 'policy' | 'joint_stock' | 'city' | 'rural' | 'foreign_A_or_above' | 'other'
+  bank_capital_ratio?: number | string | null
+  rating?: string
+  modified_duration?: number | string | null
+  characteristic_sum?: number | string | null
+  characteristic_source_ref?: string
+  default_rule_applicability_confirmed?: boolean
+  ident: string
+  risk: 'market' | 'credit' | 'insurance'
+  exposure?: number | string | null
+  factor?: number | string | null
+  factor_effective_from?: string | null
+  factor_source_ref?: string
+}
+
 export interface RiskOutcome {
   source_ref?: string
   complete?: boolean
   key: string
   probability: number | string
   loss_present_value: number | string
+}
+
+export interface RiskPeriod {
+  source_ref?: string
+  complete?: boolean
+  starts_on: string
+  ends_on: string
+  weight: number | string
 }
 
 export interface RoleIn {
@@ -1917,6 +2222,23 @@ export interface StepOut {
   id: number
   step_no: number
   approver_name: string
+}
+
+export interface StressScenario {
+  source_ref?: string
+  complete?: boolean
+  forecast_date?: string | null
+  key: string
+  kind: 'base' | 'required' | 'own'
+  actual_capital?: number | string | null
+  core_capital?: number | string | null
+  minimum_capital?: number | string | null
+  actual_delta?: number | string | null
+  core_delta?: number | string | null
+  minimum_delta?: number | string | null
+  shock_description?: string
+  management_action?: boolean
+  management_action_source_ref?: string
 }
 
 export interface SubAccountCreate {
@@ -2244,6 +2566,14 @@ export interface TrialLine {
   source_ref: string
 }
 
+export interface Unit {
+  source_ref?: string
+  complete?: boolean
+  key: string
+  period: 'current' | 'future'
+  units: number | string
+}
+
 export interface UploadSelection {
   document_ids: number[]
   include_related?: boolean
@@ -2280,6 +2610,43 @@ export interface UserUpdate {
   job_name?: string | null
   preset_role_ids?: number[] | null
   role_ids?: number[] | null
+}
+
+export interface VFA {
+  source_ref?: string
+  complete?: boolean
+  group_id?: string
+  underlying_identified?: boolean
+  policyholder_substantial_returns?: boolean
+  benefits_substantially_vary?: boolean
+  scope_source_ref?: string
+  is_reinsurance?: boolean
+  opening_csm?: number | string | null
+  opening_loss?: number | string | null
+  additions?: number | string | null
+  fx?: number | string | null
+  underlying_opening?: number | string | null
+  underlying_closing?: number | string | null
+  entity_share_opening?: number | string | null
+  entity_share_closing?: number | string | null
+  share_change_source_ref?: string
+  entity_distributions?: number | string | null
+  entity_injections?: number | string | null
+  future_service_adverse_change?: number | string | null
+  future_service_source_ref?: string
+  closing_nonunderlying_fulfilment?: number | string | null
+  risk_mitigation_elected?: boolean
+  eligible_financial_change?: number | string | null
+  mitigation_to_profit?: number | string | null
+  written_risk_strategy?: boolean
+  economic_offset?: boolean
+  credit_risk_not_dominant?: boolean
+  mitigation_source_ref?: string
+  loss_service_allocation?: number | string | null
+  loss_risk_release?: number | string | null
+  loss_finance_allocation?: number | string | null
+  loss_allocation_source_ref?: string
+  units?: Unit[]
 }
 
 export interface ValuationIn {
@@ -2411,7 +2778,7 @@ export interface WorkflowMetaOut {
 
 export interface WorkspaceIn {
   title: string
-  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements' | 'valuation' | 'regulatory' | 'insurance_regulatory'
+  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements' | 'valuation' | 'regulatory' | 'insurance_regulatory' | 'advanced_measurement' | 'regulatory_details' | 'bank_disclosures'
   year: number
   payload: Record<string, unknown>
   synthetic?: boolean
@@ -2419,7 +2786,7 @@ export interface WorkspaceIn {
 
 export interface WorkspaceUpdate {
   title: string
-  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements' | 'valuation' | 'regulatory' | 'insurance_regulatory'
+  kind: 'statutory_notes' | 'sector_statements' | 'complex_consolidation' | 'complex_statements' | 'valuation' | 'regulatory' | 'insurance_regulatory' | 'advanced_measurement' | 'regulatory_details' | 'bank_disclosures'
   year: number
   payload: Record<string, unknown>
   synthetic?: boolean
