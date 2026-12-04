@@ -8,6 +8,7 @@ import SettlementOperationsReview from '../components/SettlementOperationsReview
 import ExpenseSplitReview from '../components/ExpenseSplitReview'
 import RelationSuggestions from '../components/RelationSuggestions'
 import TransactionPerspective from '../components/TransactionPerspective'
+import UploadOutcomeReview from '../components/UploadOutcomeReview'
 import ManualGroupReview from '../components/ManualGroupReview'
 import SettlementGuide from '../components/SettlementGuide'
 
@@ -68,7 +69,7 @@ type QueueRow = {
   issue?: string
 }
 
-type UploadItem = {
+export type UploadItem = {
   document_ids: number[]
   evidence?: string[]
   next_step?: string
@@ -326,6 +327,28 @@ export default function Intake() {
       message.info([...data.issues, data.next_step].filter(Boolean).join('。'), 8)
       openPrefill(data.document_ids, data.business_context)
     }
+  }
+
+  const focusOutcome = async (item:UploadItem) => {
+    // 先读取整组当前状态。404/权限错误时不默认选中不完整的原件范围。
+    const loaded:CollectedDocument[]=[]
+    for (let offset=0;offset<item.document_ids.length;offset+=5) {
+      const responses=await Promise.all(item.document_ids.slice(offset,offset+5)
+        .map(id=>http.get<CollectedDocument>('/intake/documents/'+id)))
+      loaded.push(...responses.map(response=>response.data))
+    }
+    const ids=new Set(loaded.map(doc=>doc.id))
+    currentIds.current=item.document_ids
+    setBatchId(null)
+    setDocuments(previous=>[...loaded,...previous.filter(doc=>!ids.has(doc.id))])
+    setSelectedId(loaded.find(doc=>!doc.voucher_id && !doc.expense_claim_id)?.id ?? loaded[0]?.id ?? null)
+    // 已生成或已归属原件只读显示，不能被默认送入再次制证。
+    setSelectedIds(loaded.filter(doc=>!doc.voucher_id && !doc.expense_claim_id
+      && ['recognized','needs_review','unassigned'].includes(doc.status)).map(doc=>doc.id))
+    setBusinessContext(item.status==='prefill'?item.business_context:'未说明')
+    setGroups([]);setMatches([]);setSuggestion(null);setTemplatePreview(null)
+    setRevision(version=>version+1)
+    window.requestAnimationFrame(()=>document.getElementById('intake-review')?.scrollIntoView({behavior:'smooth'}))
   }
 
   const processUploads = async (files: File[]) => {
@@ -755,26 +778,9 @@ export default function Intake() {
       </Card>}
       {!!failedFiles.length && <Alert type="warning" showIcon message="上传不完整，本次暂未自动制证"
         description={`未收集：${failedFiles.join('、')}。请重新选择整组文件上传，系统会复用已收集的原件。`} />}
-      {!!uploadItems.length && <Card title={`本次处理 · 待复核草稿 ${uploadItems.filter(i=>i.status==='draft').length} 组 · 已补件 ${uploadItems.filter(i=>i.status==='attached').length} 组 · 需核对 ${uploadItems.filter(i=>i.status!=='draft' && i.status!=='attached').length} 组`}>
-        <List size="small" pagination={{pageSize:6, hideOnSinglePage:true}} dataSource={uploadItems}
-          renderItem={item => <List.Item><Space direction="vertical" size={4}>
-            <Space wrap>
-              <Tag color={item.status==='draft'||item.status==='attached'?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):
-                item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:'需核对'}</Tag>
-              {item.status==='attached' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">核对凭证 #{item.voucher_id}</Button>}
-              <span>{item.document_ids.map(id => documents.find(d=>d.id===id)?.original_name || '原件 #'+id).join('、')}</span>
-              {item.status==='draft' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">复核草稿 #{item.voucher_id}</Button>}
-              {item.prior_voucher_ids?.map(id=><Button key={id} size="small" onClick={()=>navigate('/vouchers/'+id)}>核对原凭证 #{id}</Button>)}
-              {item.status==='review' && claimFor(item) && <Button size="small" disabled={applying}
-                onClick={()=>{const claim=claimFor(item); if(claim) applyMatches([claim])}}>确认补到报销单</Button>}
-              {item.status==='prefill' && <Button size="small" onClick={()=>openPrefill(item.document_ids, item.business_context)}>核对预填</Button>}
-            </Space>
-            {!!item.related_ids?.length && <span>已合并此前收集的原件 #{item.related_ids.join('、')}</span>}
-            {!!item.evidence?.length && <Typography.Text type="secondary">{item.evidence.join(' · ')}</Typography.Text>}
-            {item.status!=='draft' && !!item.issues?.length && <span>{item.issues.join('；')}</span>}
-            {item.next_step && <Typography.Text strong>{item.next_step}</Typography.Text>}
-          </Space></List.Item>} />
-      </Card>}
+      <UploadOutcomeReview items={uploadItems} names={Object.fromEntries(documents.map(doc=>[doc.id,doc.original_name]))}
+        disabled={processing || applying} onFocus={focusOutcome} onPrefill={openPrefill} onPrior={id=>navigate('/vouchers/'+id)}
+        canClaim={item=>!!claimFor(item)} onClaim={item=>{const claim=claimFor(item);if(claim) applyMatches([claim])}}/>
       <SettlementGuide />
       <Row id="intake-review" gutter={[16, 16]}>
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>

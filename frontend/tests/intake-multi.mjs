@@ -22,7 +22,8 @@ try {
  browser=await chromium.launch({channel:'chrome',headless:true})
  const page=await browser.newPage()
  page.setDefaultTimeout(12000)
- const errors=[], docs=[], groups=[], uploads=[], confirmations=[]
+ const errors=[], docs=[], groups=[], uploads=[], confirmations=[], focused=[]
+ let inaccessibleDocument
  page.on('pageerror',error=>errors.push(error.message))
  const reason='同一笔差旅报销业务'
  await page.route('**/api/**',async route=>{
@@ -45,6 +46,14 @@ try {
        docs.push(doc)
        return {index,status:'created',document:doc}
      })}
+   } else if(/\/documents\/\d+$/.test(url.pathname) && req.method()==='GET') {
+     const id=Number(url.pathname.split('/').at(-1))
+     focused.push(id)
+     if(id===inaccessibleDocument) {
+       await route.fulfill({status:404,json:{detail:'原件不属于当前账套或已移除'}})
+       return
+     }
+     json=docs.find(doc=>doc.id===id)
    } else if(url.pathname.endsWith('/documents')) json=docs
    else if(url.pathname.endsWith('/batches') && docs.length)
      json=[{id:7,status:'open',total:docs.length,assigned:0,needs_review:docs.length,document_ids:docs.map(d=>d.id)}]
@@ -67,6 +76,7 @@ try {
  await page.goto(server.resolvedUrls.local[0]+'fixture')
  const upload=names=>page.locator('input[type=file]').setInputFiles(names.map(name=>({name,mimeType:'application/pdf',buffer:Buffer.from('fixture')})))
  await upload(['a.pdf','b.pdf','c.pdf','d.pdf'])
+ await page.getByText('已生成或已补件 1 组（展开复核）',{exact:true}).click()
  await page.getByText('复核草稿 #758',{exact:true}).waitFor()
  assert.deepEqual(groups,[[1,2,3,4]])
  assert.deepEqual(uploads,[[null,['a.pdf','b.pdf','c.pdf']],['7',['d.pdf']]])
@@ -81,6 +91,22 @@ try {
  await page.getByText('待补付款回单',{exact:true}).waitFor()
  await page.getByText('只保存关联，待补证',{exact:true}).click()
  await page.getByText('已关联待补证 #99',{exact:true}).waitFor()
+ await page.getByText('仍有 1 组需要处理',{exact:true}).waitFor()
+ await Promise.all([
+   page.waitForResponse(response=>response.url().endsWith('/documents/6')),
+   page.getByRole('button',{name:'查看本组原件',exact:true}).click(),
+ ])
+ assert.deepEqual(focused.slice(-2).sort(),[5,6])
+ assert.equal(await page.getByRole('checkbox',{name:'选择原件 x.pdf'}).isChecked(),true)
+ assert.equal(await page.getByRole('checkbox',{name:'选择原件 y.pdf'}).isChecked(),true)
+ assert.equal(groups.length,1)
+ inaccessibleDocument=6
+ await page.getByRole('button',{name:'查看本组原件',exact:true}).click()
+ await page.locator('.ant-alert-message').getByText('原件不属于当前账套或已移除',{exact:true}).waitFor()
+ assert.equal(await page.getByRole('checkbox',{name:'选择原件 x.pdf'}).isChecked(),true)
+ assert.equal(await page.getByRole('checkbox',{name:'选择原件 y.pdf'}).isChecked(),true)
+ assert.equal(groups.length,1)
+ inaccessibleDocument=undefined
  assert.deepEqual(confirmations,[{document_ids:[5,6],reason,token:'fixture'}])
  await page.getByRole('checkbox',{name:'选择原件 y.pdf'}).uncheck()
  await page.getByText('手动关联所选原件（1 份）',{exact:true}).click()
@@ -89,8 +115,9 @@ try {
  await page.getByPlaceholder('关联依据',{exact:false}).fill(reason)
  await page.getByText('预览关联',{exact:true}).click()
  await page.getByText('确认补到原凭证',{exact:true}).click()
+ await page.getByText('已生成或已补件 1 组（展开复核）',{exact:true}).click()
  await page.getByText('核对凭证 #758',{exact:true}).waitFor()
  assert.deepEqual(confirmations[1],{document_ids:[5,1],reason,token:'reference'})
  assert.deepEqual(errors,[])
- console.log('Passed multi-file upload, single-group retention, partial failure and manual association')
+ console.log('Passed multi-file upload, exception focus, missing document guard, partial failure and manual association')
 }finally{await browser?.close();await server.close()}
