@@ -110,12 +110,19 @@ def build_sector_report(db, year, sector=None):
     stmt=select(models.VoucherEntry,models.Voucher,models.Account).join(models.Voucher,models.Voucher.id==models.VoucherEntry.voucher_id).join(models.Account,models.Account.id==models.VoucherEntry.account_id).where(
         models.VoucherEntry.tenant_id==tenant,models.Voucher.tenant_id==tenant,models.Account.tenant_id==tenant,
         models.Voucher.status=='posted',models.Voucher.voucher_date<=end)
-    for entry,voucher,account in db.execute(stmt):
+    ledger_rows=db.execute(stmt).all()
+    closing_groups=defaultdict(list)
+    for entry,voucher,account in ledger_rows:closing_groups[voucher.id].append(account)
+    closing_ids={ident for ident,accounts in closing_groups.items()
+                 if any(a.name=='本年利润' and a.category=='equity' for a in accounts)
+                 and all(a.category=='profit' or (a.name=='本年利润' and a.category=='equity') for a in accounts)}
+    for entry,voucher,account in ledger_rows:
         key=(account.category,account.name);value=entry.debit-entry.credit
         if voucher.voucher_date<start:balances[key][1]+=value
         balances[key][0]+=value
-        if voucher.voucher_date>=start:movements[key][0]+=value
-        if date(year-1,1,1)<=voucher.voucher_date<start:movements[key][1]+=value
+        if voucher.id not in closing_ids:
+            if voucher.voucher_date>=start:movements[key][0]+=value
+            if date(year-1,1,1)<=voucher.voucher_date<start:movements[key][1]+=value
         refs[key].append(dict(voucher_id=voucher.id,voucher_no=voucher.voucher_no,entry_id=entry.id,account_id=account.id))
     mapped=set();rows=[];sheets=[];pending=[];totals=defaultdict(lambda:[ZERO,ZERO])
     for category in ('asset','liability','equity','income','expense'):

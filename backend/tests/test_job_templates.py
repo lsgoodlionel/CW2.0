@@ -187,7 +187,7 @@ def test_enterprise_plan_uses_industry_explicit_apply_position_and_preserves_edi
     assert not presets.resolve(employee.id, db)["role_ids"]
     with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as backup:
         snapshot = json.loads(backup.read("data.json"))
-        assert snapshot["version"] == 31
+        assert snapshot["version"] == 32
         assert {r["position"] for r in snapshot["auth_presets"]} == {"地域专岗", "报销经办"}
         data_io._restore(db, backup, snapshot)
     assert set(position_options(db)) == {"地域专岗", "报销经办"}

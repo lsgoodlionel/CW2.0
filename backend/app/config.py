@@ -1,9 +1,11 @@
 """应用配置:从环境变量读取,带合理默认值。"""
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    max_report_workspace_revisions:int=Field(default=500,ge=10,le=10000)
 
     # 数据库连接;默认值便于本地不带 Docker 直接跑(SQLite 兜底见 database.py)
     database_url: str = "postgresql+psycopg://finance:finance@localhost:5432/finance"

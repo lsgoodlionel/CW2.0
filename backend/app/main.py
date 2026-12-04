@@ -70,6 +70,14 @@ app.include_router(reports.router)
 app.include_router(report_disclosures.router)
 from . import report_package
 app.include_router(report_package.router)
+from . import report_workspace
+app.include_router(report_workspace.router)
+from . import statutory_notes,sector_statements,complex_consolidation
+app.include_router(statutory_notes.router)
+app.include_router(sector_statements.router)
+app.include_router(complex_consolidation.router)
+from . import complex_statements
+app.include_router(complex_statements.router)
 from . import sector_reports, consolidated_reports
 app.include_router(sector_reports.router)
 app.include_router(consolidated_reports.router)

@@ -4,7 +4,7 @@ import io
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Literal,Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -26,7 +26,7 @@ ACTION = '财务核验包复核记录'
 router = APIRouter(prefix='/api/reports/package', tags=['report-package'])
 
 
-def package_data(db, year, listing_status='unspecified'):
+def package_data(db, year, listing_status='unspecified',notes_input=None):
     tenant = _tenant()
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant))
     data = disclosure_data(db, year)
@@ -91,6 +91,12 @@ def package_data(db, year, listing_status='unspecified'):
     if not data['equity']['complete']: blockers.append('权益矩阵仍有未分类事项或勾稽差异')
     for label, amount in data['report_checks'].items():
         if amount and Decimal(amount): blockers.append(label+'勾稽不平')
+    from .statutory_notes import build_notes,NotesInput
+    if notes_input is not None and not isinstance(notes_input,NotesInput):notes_input=NotesInput.model_validate(notes_input)
+    statutory=build_notes(db,year,notes_input,listing_status)
+    quantitative_ids={note['id'] for note in statutory['notes'] if note['required'] and note['check_rules']}
+    statutory_blockers=list(statutory['errors'])+[p['title']+'：'+p['reason'] for p in statutory['pending'] if p['rule_id'] in quantitative_ids]
+    blockers.extend(statutory_blockers)
     # 明示业务特定准则需要的明细，不能把通用附注章节称作所有企业完整法定披露。
     limits = ['行业及业务专用准则披露仍须逐项核对，通用章节并非所有法定附注的穷尽清单',
               '核验记录仅证明系统账号确认过该快照，不认证执业资格，不替代审计或正式报送批准']
@@ -98,6 +104,7 @@ def package_data(db, year, listing_status='unspecified'):
         company=company.name, industry=company.industry, listing_status=listing_status,
         sections=sections, equity=data['equity'], eps=data['eps'], tax_checks=data['tax_depreciation_checks'],
         report_checks=data['report_checks'], blockers=sorted(set(blockers)), limitations=limits,
+        statutory_notes=statutory,statutory_blockers=statutory_blockers,statutory_ready=statutory['requirements_ready'],
         filing_ready=False)
     raw = json.dumps(snapshot, sort_keys=True, ensure_ascii=False, separators=(',',':'))
     return dict(snapshot, fingerprint=hashlib.sha256(raw.encode()).hexdigest(),
@@ -116,11 +123,26 @@ def _history(db, year, fingerprint):
     return output
 
 
+def _selected_notes(db,year,listing_status,ident):
+    if ident is None:return None,None
+    from .report_workspace import ReportingWorkspace,_view
+    from .statutory_notes import NotesInput
+    row=db.scalar(select(ReportingWorkspace).where(ReportingWorkspace.tenant_id==_tenant(),ReportingWorkspace.id==ident))
+    if row is None or row.kind!='statutory_notes' or row.year!=year:raise HTTPException(404,'本年度附注工作底稿不存在')
+    if row.synthetic:raise HTTPException(409,'合成演示底稿不能作为企业核验包依据')
+    if _view(db,row)['stale']:raise HTTPException(409,'所选附注底稿来源已变化，请先重新计算')
+    payload=NotesInput.model_validate(row.payload)
+    if payload.listing_status!=listing_status:raise HTTPException(409,'所选附注与核验包的准则执行类别不一致')
+    return payload,dict(id=row.id,title=row.title,revision=row.revision,status=row.status)
+
+
 @router.get('', dependencies=[Depends(_read)])
 def read_package(year:int=Query(ge=2019,le=2100), listing_status:Literal[
     'unspecified','nonlisted','domestic_listed','cross_listed','early_adopter']='unspecified',
-    db:Session=Depends(get_db)):
-    result = package_data(db,year,listing_status)
+    db:Session=Depends(get_db),notes_workspace_id:Annotated[int|None,Query(gt=0)]=None):
+    notes,source=_selected_notes(db,year,listing_status,notes_workspace_id)
+    result = package_data(db,year,listing_status,notes_input=notes)
+    result['notes_source']=source
     result['reviews'] = _history(db,year,result['fingerprint'])
     result['professional_signoff'] = '未核验专业签署资格；请由实际负责财务人员完成复核'
     return result
@@ -133,13 +155,15 @@ class ReviewIn(BaseModel):
     responsibility: str = Field(min_length=2,max_length=100)
     evidence: str = Field(min_length=5,max_length=2000)
     listing_status: Literal['unspecified','nonlisted','domestic_listed','cross_listed','early_adopter']='unspecified'
+    notes_workspace_id:int|None=Field(default=None,gt=0,strict=True)
 
 
 @router.post('/reviews', dependencies=[Depends(_read)])
 def review_package(payload:ReviewIn,request:Request,year:int=Query(ge=2019,le=2100),db:Session=Depends(get_db)):
     tenant = _tenant()
     company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==tenant).with_for_update())
-    result = package_data(db,year,payload.listing_status)
+    notes,source=_selected_notes(db,year,payload.listing_status,payload.notes_workspace_id)
+    result = package_data(db,year,payload.listing_status,notes_input=notes)
     if payload.fingerprint != result['fingerprint']: raise HTTPException(409,'账务或披露已变化，请重新读取核验包')
     actor = request.state.user
     if not actor.is_active: raise HTTPException(403,'当前账号已停用')
@@ -166,7 +190,7 @@ def review_package(payload:ReviewIn,request:Request,year:int=Query(ge=2019,le=21
         responsibility=payload.responsibility,evidence=payload.evidence,actor_id=actor.id,
         actor_name=actor.display_name or actor.username,username=actor.username,
         recorded_at=datetime.now(timezone.utc).isoformat(),listing_status=payload.listing_status,
-        employee_id=actor.employee_id,qualification_verified=False,filing_ready=False)
+        employee_id=actor.employee_id,qualification_verified=False,filing_ready=False,notes_source=source)
     db.add(models.OperationLog(tenant_id=tenant,action_type='report',action=ACTION,entity_id=str(year),
         method='POST',path='/api/reports/package/reviews',operator=actor.username,
         summary='财务核验快照'+{'submit':'提交','accept':'复核通过','reject':'退回'}[payload.decision],
@@ -194,6 +218,10 @@ def workbook(data):
         for row in section.get('rows',[]): amounts.append([cell(row['name']),row['opening'],row['debit'],row['credit'],row['closing'],cell(', '.join(s['voucher_no'] for s in row['sources']))])
     reviews=book.create_sheet('人工复核记录');reviews.append(['时间','人员','岗位责任','决定','快照是否当前','依据'])
     for record in data.get('reviews',[]): reviews.append([record['recorded_at'],cell(record['actor_name']),cell(record['responsibility']),record['decision'],record['current'],cell(record['evidence'])])
+    if 'statutory_notes' in data:
+        statutory=book.create_sheet('事项附注核验');statutory.append(['模板','触发依据','状态','缺失事项','原文依据'])
+        for note in data['statutory_notes']['notes']:
+            statutory.append([cell(note['title']),cell(note['trigger_reason']),cell(note['status']),cell('；'.join(note['missing'])),note['source']['url']])
     for sheet in book:
         sheet.freeze_panes='A2'
         for col in sheet.columns: sheet.column_dimensions[col[0].column_letter].width=30
@@ -202,7 +230,8 @@ def workbook(data):
 
 @router.get('/export', dependencies=[Depends(_read)])
 def export_package(year:int=Query(ge=2019,le=2100),listing_status:Literal[
-    'unspecified','nonlisted','domestic_listed','cross_listed','early_adopter']='unspecified',db:Session=Depends(get_db)):
-    data=read_package(year,listing_status,db)
+    'unspecified','nonlisted','domestic_listed','cross_listed','early_adopter']='unspecified',db:Session=Depends(get_db),
+    notes_workspace_id:Annotated[int|None,Query(gt=0)]=None):
+    data=read_package(year,listing_status,db,notes_workspace_id)
     return StreamingResponse(iter([workbook(data)]),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         headers={'Content-Disposition':f'attachment; filename="report-review-package-{year}.xlsx"'})

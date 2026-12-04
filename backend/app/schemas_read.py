@@ -54,6 +54,7 @@ class DataImportOut(BaseModel):
     vouchers: int
     attachments: int
     links: int
+    reporting_workspaces: int = 0
 
 
 # ---------- 认证 ----------

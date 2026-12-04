@@ -10,6 +10,7 @@ from .seed_financial_rules import seed_financial_rule_presets
 from .seed_financial_accounts import seed_financial_account_presets
 from . import subaccounts_svc
 from . import report_disclosures  # Register persistent annual disclosure facts before create_all.
+from . import report_workspace  # Saved report inputs and immutable review history.
 
 
 def init_db() -> None:

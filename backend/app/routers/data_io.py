@@ -23,6 +23,7 @@ from .. import models
 from .. import llm_settings
 from .. import financial_rules
 from ..report_disclosures import ReportFact, validate_fact
+from ..report_workspace import ReportingWorkspace,WorkspaceBackup,validate_payload as validate_workspace_payload
 from ..intake_models import IntakeBatch, IntakeDocument
 from ..intake_group_models import IntakeBatchGroup
 from ..intake_guard import IntakePostingReview
@@ -31,7 +32,7 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 31
+EXPORT_VERSION = 32
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -136,6 +137,12 @@ def build_backup_zip(db: Session) -> bytes:
             {"tenant_ref": row.tenant_id, "year": row.year, "key": row.key, "value": row.value,
              "status": row.status, "basis": row.basis, "updated_at": _json_safe(row.updated_at)}
             for row in db.scalars(select(ReportFact).order_by(ReportFact.id)).all()
+        ],
+        "reporting_workspaces": [
+            {"tenant_ref":row.tenant_id,**{key:_json_safe(getattr(row,key)) for key in (
+                'title','kind','year','payload','fingerprint','engine_version','status','revision','created_by',
+                'events','needs_revalidation','synthetic','archives','created_at','updated_at')}}
+            for row in db.scalars(select(ReportingWorkspace).order_by(ReportingWorkspace.id)).all()
         ],
         "financial_rule_preset_overrides": [
             {"tenant_ref": row.tenant_id, "preset_code": row.preset_code,
@@ -618,6 +625,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(llm_settings.LlmSettings))
     db.execute(delete(financial_rules.FinancialRule))
     db.execute(delete(ReportFact))
+    db.execute(delete(ReportingWorkspace))
     db.execute(delete(financial_rules.FinancialRulePresetOverride))
     db.execute(delete(models.UserRole))
     db.execute(delete(models.RolePermission))
@@ -762,6 +770,23 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         seen_facts.add((target_tid,year,fact.key))
         db.add(ReportFact(tenant_id=target_tid,year=year,**fact.model_dump(),
             updated_at=_dt(entry.get('updated_at')) or datetime.now()))
+
+    for entry in payload.get('reporting_workspaces',[]):
+        target_tid=scope_tid or ref_to_tenant_id.get(entry.get('tenant_ref'))
+        if target_tid is None:raise ValueError('工作底稿所属账套无效')
+        item=WorkspaceBackup.model_validate({k:v for k,v in entry.items() if k!='tenant_ref'})
+        data=item.model_dump(mode='json')
+        data['events']=entry.get('events',[])
+        data['archives']=entry.get('archives',[])
+        data['payload']=validate_workspace_payload(item.kind,item.payload)
+        if len({record.revision for record in item.archives})!=len(item.archives) or any(record.revision>item.revision for record in item.archives):
+            raise ValueError('底稿归档修订重复或超出当前修订')
+        for record in item.archives:
+            json.dumps(record.payload,allow_nan=False);json.dumps(record.result,allow_nan=False)
+        data['created_at']=item.created_at;data['updated_at']=item.updated_at
+        # 保留历史决定，不把恢复后的账号/内部ID当成原签收身份；须重新计算与复核。
+        data['needs_revalidation']=True
+        db.add(ReportingWorkspace(tenant_id=target_tid,**data))
 
     # 3b. 客户(记录旧 ref → 新对象映射)
     ref_to_customer: dict[int, models.Customer] = {}
@@ -1420,6 +1445,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         "vouchers": voucher_count,
         "attachments": attachment_count,
         "links": link_count,
+        "reporting_workspaces":len(payload.get('reporting_workspaces',[])),
     }
 
 

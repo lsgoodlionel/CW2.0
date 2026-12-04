@@ -1,0 +1,1542 @@
+{
+  "multi_layer": {
+    "current": {
+      "year": 2026,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成主体P",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "1200",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "800",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-2000",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        },
+        {
+          "entity_id": "A",
+          "name": "合成主体A",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "725",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "375",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-1000",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "主营业务收入",
+              "category": "profit",
+              "closing": "-100",
+              "movement": "-100",
+              "source_ref": "仅合成：当期对外收入"
+            }
+          ]
+        },
+        {
+          "entity_id": "B",
+          "name": "合成主体B",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "700",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-500",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "主营业务收入",
+              "category": "profit",
+              "closing": "-200",
+              "movement": "-200",
+              "source_ref": "仅合成：当期对外收入"
+            }
+          ]
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "A",
+          "share": ".8",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "800",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成P-A投资协议"
+        },
+        {
+          "owner_id": "A",
+          "child_id": "B",
+          "share": ".75",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "375",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成A-B投资协议"
+        }
+      ]
+    },
+    "comparative": {
+      "year": 2025,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成主体P",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "1200",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "800",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-2000",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        },
+        {
+          "entity_id": "A",
+          "name": "合成主体A",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "625",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "375",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-1000",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        },
+        {
+          "entity_id": "B",
+          "name": "合成主体B",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "500",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-500",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "A",
+          "share": ".8",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "800",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成P-A投资协议"
+        },
+        {
+          "owner_id": "A",
+          "child_id": "B",
+          "share": ".75",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "375",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成A-B投资协议"
+        }
+      ]
+    },
+    "cash_current": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "仅合成比较现金",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "1200",
+          "closing": "1200",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "A",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "625",
+          "closing": "725",
+          "fx": "0",
+          "lines": [
+            {
+              "item": "销售商品、提供劳务收到的现金",
+              "amount": "100",
+              "source_ref": "仅合成现金回款"
+            }
+          ]
+        },
+        {
+          "entity_id": "B",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "500",
+          "closing": "700",
+          "fx": "0",
+          "lines": [
+            {
+              "item": "销售商品、提供劳务收到的现金",
+              "amount": "200",
+              "source_ref": "仅合成现金回款"
+            }
+          ]
+        }
+      ]
+    },
+    "cash_comparative": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "仅合成比较现金",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "1200",
+          "closing": "1200",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "A",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "625",
+          "closing": "625",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "B",
+          "source_ref": "仅合成现金逐笔核验",
+          "complete": true,
+          "opening": "500",
+          "closing": "500",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "equity_current": {
+      "source_ref": "仅合成比较权益",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "2000",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "325"
+      },
+      "movements": [
+        {
+          "kind": "综合收益总额",
+          "complete": true,
+          "source_ref": "仅合成归母200少数100",
+          "cells": {
+            "未分配利润": "200",
+            "少数股东权益": "100"
+          }
+        }
+      ]
+    },
+    "equity_comparative": {
+      "source_ref": "仅合成比较权益",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "2000",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "325"
+      },
+      "movements": []
+    },
+    "profit_current": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "profit_comparative": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "nonfinancial_group": true
+  },
+  "foreign_operation": {
+    "current": {
+      "year": 2026,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成主体P",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "560",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-560",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        },
+        {
+          "entity_id": "F",
+          "name": "合成主体F",
+          "year": 2026,
+          "currency": "USD",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "100",
+              "movement": "0",
+              "source_ref": "仅合成外币银行"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-80",
+              "source_ref": "仅合成资本历史汇率"
+            },
+            {
+              "account_name": "主营业务收入",
+              "category": "profit",
+              "closing": "-20",
+              "movement": "-20",
+              "source_ref": "仅合成合理近似收入汇率"
+            }
+          ],
+          "oci_excludes_internal_returns": true
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "F",
+          "share": "1",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "560",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成全资投资"
+        }
+      ],
+      "translations": [
+        {
+          "entity_id": "F",
+          "source_currency": "USD",
+          "target_currency": "CNY",
+          "closing_rate": "7.2",
+          "average_rate_representative": true,
+          "cta_tax_effect": "0",
+          "tax_treatment_reviewed": true,
+          "tax_effect_already_in_trial": true,
+          "source_ref": "仅合成汇率来源",
+          "complete": true,
+          "lines": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "100",
+              "movement": "0",
+              "basis": "closing",
+              "source_ref": "仅合成外币银行"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-80",
+              "basis": "historical",
+              "rate": "7",
+              "source_ref": "仅合成资本历史汇率"
+            },
+            {
+              "account_name": "主营业务收入",
+              "category": "profit",
+              "closing": "-20",
+              "movement": "-20",
+              "basis": "average",
+              "rate": "7.1",
+              "source_ref": "仅合成合理近似收入汇率"
+            }
+          ]
+        }
+      ]
+    },
+    "comparative": {
+      "year": 2025,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成主体P",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "560",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-560",
+              "movement": "0",
+              "source_ref": "仅合成：试算来源"
+            }
+          ]
+        },
+        {
+          "entity_id": "F",
+          "name": "合成主体F",
+          "year": 2025,
+          "currency": "USD",
+          "policy_id": "policy",
+          "source_ref": "仅合成单体",
+          "complete": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "仅合成：董事任免及控制协议"
+          },
+          "profit_excludes_closing_and_internal_returns": true,
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "80",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-80",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ],
+          "oci_excludes_internal_returns": true
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "F",
+          "share": "1",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "560",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "仅合成全资投资"
+        }
+      ],
+      "translations": [
+        {
+          "entity_id": "F",
+          "source_currency": "USD",
+          "target_currency": "CNY",
+          "closing_rate": "7",
+          "average_rate_representative": true,
+          "cta_tax_effect": "0",
+          "tax_treatment_reviewed": true,
+          "tax_effect_already_in_trial": true,
+          "source_ref": "仅合成汇率来源",
+          "complete": true,
+          "lines": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "80",
+              "movement": "0",
+              "basis": "closing",
+              "source_ref": "仅合成外币银行"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-80",
+              "basis": "historical",
+              "rate": "7",
+              "source_ref": "仅合成资本历史汇率"
+            }
+          ]
+        }
+      ]
+    },
+    "cash_current": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "0",
+          "closing": "0",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "F",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "560",
+          "closing": "720",
+          "fx": "18",
+          "lines": [
+            {
+              "item": "销售商品、提供劳务收到的现金",
+              "amount": "142",
+              "source_ref": "合成现金原件"
+            }
+          ]
+        }
+      ]
+    },
+    "cash_comparative": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "0",
+          "closing": "0",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "F",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "560",
+          "closing": "560",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "equity_current": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "560",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "0"
+      },
+      "movements": [
+        {
+          "source_ref": "合成权益发生",
+          "complete": true,
+          "kind": "综合收益总额",
+          "cells": {
+            "未分配利润": "142",
+            "其他综合收益": "18"
+          }
+        }
+      ]
+    },
+    "equity_comparative": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "560",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "0"
+      },
+      "movements": []
+    },
+    "profit_current": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {
+          "外币财务报表折算差额": "18"
+        },
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "profit_comparative": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "nonfinancial_group": true
+  },
+  "acquisition": {
+    "current": {
+      "year": 2026,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成P",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "合成已调整单体",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        },
+        {
+          "entity_id": "S",
+          "name": "合成S",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "ACQ-POST-CONTROL",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "100",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "固定资产",
+              "category": "asset",
+              "closing": "1500",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "长期借款",
+              "category": "liability",
+              "closing": "-400",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "递延所得税负债",
+              "category": "liability",
+              "closing": "-100",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-1100",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "S",
+          "share": ".8",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "900",
+          "recognized_goodwill": "20",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "合成投资计量"
+        }
+      ],
+      "acquisitions": [
+        {
+          "key": "DEMO-ACQ",
+          "kind": "non_common",
+          "acquisition_on": "2026-07-01",
+          "ownership_after": ".8",
+          "consideration": "900",
+          "identifiable_assets_fair_value": "1600",
+          "liabilities_fair_value": "400",
+          "deferred_tax_assets": "0",
+          "deferred_tax_liabilities": "100",
+          "tax_reviewed": true,
+          "source_ref": "仅合成购买价分摊",
+          "complete": true
+        }
+      ]
+    },
+    "comparative": {
+      "year": 2025,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成P",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "合成已调整单体",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        }
+      ]
+    },
+    "cash_current": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "900",
+          "closing": "0",
+          "fx": "0",
+          "lines": [
+            {
+              "item": "取得子公司及其他营业单位支付的现金净额",
+              "amount": "900",
+              "source_ref": "合成现金原件"
+            }
+          ]
+        },
+        {
+          "entity_id": "S",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "100",
+          "closing": "100",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "cash_comparative": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "900",
+          "closing": "900",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "equity_current": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "900",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "0"
+      },
+      "movements": [
+        {
+          "source_ref": "合成权益发生",
+          "complete": true,
+          "kind": "其他变动",
+          "cells": {
+            "少数股东权益": "220"
+          }
+        }
+      ]
+    },
+    "equity_comparative": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "900",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "0",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "0"
+      },
+      "movements": []
+    },
+    "profit_current": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "profit_comparative": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "nonfinancial_group": true,
+    "bridges": [
+      {
+        "event_key": "DEMO-ACQ",
+        "kind": "acquisition",
+        "entity_id": "S",
+        "owner_id": "P",
+        "period_from": "2026-07-01",
+        "period_to": "2026-12-31",
+        "adjusted_trial_source_ref": "ACQ-POST-CONTROL",
+        "opening_net_assets": "1100",
+        "change_to_event": "0",
+        "event_net_assets": "1100",
+        "change_after_event": "0",
+        "ending_net_assets": "1100",
+        "cash_at_change": "100",
+        "source_ref": "PPA-AND-PERIOD-BRIDGE",
+        "adjustments_source_ref": "ACQ-CASH-NET",
+        "complete": true,
+        "asset_change_after_event": "0",
+        "liability_change_after_event": "0",
+        "deferred_tax_asset_change": "0",
+        "deferred_tax_liability_change": "0"
+      }
+    ]
+  },
+  "loss_of_control": {
+    "current": {
+      "year": 2026,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成P",
+          "year": 2026,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "合成已调整单体",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "其他权益工具投资",
+              "category": "asset",
+              "closing": "120",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-840",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "投资收益",
+              "category": "profit",
+              "closing": "-180",
+              "movement": "-180",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        }
+      ],
+      "disposals": [
+        {
+          "key": "DEMO-DISPOSE",
+          "kind": "loss_of_control",
+          "disposal_on": "2026-09-01",
+          "prior_interest": ".8",
+          "disposed_interest": ".7",
+          "proceeds": "900",
+          "net_assets_excluding_goodwill": "1000",
+          "goodwill": "50",
+          "retained_interest_fair_value": "120",
+          "retained_interest_carrying": "100",
+          "reclassifiable_oci_to_profit": "10",
+          "control_conclusion_reviewed": true,
+          "valuation_reviewed": true,
+          "oci_treatment_reviewed": true,
+          "source_ref": "仅合成失控处置",
+          "complete": true
+        }
+      ]
+    },
+    "comparative": {
+      "year": 2025,
+      "parent_id": "P",
+      "scope_complete": true,
+      "entities": [
+        {
+          "entity_id": "P",
+          "name": "合成P",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "合成已调整单体",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "长期股权投资",
+              "category": "asset",
+              "closing": "850",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-840",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "其他综合收益",
+              "category": "equity",
+              "closing": "-10",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        },
+        {
+          "entity_id": "S",
+          "name": "合成S",
+          "year": 2025,
+          "currency": "CNY",
+          "policy_id": "policy",
+          "source_ref": "合成已调整单体",
+          "complete": true,
+          "profit_excludes_closing_and_internal_returns": true,
+          "oci_excludes_internal_returns": true,
+          "control": {
+            "power": true,
+            "variable_returns": true,
+            "ability_to_affect_returns": true,
+            "basis": "合成控制三要素协议"
+          },
+          "balances": [
+            {
+              "account_name": "银行存款",
+              "category": "asset",
+              "closing": "100",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "固定资产",
+              "category": "asset",
+              "closing": "900",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            },
+            {
+              "account_name": "实收资本",
+              "category": "equity",
+              "closing": "-1000",
+              "movement": "0",
+              "source_ref": "合成已调整试算"
+            }
+          ]
+        }
+      ],
+      "ownership": [
+        {
+          "owner_id": "P",
+          "child_id": "S",
+          "share": ".8",
+          "investment_account": "长期股权投资",
+          "investment_carrying": "850",
+          "recognized_goodwill": "50",
+          "measurement_adjusted": true,
+          "complete": true,
+          "source_ref": "合成投资计量"
+        }
+      ]
+    },
+    "cash_current": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "0",
+          "closing": "900",
+          "fx": "0",
+          "lines": [
+            {
+              "item": "处置子公司及其他营业单位收到的现金净额",
+              "amount": "900",
+              "source_ref": "合成现金原件"
+            }
+          ]
+        },
+        {
+          "entity_id": "S",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "100",
+          "closing": "100",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "cash_comparative": {
+      "currency": "CNY",
+      "complete": true,
+      "source_ref": "合成现金范围",
+      "internal_flows_complete": true,
+      "excluded_money": "0",
+      "non_money_equivalents": "0",
+      "entities": [
+        {
+          "entity_id": "P",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "0",
+          "closing": "0",
+          "fx": "0",
+          "lines": []
+        },
+        {
+          "entity_id": "S",
+          "source_ref": "合成逐笔现金与范围",
+          "complete": true,
+          "opening": "100",
+          "closing": "100",
+          "fx": "0",
+          "lines": []
+        }
+      ]
+    },
+    "equity_current": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "840",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "10",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "200"
+      },
+      "movements": [
+        {
+          "source_ref": "合成权益发生",
+          "complete": true,
+          "kind": "综合收益总额",
+          "cells": {
+            "未分配利润": "180",
+            "其他综合收益": "-10"
+          }
+        },
+        {
+          "source_ref": "合成权益发生",
+          "complete": true,
+          "kind": "其他变动",
+          "cells": {
+            "少数股东权益": "-200"
+          }
+        }
+      ]
+    },
+    "equity_comparative": {
+      "source_ref": "合成权益事项",
+      "complete": true,
+      "opening": {
+        "实收资本（或股本）": "840",
+        "其他权益工具-优先股": "0",
+        "其他权益工具-永续债": "0",
+        "其他权益工具-其他": "0",
+        "资本公积": "0",
+        "库存股": "0",
+        "其他综合收益": "10",
+        "专项储备": "0",
+        "盈余公积": "0",
+        "未分配利润": "0",
+        "少数股东权益": "200"
+      },
+      "movements": []
+    },
+    "profit_current": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {
+          "其他可重分类项目": "-10"
+        },
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      },
+      "line_details": {
+        "对联营企业和合营企业投资收益": "0",
+        "以摊余成本计量的金融资产终止确认收益": "0"
+      }
+    },
+    "profit_comparative": {
+      "source_ref": "仅合成利润说明",
+      "complete": true,
+      "discontinued_profit": "0",
+      "oci": {
+        "source_ref": "仅合成无OCI",
+        "complete": true,
+        "parent_nonreclassifiable": {},
+        "parent_reclassifiable": {},
+        "minority": "0"
+      },
+      "eps": {
+        "source_ref": "仅合成每股收益不适用",
+        "complete": true,
+        "applicable": false
+      }
+    },
+    "nonfinancial_group": true,
+    "bridges": [
+      {
+        "event_key": "DEMO-DISPOSE",
+        "kind": "disposal",
+        "entity_id": "S",
+        "owner_id": "P",
+        "period_from": "2026-01-01",
+        "period_to": "2026-09-01",
+        "adjusted_trial_source_ref": "DISP-PRE",
+        "opening_net_assets": "1000",
+        "change_to_event": "0",
+        "event_net_assets": "1000",
+        "cash_at_change": "100",
+        "source_ref": "DISPOSAL-BRIDGE",
+        "adjustments_source_ref": "DISPOSAL-CASH-NET",
+        "complete": true
+      }
+    ],
+    "departed_results": [
+      {
+        "entity_id": "S",
+        "period_from": "2026-01-01",
+        "period_to": "2026-09-01",
+        "net_profit": "0",
+        "source_ref": "DISP-PRE",
+        "complete": true,
+        "internal_returns_eliminated": true,
+        "lines": []
+      }
+    ]
+  }
+}

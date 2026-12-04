@@ -115,10 +115,10 @@ class StatementsIn(Strict):
 def _number(value):return None if value is None else str(value)
 
 
-def _period(payload,pending,label):
-    data=consolidate(payload);pending.extend(f'{label}：{x}' for x in data['pending']+data['errors'])
+def map_statement_rows(rows,pending,label):
+    """按已经核验的合并行归集，不构造或假定集团的控制结构。"""
     closing=defaultdict(Decimal);income=defaultdict(Decimal);sources=defaultdict(list)
-    for row in data['rows']:
+    for row in rows:
         category,name=row['category'],row['account_name'];amount=Decimal(row['closing']);movement=Decimal(row['movement'])
         if name=='少数股东权益' and category=='equity':item='少数股东权益'
         elif category=='equity' and name in EQ_COLUMNS[1:4]:item='其他权益工具'
@@ -141,6 +141,12 @@ def _period(payload,pending,label):
     profit=_profit(income)
     profit['营业总收入']=profit['营业收入']
     profit['营业总成本']=sum((profit[k] for k in ('营业成本','税金及附加','销售费用','管理费用','研发费用','财务费用')),ZERO)
+    return balance,profit,sources
+
+
+def _period(payload,pending,label):
+    data=consolidate(payload);pending.extend(f'{label}：{x}' for x in data['pending']+data['errors'])
+    balance,profit,sources=map_statement_rows(data['rows'],pending,label)
     if any(not e.profit_movement_excludes_closing for e in payload.entities):
         pending.append(f'{label}：完整利润表须提供剔除结转的各损益科目发生额；仅有净利润不能还原营业收入及成本')
     minority=None if any(x['minority_profit'] is None for x in data['minority']) else sum((Decimal(x['minority_profit']) for x in data['minority']),ZERO)

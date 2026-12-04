@@ -151,6 +151,21 @@ def main():
     if status==200:
         status, statements = call('POST','/api/reports/consolidation/statements/preview',template['example'])
         check('合并四表HTTP计算与勾稽',status==200 and statements.get('statements_ready') is True and len(statements.get('sheets',[]))==4,status)
+    status, workspace = call('POST','/api/reports/workspaces',dict(title='隔离附注底稿',kind='statutory_notes',year=today.year,
+        payload=dict(year=today.year,evidence=[],scope_complete=False)))
+    check('附注模板自动匹配并保存底稿',status==201 and not workspace.get('stale',True),status)
+    if status==201:
+        status, reloaded=call('GET',f'/api/reports/workspaces/{workspace["id"]}')
+        check('底稿重开来源一致',status==200 and reloaded.get('fingerprint')==workspace['fingerprint'] and not reloaded.get('stale',True),status)
+        status, archived=call('GET',f'/api/reports/workspaces/{workspace["id"]}/revisions/1')
+        check('归档保留当时输入与结果',status==200 and archived.get('historical') is True and archived.get('result',{}).get('year')==today.year,status)
+        status, workbook=call('GET',f'/api/reports/workspaces/{workspace["id"]}/export?revision=1',raw=True)
+        check('归档底稿含修订签收页的Excel',status==200 and isinstance(workbook,bytes) and workbook[:2]==b'PK',status)
+    status, scenarios=call('GET','/api/reports/consolidation/complex/statements/template')
+    check('复杂两期四表示例明确标识合成',status==200 and scenarios.get('synthetic') is True,status)
+    if status==200:
+        status, complex_result=call('POST','/api/reports/consolidation/complex/statements/preview',scenarios['example'])
+        check('复杂多层两期四表计算',status==200 and complex_result.get('statements_ready') is True,status)
 
     status, backup = call("GET", "/api/data/export", raw=True)
     check("导出备份 zip", status == 200 and isinstance(backup, bytes) and backup[:2] == b"PK", status)
@@ -174,6 +189,11 @@ def main():
         check('恢复后主管员工引用重连',status==200 and options.get('roles',[{}])[0].get('matched') is True,status)
         status, notes = call('GET',f'/api/reports/disclosures?year={today.year}')
         check('恢复后披露事实仍在',status==200 and any(f['key']=='compliance_statement' and f['status']=='confirmed' for f in notes.get('facts',[])),status)
+        status, restored_workspaces=call('GET',f'/api/reports/workspaces?year={today.year}')
+        check('恢复后财务底稿保留',status==200 and isinstance(restored_workspaces,list) and len(restored_workspaces)==1,status)
+        if status==200 and isinstance(restored_workspaces,list) and restored_workspaces:
+            status, restored_workspace=call('GET',f'/api/reports/workspaces/{restored_workspaces[0]["id"]}')
+            check('恢复后保留归档并要求重新核验',status==200 and restored_workspace.get('stale') is True and len(restored_workspace.get('revisions',[]))==1,status)
 
 
 if __name__ == "__main__":
