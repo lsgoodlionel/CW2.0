@@ -3,6 +3,14 @@ name: 发布 CW2.0 版本与提交快照
 # 只发布 main 上通过完整 CI 的提交。版本首次出现时发布 vX.Y.Z 预发布；
 # 同版本的后续修改各自保留不可变 build-<sha> 快照，避免重写既有标签。
 on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      ci_url:
+        required: true
+        type: string
   workflow_run:
     workflows: ["PR 检查(后端测试 + 前端构建 + 镜像构建)"]
     types: [completed]
@@ -19,6 +27,7 @@ concurrency:
 jobs:
   publish:
     if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.source_sha == github.sha) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -27,14 +36,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - name: 校验并发布
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          CI_URL: ${{ github.event.workflow_run.html_url || '' }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha || github.sha }}
+          CI_URL: ${{ inputs.ci_url || github.event.workflow_run.html_url || '' }}
         run: |
           set -euo pipefail
           bash scripts/check-version.sh
