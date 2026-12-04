@@ -9,7 +9,7 @@ from app.models import Account, CompanyInfo, Voucher, VoucherEntry
 from app.tenant import set_current_tenant
 
 
-def test_used_code_collision_is_blocked_in_preview():
+def test_used_cash_alias_can_be_safely_migrated_but_preview_stays_read_only():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     set_current_tenant(1)
@@ -30,7 +30,8 @@ def test_used_code_collision_is_blocked_in_preview():
             row = next(row for row in preview["accounts"] if row["code"] == "1001")
             assert preview["standard"] == "enterprise"
             assert row["name"] == "库存现金" and row["current_name"] == "库存资金"
-            assert row["migration_blocker"] is True
+            assert row["migration_blocker"] is False
+            assert row["migration_action"] == 'update'
             assert row["voucher_entry_count"] == 1
             assert db.get(Account, account.id).name == "库存资金"
     finally:

@@ -19,12 +19,19 @@ def standard_accounts() -> list[dict]:
 def account_catalog(standard: str) -> dict:
     """法规目录基线；企业 2006 目录须与后续准则一并核对。"""
     if standard == "small":
-        return {"standard": "small", "source_title": "小企业会计准则附录", "source_url":
+        catalog = {"standard": "small", "source_title": "小企业会计准则附录", "source_url":
                 next(row["official_url"] for row in references() if row["id"] == "small_appendix"),
                 "catalog_status": "财政部附录目录；明细科目依业务设置", "accounts": standard_accounts()}
-    if standard == "enterprise":
-        return {**_ENTERPRISE, "standard": "enterprise"}
-    raise ValueError("不支持的会计准则")
+    elif standard == "enterprise":
+        catalog = {**_ENTERPRISE, "standard": "enterprise"}
+    else:
+        raise ValueError("不支持的会计准则")
+    # 基础附录保留原文，实际科目名称叠加已发布的后续修订，不退回营改增前名称。
+    catalog["accounts"] = [dict(row, name="税金及附加", original_name=row["name"],
+        amendment_source="https://www.mof.gov.cn/zcsjtsgb/gfxwj/201612/t20161203_3583467.htm")
+        if row["name"] == "营业税金及附加" else dict(row) for row in catalog["accounts"]]
+    catalog['catalog_status'] += '；税金及附加名称已叠加财会〔2016〕22号修订，其他后续专项准则仍须按企业执行情况核对'
+    return catalog
 
 
 _SECTOR_CODES = {

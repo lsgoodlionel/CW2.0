@@ -244,6 +244,10 @@ def compare_standard_accounts(standard: Literal["small", "enterprise"] | None = 
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant_id).limit(1))
     chosen = standard or _standard(company) or "small"
     catalog = account_catalog(chosen)
+    from .account_migration_policy import policy
+    from .account_migration import preview as migration_preview
+    migration_plan = migration_preview(db, tenant_id) if chosen == _standard(company) else None
+    actions = {r['code']: r for r in migration_plan['rows']} if migration_plan else {}
     current_rows = db.scalars(select(models.Account).where(models.Account.tenant_id == tenant_id)).all()
     by_code = {row.code: row for row in current_rows}
     by_name = {row.name: row for row in current_rows}
@@ -255,15 +259,22 @@ def compare_standard_accounts(standard: Literal["small", "enterprise"] | None = 
     for source in catalog["accounts"]:
         row = by_code.get(source["code"])
         same_name = by_name.get(source["name"])
-        status = ("一致" if row and row.name == source["name"] else
+        expected = policy(source)
+        status = ("类别或方向待核" if row and row.name == source["name"] and
+                  (row.category,row.direction)!=(expected['category'],expected['direction']) else
+                  "一致" if row and row.name == source["name"] else
                   "同码异名" if row else "同名异码" if same_name else "尚未设置")
         affected = usage.get(row.id, 0) if row else 0
-        if status == "同码异名" and affected:
+        action = actions.get(source['code'])
+        blocked = False if status == '一致' else bool(action['blocked']) if action else bool(status in {'同码异名','类别或方向待核'} and affected)
+        if blocked:
             blockers += 1
         result.append({**source, "current_name": row.name if row else None,
                        "current_code_by_name": same_name.code if same_name else None,
                        "voucher_entry_count": affected, "status": status,
-                       "migration_blocker": bool(status == "同码异名" and affected)})
+                       "migration_blocker": blocked,
+                       "migration_action": 'none' if status == '一致' else 'review' if blocked else action['action'] if action else 'none',
+                       "migration_reason": action['reason'] if action else '目录浏览；调整时以企业信息中的执行准则重新预览'})
     source_codes = {row["code"] for row in catalog["accounts"]}
     unmapped = [{"code": row.code, "name": row.name,
                  "voucher_entry_count": usage.get(row.id, 0)}
@@ -710,6 +721,7 @@ def document_preview(payload: DocumentPreviewIn, request: Request, db: Session =
 class AccountMigrationIn(BaseModel):
     token: str = Field(min_length=64, max_length=64)
     account_ids: list[int] = Field(min_length=1, max_length=500)
+    sync_subaccounts: bool = Field(default=True, strict=True)
 
 
 @router.get('/account-migration', dependencies=[Depends(_admin)])
@@ -721,4 +733,4 @@ def account_migration_preview(db: Session = Depends(get_db)):
 @router.post('/account-migration', dependencies=[Depends(_admin)])
 def account_migration_apply(payload: AccountMigrationIn, db: Session = Depends(get_db)):
     from .account_migration import apply
-    return apply(db, _tenant(), payload.token, payload.account_ids)
+    return apply(db, _tenant(), payload.token, payload.account_ids, sync_subaccounts=payload.sync_subaccounts)
