@@ -44,6 +44,7 @@ try{
  await page.getByRole('button',{name:'从账内明细预填调节表',exact:true}).click()
  assert.equal(await page.getByRole('textbox',{name:'应收账款明细changes0',exact:true}).inputValue(),'0.010000')
  assert.equal(await page.getByRole('textbox',{name:'应收账款明细closing0',exact:true}).inputValue(),'100000000000000.00')
+ assert.equal(await page.getByRole('button',{name:'执行底稿处理',exact:true}).isDisabled(),true)
  await page.getByRole('button',{name:'保存修订并重新核验',exact:true}).click()
  await page.getByText('修订已保存，旧签收不再适用于新修订',{exact:true}).waitFor()
  assert.equal(workspace.payload.evidence[0].complete,false)
