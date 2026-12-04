@@ -23,13 +23,14 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
-type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null }
+type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null; contract_evidence?:{document_id:number;title:string;source_url?:string;calculations?:{formula:string};error?:string}[] }
 type DraftProposal = { business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
   gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
   account_candidate: { account_id: number; account_code: string; account_name: string; reason: string; source: string } | null;
-  warnings: string[]; missing: string[]; ready_to_save: boolean }
+  warnings: string[]; missing: string[]; ready_to_save: boolean;
+  contract_calculation?:{source_url:string;calculations:{formula:string}};review_notes?:string[] }
 const intakeContexts = ['未说明', '已经付款', '尚未付款', '费用报销', '采购全额预付未交付', '办公用品本期已领用未付款不抵扣', '单税种已计提并缴清', '管理差旅报销', '公务用车报销', '业务招待报销', '服务已经完成',
   '预收服务已经完成', '仅开票尚未履约', '银行手续费', '银行利息', '银行利息已入账',
   '材料已验收且已付款', '材料已验收尚未付款', '商品已验收且已付款',
@@ -487,7 +488,11 @@ export default function VoucherEdit() {
             {draftProposal.account_candidate && <span>辅助科目候选：{draftProposal.account_candidate.account_code} {draftProposal.account_candidate.account_name}（{draftProposal.account_candidate.source === 'model' ? '模型' : '内置规则'}；{draftProposal.account_candidate.reason}）。仍须补齐借贷分录。</span>}
             {draftProposal.missing.map((item) => <span key={item}>待补：{item}</span>)}
             {draftProposal.warnings.map((item) => <span key={item}>待核对：{item}</span>)}
+            {draftProposal.contract_calculation&&<span>专项计算：{draftProposal.contract_calculation.calculations.formula} <a href={draftProposal.contract_calculation.source_url} target="_blank" rel="noreferrer">官方案例依据</a></span>}
+            {draftProposal.review_notes?.map(item=><span key={item}>{item}</span>)}
           </Space>} />}
+        {intakeReview?.contract_evidence?.map(item=><Alert key={item.document_id} style={{marginTop:8}} type="info" message={item.title}
+          description={<>{item.error||item.calculations?.formula} {item.source_url&&<a href={item.source_url} target="_blank" rel="noreferrer">官方依据</a>}。进度、成本和前期余额仍须与业务台账核对；草稿生成不等于批准过账。</>}/>) }
       </Card>}
       {intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message={intakeReview.reviewed_at ? '当前草稿已复核；修改后须重新复核' : '智能制证草稿待人工复核'}

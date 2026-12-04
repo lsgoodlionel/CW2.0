@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Form, Input, Space, Spin, Switch, Table, Typography, message } from 'antd'
+import { Alert, Button, Card, Form, Input, InputNumber, Space, Spin, Switch, Table, Typography, message } from 'antd'
 import { http } from '../api'
 
 const DEFAULT_URL = 'https://newapi.lsgood.cn:15008/'
@@ -9,9 +9,10 @@ type AIConfiguration = {
   model: string
   enabled: boolean
   has_api_key: boolean
+  timeout_seconds: number
 }
 
-type AIForm = Pick<AIConfiguration, 'base_url' | 'model' | 'enabled'> & { api_key?: string }
+type AIForm = Pick<AIConfiguration, 'base_url' | 'model' | 'enabled' | 'timeout_seconds'> & { api_key?: string }
 
 export default function AISettings() {
   const [form] = Form.useForm<AIForm>()
@@ -23,13 +24,29 @@ export default function AISettings() {
   const [evaluation, setEvaluation] = useState<any>(null)
   const [testMessage, setTestMessage] = useState<{ ok: boolean; message: string } | null>(null)
 
+  async function waitEvaluation(state:any) {
+    setEvaluating(true)
+    try {
+      for(let n=0;state.status==='pending'&&n<160;n++){
+        await new Promise(r=>setTimeout(r,2000))
+        state=(await http.get('/llm-settings/evaluations/'+state.job_id,{timeout:15000})).data
+      }
+      if(state.status==='complete')setEvaluation(state.result)
+      else message.warning(state.message || '评估仍在后台处理，可稍后重新打开本页查看结果')
+    } finally {setEvaluating(false)}
+  }
+
   useEffect(() => {
     http.get<AIConfiguration>('/llm-settings')
       .then(({ data }) => {
         setHasApiKey(data.has_api_key)
-        form.setFieldsValue({ base_url: data.base_url || DEFAULT_URL, model: data.model, enabled: data.enabled })
+        form.setFieldsValue({ base_url: data.base_url || DEFAULT_URL, model: data.model, enabled: data.enabled, timeout_seconds:data.timeout_seconds || 20 })
       })
       .finally(() => setLoading(false))
+    http.get('/llm-settings/evaluations/latest').then(({data})=>{
+      if(data.status==='complete')setEvaluation(data.result)
+      else if(data.status==='pending')void waitEvaluation(data).catch(()=>message.warning('评估仍在后台，可稍后查看结果'))
+    }).catch(()=>{})
   }, [form])
 
   const save = async () => {
@@ -61,7 +78,7 @@ export default function AISettings() {
   return (
     <Card title="AI 模型配置" style={{ maxWidth: 760 }}>
       <Typography.Paragraph type="secondary">为当前账套配置凭证科目建议使用的模型。模型建议须经财务人员核对。</Typography.Paragraph>
-      <Form form={form} layout="vertical" initialValues={{ base_url: DEFAULT_URL, enabled: false }}>
+      <Form form={form} layout="vertical" initialValues={{ base_url: DEFAULT_URL, enabled: false, timeout_seconds:20 }}>
         <Form.Item name="enabled" label="启用模型建议" valuePropName="checked">
           <Switch checkedChildren="已启用" unCheckedChildren="未启用" />
         </Form.Item>
@@ -74,18 +91,23 @@ export default function AISettings() {
         <Form.Item name="api_key" label={`API 密钥${hasApiKey ? '（已保存，留空则保持现有密钥）' : ''}`}>
           <Input.Password placeholder={hasApiKey ? '输入新密钥以替换' : '请输入 API 密钥'} autoComplete="new-password" />
         </Form.Item>
+        <Form.Item name="timeout_seconds" label="单次模型请求超时（秒）" rules={[{required:true}]}><InputNumber min={1} max={60}/></Form.Item>
       </Form>
       {testMessage && <Alert style={{ marginBottom: 16 }} type={testMessage.ok ? 'success' : 'error'} showIcon message={testMessage.message} />}
       <Space>
         <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
         <Button loading={testing} onClick={testConnection}>测试已保存的配置</Button>
-        <Button loading={evaluating} onClick={async()=>{
+        <Button aria-label="运行公开案例模型评估" loading={evaluating} onClick={async()=>{
           setEvaluating(true)
-          try {setEvaluation((await http.post('/llm-settings/evaluate', {}, {timeout:60000})).data)}
+          try {
+            const state=(await http.post('/llm-settings/evaluations', {}, {timeout:15000})).data
+            await waitEvaluation(state)
+          }
           catch(e:any) {message.error(e.response?.data?.detail || '模型评估未完成，请核对接口响应')}
           finally {setEvaluating(false)}
         }}>运行公开案例模型评估</Button>
       </Space>
+      {evaluating&&<Typography.Paragraph>评估已在后台执行，页面持续读取进度。离开页面不会改动财务账，完成结果可再次打开本页查看。</Typography.Paragraph>}
       {evaluation && <Card title="真实模型建议评估" style={{marginTop:16}}>
         <p>共 {evaluation.total} 例，正确 {evaluation.correct}，错误 {evaluation.incorrect}，弃答 {evaluation.abstained}，调用失败 {evaluation.error}。</p>
         <p>{evaluation.scope}</p>

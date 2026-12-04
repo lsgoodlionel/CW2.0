@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 168 个类型。
+ * 共 199 个类型。
  */
 /* eslint-disable */
 
@@ -33,6 +33,12 @@ export interface AccountCreate {
   name: string
   category: string
   direction: string
+}
+
+export interface AccountMigrationIn {
+  token: string
+  account_ids: number[]
+  sync_subaccounts?: boolean
 }
 
 export interface AccountOut {
@@ -81,6 +87,16 @@ export interface AddMemberIn {
   name?: string
   role_type?: string
   position?: string
+}
+
+export interface AllocationPart {
+  label: string
+  weight: number | string
+}
+
+export interface AllocationPreview {
+  total: number | string
+  parts: AllocationPart[]
 }
 
 export interface ApprovalIn {
@@ -180,6 +196,12 @@ export interface AuthUserOut {
   is_saas: boolean
 }
 
+export interface AuthorizationDecision {
+  decision: 'verify' | 'revoke'
+  review_token: string
+  signed_original_checked?: boolean
+}
+
 export interface BalanceSheetOut {
   assets: BalanceSheetRowOut[]
   rights: BalanceSheetRowOut[]
@@ -201,6 +223,35 @@ export interface BatchCreate {
   idempotency_key?: string | null
 }
 
+export interface CashElimination {
+  source_ref: string
+  complete?: boolean
+  key: string
+  lines: CashEliminationLine[]
+}
+
+export interface CashEliminationLine {
+  entity_id: string
+  item: string
+  adjustment: number | string
+}
+
+export interface CashLine {
+  item: string
+  amount: number | string
+  source_ref: string
+}
+
+export interface CashPeriod {
+  source_ref: string
+  complete?: boolean
+  entities: EntityCash[]
+  eliminations?: CashElimination[]
+  excluded_money: number | string
+  non_money_equivalents: number | string
+  internal_flows_complete?: boolean
+}
+
 export interface ChangePwIn {
   old_password: string
   new_password: string
@@ -220,6 +271,10 @@ export interface CompanyOut {
   start_period: string
   legal_person: string
   accountant: string
+  accountant_employee_id: number | null
+  auditor_employee_id: number | null
+  bookkeeper_employee_id: number | null
+  recorder_employee_id: number | null
   auditor: string
   bookkeeper: string
   recorder: string
@@ -245,6 +300,10 @@ export interface CompanyUpdate {
   start_period?: string
   legal_person?: string
   accountant?: string
+  accountant_employee_id?: number | null
+  auditor_employee_id?: number | null
+  bookkeeper_employee_id?: number | null
+  recorder_employee_id?: number | null
   auditor?: string
   bookkeeper?: string
   recorder?: string
@@ -253,6 +312,17 @@ export interface CompanyUpdate {
   small_micro_auto?: boolean
   restricted_industry?: boolean
   large_voucher_threshold?: number | string
+}
+
+export interface ConsolidationIn {
+  parent_id: string
+  entities: Entity[]
+  eliminations?: Elimination[]
+  scope_complete?: boolean
+  source_data_complete?: boolean
+  complex_acquisition?: boolean
+  foreign_currency_translation?: boolean
+  scope_basis?: string
 }
 
 export interface ContractIn {
@@ -305,6 +375,13 @@ export interface ContractVoucherBrief {
   voucher_date: string | null
   total_debit: string
   note: string
+}
+
+export interface Control {
+  power: boolean
+  variable_returns: boolean
+  ability_to_affect_returns: boolean
+  basis: string
 }
 
 export interface CreatedOut {
@@ -430,6 +507,34 @@ export interface DraftSelection {
   voucher: VoucherCreate
 }
 
+export interface EPS {
+  source_ref: string
+  complete?: boolean
+  applicable: boolean
+  ordinary_weighted_shares?: number | string | null
+  preferred_dividends?: number | string | null
+  potential_dilution?: boolean | null
+  diluted_weighted_shares?: number | string | null
+  dilution_profit_adjustment?: number | string | null
+}
+
+export interface Elimination {
+  key: string
+  kind: 'internal_balance' | 'internal_sales' | 'investment_equity' | 'other'
+  basis: string
+  evidence_refs: string[]
+  lines: EliminationLine[]
+  tax_reviewed?: boolean
+}
+
+export interface EliminationLine {
+  entity_id: string
+  account_name: string
+  category: 'asset' | 'liability' | 'equity' | 'profit' | 'cost'
+  debit?: number | string
+  credit?: number | string
+}
+
 export interface EmployeeCreate {
   name: string
   employee_no?: string
@@ -477,6 +582,32 @@ export interface EmployeeUpdate {
   positions?: PositionIn[]
 }
 
+export interface Entity {
+  entity_id: string
+  name: string
+  year: number
+  currency: string
+  standard: string
+  policy_id: string
+  ownership: number | string
+  control?: Control | null
+  balances: TrialLine[]
+  acquisition_reviewed?: boolean
+  profit_movement_excludes_closing?: boolean
+  current_net_profit?: number | string | null
+  net_profit_source?: string
+}
+
+export interface EntityCash {
+  source_ref: string
+  complete?: boolean
+  entity_id: string
+  opening: number | string
+  closing: number | string
+  fx: number | string
+  lines?: CashLine[]
+}
+
 /** 凭证分录。允许负数金额(红字冲销):一行仍只填借方或贷方。 */
 export interface EntryIn {
   summary?: string
@@ -497,6 +628,21 @@ export interface EntryOut {
   sub_account_id: number | null
   debit: string
   credit: string
+}
+
+export interface EquityMovement {
+  source_ref: string
+  complete?: boolean
+  kind: string
+  cells: Record<string, number | string>
+}
+
+export interface EquityPeriod {
+  source_ref: string
+  complete?: boolean
+  opening: Record<string, number | string>
+  movements?: EquityMovement[]
+  other_equity_split?: Record<string, number | string> | null
 }
 
 export interface ExpenseApplicationIn {
@@ -619,6 +765,17 @@ export interface ExpenseMetaOut {
   status: Record<string, string>
 }
 
+export interface FactIn {
+  key: string
+  value?: unknown
+  status: 'confirmed' | 'not_applicable'
+  basis: string
+}
+
+export interface FactsIn {
+  facts: FactIn[]
+}
+
 export interface FeedbackReviewIn {
   decision: 'accepted' | 'corrected' | 'rejected'
   final_account_code?: string | null
@@ -734,6 +891,7 @@ export interface LlmSettingsIn {
   model?: string
   api_key?: string | null
   enabled?: boolean
+  timeout_seconds?: number
 }
 
 export interface LlmSettingsOut {
@@ -741,6 +899,7 @@ export interface LlmSettingsOut {
   model: string
   has_api_key: boolean
   enabled: boolean
+  timeout_seconds: number
 }
 
 export interface LogItemOut {
@@ -781,8 +940,19 @@ export interface LoginOut {
   tenants: TenantBriefOut[]
 }
 
+export interface ManualConfirmation {
+  document_ids: number[]
+  reason: string
+  token: string
+}
+
 export interface ManualReportIn {
   note?: string
+}
+
+export interface ManualSelection {
+  document_ids: number[]
+  reason: string
 }
 
 export interface MemberAddIn {
@@ -808,6 +978,14 @@ export interface MoneyOut {
   bank: number
   other: number
   total: number
+}
+
+export interface OCI {
+  source_ref: string
+  complete?: boolean
+  parent_nonreclassifiable?: Record<string, number | string>
+  parent_reclassifiable?: Record<string, number | string>
+  minority: number | string
 }
 
 export interface OfficialReportsOut {
@@ -916,6 +1094,15 @@ export interface PresetResolveOut {
   role_ids: number[]
 }
 
+export interface ProfitFacts {
+  source_ref: string
+  complete?: boolean
+  discontinued_profit: number | string
+  line_details?: Record<string, number | string>
+  oci?: OCI | null
+  eps?: EPS | null
+}
+
 export interface ProposalSelection {
   document_ids: number[]
   tax_choices?: Record<string, 'gross' | 'deduct'>
@@ -953,6 +1140,10 @@ export interface RelatedAttachmentOut {
   source_label: string
 }
 
+export interface RelationsSelection {
+  document_ids: number[]
+}
+
 export interface ReportPeriodOut {
   label: string
   report_type: string
@@ -967,6 +1158,14 @@ export interface ResetPwIn {
 export interface ReversalConfirmation {
   preview_token: string
   confirmed_full_reversal: boolean
+}
+
+export interface ReviewIn {
+  fingerprint: string
+  decision: 'submit' | 'accept' | 'reject'
+  responsibility: string
+  evidence: string
+  listing_status?: 'unspecified' | 'nonlisted' | 'domestic_listed' | 'cross_listed' | 'early_adopter'
 }
 
 export interface RoleIn {
@@ -1010,10 +1209,31 @@ export interface ServiceSchedule {
   last: string
 }
 
+export interface SettlementConfirmation {
+  origin_no: string
+  line_no?: number | null
+  kind: '分次付款' | '分次收款' | '预付退款' | '预收退款' | '预付结转' | '差额结算'
+  document_ids: number[]
+  token: string
+}
+
+export interface SettlementRequest {
+  origin_no: string
+  line_no?: number | null
+  kind: '分次付款' | '分次收款' | '预付退款' | '预收退款' | '预付结转' | '差额结算'
+  document_ids: number[]
+}
+
 export interface SetupIn {
   username: string
   password: string
   display_name?: string
+}
+
+export interface SplitReview {
+  decision: 'verify' | 'revoke'
+  review_token: string
+  evidence_checked?: boolean
 }
 
 export interface StarterIn {
@@ -1035,6 +1255,19 @@ export interface StatementRowOut {
   indent: number | null
   col1: number | null
   col2: number | null
+}
+
+export interface StatementsIn {
+  current: ConsolidationIn
+  comparative?: ConsolidationIn | null
+  cash_current?: CashPeriod | null
+  cash_comparative?: CashPeriod | null
+  equity_current?: EquityPeriod | null
+  equity_comparative?: EquityPeriod | null
+  profit_current?: ProfitFacts | null
+  profit_comparative?: ProfitFacts | null
+  nonfinancial_group?: boolean
+  listing_status?: 'unspecified' | 'cross_listed' | 'domestic_listed' | 'nonlisted' | 'early_adopter'
 }
 
 export interface StepIn {
@@ -1369,6 +1602,19 @@ export interface TrialBalanceRowOut {
   debit: number
   credit: number
   balance: number
+}
+
+export interface TrialLine {
+  account_name: string
+  category: 'asset' | 'liability' | 'equity' | 'profit' | 'cost'
+  closing: number | string
+  movement?: number | string
+  source_ref: string
+}
+
+export interface UploadSelection {
+  document_ids: number[]
+  include_related?: boolean
 }
 
 export interface UserCreate {

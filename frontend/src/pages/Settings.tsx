@@ -49,7 +49,8 @@ const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Co
   registration: WORKINDUSTRY.map((field) => field.name),
   finance: [...FINANCE.map((field) => field.name), 'accounting_standard', 'taxpayer_kind', 'is_small_micro',
     'small_micro_auto', 'restricted_industry'],
-  personnel: [...STAFF.map((field) => field.name), 'large_voucher_threshold'],
+  personnel: [...STAFF.map((field) => field.name), 'accountant_employee_id','auditor_employee_id',
+    'bookkeeper_employee_id','recorder_employee_id','large_voucher_threshold'],
 }
 
 export default function Settings({admin}: {admin?:boolean}) {
@@ -62,6 +63,8 @@ export default function Settings({admin}: {admin?:boolean}) {
   const [company, setCompany] = useState<Company | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [staffOptions,setStaffOptions]=useState<any>(null)
+  useEffect(()=>{if(section==='personnel')http.get('/company/staff-options').then(r=>setStaffOptions(r.data)).catch(()=>message.error('财务责任人候选读取失败'))},[section])
 
   useEffect(() => {
     http.get<Company>('/company')
@@ -87,6 +90,7 @@ export default function Settings({admin}: {admin?:boolean}) {
       }
       const r = await http.put<Company>('/company', { ...latest, ...v })
       setCompany(r.data)
+      if(section==='personnel')setStaffOptions((await http.get('/company/staff-options')).data)
       message.success(`${SECTION_TABS.find((tab) => tab.key === section)?.label}已保存`)
     } catch {
       message.error('企业信息保存失败')
@@ -166,7 +170,20 @@ export default function Settings({admin}: {admin?:boolean}) {
           </>}
           {section === 'personnel' && <>
             <Button type="link" onClick={() => navigate("/users?tab=presets")}>按已保存的企业信息准备部门、岗位与授权</Button>
-            {renderFields(STAFF)}
+            <Alert type="info" showIcon message="财务责任人关联人员档案" description="候选按本企业在职员工和实际任职匹配。会计主管负责核验包签收，其登录账号须绑定本人档案；离职、重名或任职不匹配需在人员管理核对。"/>
+            {STAFF.map(field=>{
+              const role=staffOptions?.roles.find((r:any)=>r.key===field.name)
+              return <div key={field.name}>
+                <Form.Item name={field.name} hidden><Input/></Form.Item>
+                <Form.Item name={field.name+'_employee_id'} label={field.label}>
+                  <Select allowClear showSearch optionFilterProp="label" loading={!staffOptions}
+                    placeholder={role?.legacy_name?`历史填写：${role.legacy_name}，请选择关联人员`:'选择人员档案'}
+                    options={role?.candidates.map((e:any)=>({value:e.id,label:`${e.name} · ${e.employee_no||'未填工号'} · ${e.positions.join('、')}`}))||[]}
+                    onChange={id=>form.setFieldValue(field.name,role?.candidates.find((e:any)=>e.id===id)?.name||'')}/>
+                </Form.Item>
+                {role?.legacy_name&&!role.matched&&<Alert type="warning" message={`${field.label}历史姓名尚未唯一关联任职，签收权限未生效`}/>}</div>
+            })}
+            <Button type="link" onClick={()=>navigate('/personnel')}>维护人员与任职</Button>
             <Divider orientation="left" plain>审批设置</Divider>
             <Row gutter={16}>
               <Col xs={24} md={12}>

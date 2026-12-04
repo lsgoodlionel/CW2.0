@@ -3,6 +3,8 @@ import { Alert, Card, Tabs, Table, Tag, Segmented, Select, Button, Space, DatePi
 import { DownloadOutlined, FilePdfOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import axios from 'axios'
+import ReportDisclosures from '../components/ReportDisclosures'
+import ReportWorkbench from '../components/ReportWorkbench'
 import {
   http, withToken,
   BalanceSheet, BalanceSheetRow, OfficialReports, Statement, TrialBalance, formatAmount,
@@ -132,6 +134,10 @@ export default function Reports() {
 
       {reportError && <Alert type="warning" showIcon message="当前报表模板不可用" description={reportError} />}
       {reportBlocked && !enterprise && <TrialView data={trial}/>}
+      {!enterprise&&!data&&reportError&&<Tabs items={[
+        {key:'disclosures',label:'数值附注与例外',children:<ReportDisclosures year={year}/>},
+        {key:'workbench',label:'附注与专用核验',children:<ReportWorkbench year={year}/>},
+      ]}/>}
       {forms && <Alert type="warning" showIcon
         message={forms.company + ' · ' + forms.period + ' · 单体核对版，不能直接报送'}
         description={<>{forms.notes[0]} 待核对 {forms.issues.length} 项，勾稽差额
@@ -153,6 +159,8 @@ export default function Reports() {
           <Table rowKey="item" size="small" dataSource={forms.issues.map(item => ({item}))}
             columns={[{title:'待核对事项', dataIndex:'item'}]}/>
         </>}] : []),
+        {key:'disclosures',label:'数值附注与例外',children:<ReportDisclosures year={year}/>},
+        {key:'workbench',label:'附注与专用核验',children:<ReportWorkbench year={year} listingStatus={listingStatus}/>},
         {key:'worksheet', label:'一般企业归集底稿', children:<>
           <p>参考财会〔2019〕6号附件2，仅供非金融企业核对。借正贷负，余额比较上年末，损益比较上年同期。含结转分录，未作重分类或减值分摊，不能直接报送。</p>
           <Table rowKey="item" dataSource={worksheet} columns={[
@@ -168,6 +176,8 @@ export default function Reports() {
             { key: 'is', label: '利润表', children: <StatementView data={data.income} /> },
             { key: 'cf', label: '现金流量表', children: <StatementView data={data.cashflow} /> },
             { key: 'tb', label: '科目汇总表', children: <TrialView data={trial} /> },
+            { key: 'disclosures', label: '数值附注与例外', children: <ReportDisclosures year={year}/> },
+            { key: 'workbench', label: '附注与专用核验', children: <ReportWorkbench year={year}/> },
           ]}
         />
       )}
