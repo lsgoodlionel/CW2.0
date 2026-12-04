@@ -569,3 +569,6 @@ v22 单账套备份去重后 27 张发票、37 张回单 PDF。双方名称税�
 用户授权的新窗口继续定位，捕获焦点/input事件确认rc-select弹层mousedown会安排延迟恢复焦点，导致依据输入落入只读下拉框；先前HMR或重建解释被此证据取代。布尔选项弹层阻止该mousedown冒泡，保留正常选项点击与键盘路径。实际鼠标点击后立即输入中文、保存及刷新10/10通过，逐项断言焦点不跳回、PUT完整依据、刷新新GET及confirmed。另一次Chrome使用真实FastAPI披露路由及隔离SQLite，PUT/GET200且数据库完整中文依据与状态一致，其余报表接口fixture。日志保留既有私有目录cw-v31-disclosure-mouse-pass.log与cw-v31-disclosure-mouse-real-http.log。前端构建及diff检查通过。原阶段失败记录保留，不能继续作为当前阻塞。
 
 本轮代码可以统一提交并普通推送至登记main，CI/GHCR/自动Release按最终提交另记；实际主管真实账套签收、真实模型第二轮、完整金融精算计量与复杂合并仍不宣称通过。
+
+
+发布验证补充：155e2ab的GHCR、PG API、前端及双镜像构建通过，CI独立脚本test_phase3硬编码v30失败，自动Release按门槛跳过。改为严格验证v31，不删检查；本地独立脚本重跑后以修复提交重新触发。
