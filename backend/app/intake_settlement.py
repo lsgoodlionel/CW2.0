@@ -29,6 +29,17 @@ def _purpose(doc):
     return ""
 
 
+def _zero_or_absent(doc, key):
+    raw = field(doc, key)
+    if not raw:
+        return True
+    try:
+        number = Decimal(raw)
+        return number.is_finite() and number == 0
+    except InvalidOperation:
+        return False
+
+
 def _period(doc):
     return service_period(doc) or field(doc, "issued_on")[:7]
 
@@ -289,7 +300,7 @@ def settlement_proposal(db, docs):
                 or field(pay, "payee_tax_id") not in ("", field(inv, "seller_tax_id"))
                 or "有形动产经营租赁" not in field(inv, "description")
                 or field(inv, "net_amount") != field(inv, "total_amount")
-                or any(field(inv, k) for k in ("tax_amount", "tax_rate"))):
+                or any(not _zero_or_absent(inv, k) for k in ("tax_amount", "tax_rate"))):
             return None
     else:
         return None

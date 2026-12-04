@@ -427,6 +427,37 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
                     detail = options[0].name
                 elif options:
                     result["missing"].append("利息收入明细已停用或重名，请核对")
+            # 往来单位已由票面主体与本账套档案唯一核对，可复用同名的既有往来明细。
+            # 不新建、不取第一条，也不以历史分录反推本次用途。
+            details = db.scalars(select(models.SubAccount).where(
+                models.SubAccount.tenant_id == tenant_id, models.SubAccount.account_id == account.id)).all()
+            if not detail and hasattr(rule, "pack_version") and len(evidence.signals) == 1:
+                from .seed_financial_rules import _COMMON_SUBACCOUNTS
+                signal = evidence.signals[0]
+                standard = line.get("template_code", line["account_code"])
+                names = (("通讯费", "通信费", "邮电通讯费") if signal == "通讯服务" and standard == "6602"
+                         else ((_COMMON_SUBACCOUNTS[signal],) if signal in _COMMON_SUBACCOUNTS
+                               and standard in {"6601", "6602", "6603"} and line["side"] == "debit" else ()))
+                for name in names:
+                    choices = [row for row in details if row.name == name]
+                    if choices:
+                        if len(choices) == 1 and choices[0].is_active:
+                            detail = choices[0].name
+                        break
+            if not detail and result["customer_id"] and line.get("template_code", line["account_code"]) in {
+                    "1122", "1123", "1221", "2202", "2203", "2241"}:
+                from .intake_perspective import norm
+                choices = [row for row in details if norm(row.name) == norm(result["customer_name"])]
+                if len(choices) == 1 and choices[0].is_active:
+                    detail = choices[0].name
+                    warnings.append("往来明细已按本次唯一匹配的往来单位与现有明细关联")
+            deferred_bank = allocated and line.get("template_code", line["account_code"]) == "1002"
+            if details and not detail and not deferred_bank:
+                result["missing"].append(f"{account.code} {account.name}明细未唯一匹配，请核对现有明细；银行请补本方开户行或账户对应关系")
+            elif detail and details:
+                choices = [row for row in details if row.name == detail]
+                if len(choices) != 1 or not choices[0].is_active:
+                    result["missing"].append(f"{account.code} {account.name}明细已停用、重名或未配置，请核对")
             entries.append({"summary": result["note"], "account_id": account.id,
                             "sub_account": detail,
                             "debit": str(amount if line["side"] == "debit" else 0),
@@ -515,6 +546,10 @@ def _multiple(db, invoices, payments, result, tax_choices, confirmed_date):
                     missing.append(prefix + "回单开户行与银行存款明细不符")
                 else:
                     bank_row["sub_account"] = detail
+        if payments and bank_rows and db.scalar(select(models.SubAccount.id).where(
+                models.SubAccount.tenant_id == tenant, models.SubAccount.account_id == bank_id).limit(1)):
+            if any(not row["sub_account"] for row in bank_rows):
+                missing.append(prefix + "银行存款明细未唯一匹配，请补本方开户行或账户对应关系")
         for row in part["entries"]:
             row["summary"] = prefix + row["summary"][-(200-len(prefix)):]
             result["entries"].append(row)

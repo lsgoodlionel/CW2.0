@@ -257,6 +257,15 @@ def reconcile(db, tenant, ids, can_claim):
         peers[invoice.id] = matched, records_for
         used.update(d.id for d in matched + records_for)
     output, covered = [], set()
+    # 已核对保存的关系须先恢复，后续重识别/补证无需再次选择整组。
+    # 关系只证明归属，proposal仍逐次检查付款、税额、期间、科目和专项原件。
+    from .intake_manual_groups import relation_rows
+    for row,members in relation_rows(db,pool,selected,covered,mode="manual",can_claim=can_claim):
+        if len(output)>=100:
+            raise HTTPException(409,"关联候选超过100组，请缩小选择范围")
+        covered.update(row["document_ids"])
+        _seal_action(row,members)
+        output.append(row)
     from .intake_evidence import joint_rows, later_evidence, payment_gap
     for row, members in joint_rows(db, tenant, pool, selected, can_claim, identities, claims_by_invoice, peers):
         if covered.intersection(row["document_ids"]):
@@ -271,7 +280,6 @@ def reconcile(db, tenant, ids, can_claim):
                     break
         _seal_action(row, members)
         output.append(row)
-    from .intake_manual_groups import relation_rows
     for row,members in relation_rows(db,pool,selected,covered,mode="auto",can_claim=can_claim):
         if len(output)>=100:
             raise HTTPException(409,"关联候选超过100组，请缩小选择范围")

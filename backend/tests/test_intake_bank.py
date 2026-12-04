@@ -145,7 +145,8 @@ def test_receipt_text_to_draft_and_duplicate(setup, kind, service, side, summary
     doc.document_type = _document_type(fields, doc.warnings)
     db.flush()
     result = draft_proposal(db, [doc.id], allow_model=False)
-    assert result["auto_basis"] == "bank_receipt" and result["ready_to_save"]
+    assert result["auto_basis"] == "bank_receipt" and not result["ready_to_save"]
+    assert any("明细未唯一匹配" in issue for issue in result["missing"])
     assert result["note"] == summary and result["voucher_date"] == "2026-11-18"
     assert result["customer_id"] is None
     bank = next(r for r in result["entries"] if r["account_id"] == bank_id)
@@ -154,6 +155,7 @@ def test_receipt_text_to_draft_and_duplicate(setup, kind, service, side, summary
     assert any(r["sub_account"] == detail for r in result["entries"])
     doc.extracted_fields = extract_text_fields(text + "\n账户类型：一般户", "pdf")
     again = draft_proposal(db, [doc.id], allow_model=False)
+    assert again["ready_to_save"]
     assert any(r["sub_account"] == "一般户" for r in again["entries"])
     doc.extracted_fields = extract_text_fields(text + "\n已撤销", "pdf")
     assert not draft_proposal(db, [doc.id], allow_model=False)["ready_to_save"]

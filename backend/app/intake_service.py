@@ -172,7 +172,21 @@ def _append_candidate(fields: dict, name: str, value: str, source: str, original
 
 
 def _complete_amounts(fields: dict) -> None:
-    """只用两个明确票面金额反推第三项，不按单一税率编造金额。"""
+    """明确免税且价税/未税合计相同才补零税额；其他只用两项金额反推净额。"""
+    exemption = fields.get("tax_display", {})
+    if ("tax_amount" not in fields and exemption.get("value") == "免税"
+            and "免税" in str(exemption.get("original_text", ""))
+            and {"net_amount", "total_amount"} <= fields.keys()
+            and not any(fields[k].get("conflicts") for k in ("tax_display", "net_amount", "total_amount"))):
+        try:
+            total, net = (Decimal(fields[k]["value"]) for k in ("total_amount", "net_amount"))
+            rate = fields.get("tax_rate", {})
+            if (total.is_finite() and total > 0 and total == net and not rate.get("conflicts")
+                    and (not rate or Decimal(rate["value"]) == 0)):
+                fields["tax_amount"] = _field("0.00", "derived:explicit-exempt-equal-net-gross",
+                    "；".join(str(fields[k].get("original_text", fields[k]["value"])) for k in ("tax_display", "net_amount", "total_amount")))
+        except (InvalidOperation, TypeError, KeyError):
+            pass
     if "net_amount" in fields or not {"total_amount", "tax_amount"} <= fields.keys():
         return
     try:
@@ -234,6 +248,7 @@ def extract_xml_fields(content: bytes) -> dict:
             values.setdefault(name, []).append(value)
     names = {
         "attachment_type": ("attachment_type", "attachmenttype"),
+        "tax_display": ("tax_display", "taxdisplay"),
         "original_invoice_no": ("originalinvoiceno", "originalinvoicenumber", "blueinvoicenumber", "original_invoice_no", "yfphm", "lzfphm"),
         "original_invoice_code": ("originalinvoicecode", "original_invoice_code", "yfpdm"),
         "invoice_type": ("invoicetype", "invoice_type"),
@@ -343,6 +358,7 @@ def extract_text_fields(text: str, source: str) -> dict:
     number = r"\s*[:：]?\s*([a-z0-9][a-z0-9_-]{3,79})(?![a-z0-9_-])"
     line = r"[ \t]*[:：][ \t]*([^\r\n]{1,100}?)(?=\s+\S{2,12}[:：]|\r|\n|$)"
     patterns = {
+        "tax_display": r"(?:税率|税额|税款|征税方式)\s*[:：]?\s*(免税)",
         "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
         "issued_on": r"(?:开票日期|开具日期|填开日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",

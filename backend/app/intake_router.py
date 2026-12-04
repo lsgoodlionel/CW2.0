@@ -529,6 +529,10 @@ def _review_step(row, docs):
     if row["action"] == "claim":
         return "已匹配报销单。请在归属核对中确认补到报销单，避免另做费用凭证。"
     issues = "；".join(row["issues"])
+    if "银行存款明细" in issues:
+        return "本企业收付方向已核对，但银行明细尚不唯一。请在企业信息补本方开户行全称和账号，或核对会计科目中的账户明细；与原件一致的一次设置可供后续自动匹配，不要猜基本户或一般户。"
+    if "明细未唯一匹配" in issues or "明细已停用、重名或未配置" in issues:
+        return "请在会计科目核对该往来单位/业务对应的唯一启用明细，或在已批准账套规则中指定明细。已有同名往来明细可自动带入，无需逐张重选；不要用历史分录替代本次业务依据。"
     if "补传" in issues or "请补" in issues:
         return ""
     if any(term in issues for term in ("重复", "冲突", "多笔", "已有归属", "红冲", "旧账")):
@@ -571,8 +575,14 @@ def _finish_group(db, row, members, selected, include_related, overlap):
         return readonly
     extra = set(keys) - selected
     if extra or len({doc.batch_id for doc in members}) > 1:
+        # 原件关系已明确确认并持久化时，补识别任一成员可继续处理原整组。
+        # 自动新扩充的成员没有该确认标记，仍受“只向前补件”的边界保护。
+        group_id = row.get("manual_group_id")
+        confirmed_group = bool(group_id) and all(
+            isinstance(marker := (d.extracted_fields or {}).get("_manual_relation"), dict)
+            and marker.get("group_id") == group_id and d.sha256 in marker.get("hashes", []) for d in members)
         # 补传仅可向前找已收集的原件。拒绝吸入并发新增、已归属或待重识别的资料。
-        if (not include_related or (extra and max(extra) >= max(selected.intersection(keys)))
+        if ((not confirmed_group and (not include_related or (extra and max(extra) >= max(selected.intersection(keys)))))
                 or any(d.status not in ("needs_review", "recognized", "unassigned")
                        or d.expense_claim_id or d.voucher_id for d in members)):
             issues.append("关联到其他原件，请核对全部附件后再制证")
