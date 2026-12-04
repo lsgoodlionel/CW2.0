@@ -111,6 +111,69 @@ def read_settings(db: Session = Depends(get_db)):
     return _out(_get(db))
 
 
+@router.post('/evaluate', dependencies=[Depends(require_admin)])
+def evaluate_saved_model(db: Session = Depends(get_db)):
+    """仅以发行版公开案例测试真实推理，不发送当前企业原件，不写财务账。"""
+    import time
+    from datetime import datetime, timezone
+    from . import models
+    from .accounting_gold import cases
+    from .intake_llm import _ask_model, _allowed_model_accounts
+    from .financial_rules import CW_CHART
+    from types import SimpleNamespace
+    row = _get(db)
+    if not row or not row.enabled or not row.encrypted_api_key or not row.model:
+        raise HTTPException(409, '请先启用并保存模型与密钥')
+    if not _public_gateway(row.base_url):
+        raise HTTPException(409, '模型接口地址未解析到公开网络地址')
+    try:
+        key = _fernet().decrypt(row.encrypted_api_key.encode()).decode()
+    except Exception:
+        raise HTTPException(409, '已保存密钥不能解密，请管理员重新保存配置')
+    accounts = [SimpleNamespace(id=i+1, code=code, name=name, category=category, direction=direction, is_active=True)
+                for i,(code,(name,category,direction)) in enumerate(CW_CHART.items())]
+    results = []
+    for sample in cases():
+        if not sample.get('model_signals') or not sample.get('expected_account_code'):
+            continue
+        allowed = _allowed_model_accounts(accounts, sample['expected_role'], sample['expected_event'])
+        if sample['expected_account_code'] not in {a.code for a in allowed}:
+            continue
+        start = time.monotonic()
+        predicted = None
+        status = 'abstained'
+        try:
+            answer = _ask_model(row.base_url, row.model, key, '；'.join(sample['model_signals']),
+                f"role={sample['expected_role']};event={sample['expected_event']}",
+                [dict(account_id=a.id, code=a.code, category=a.category, direction=a.direction) for a in allowed])
+            if answer:
+                matches = [a for a in allowed if type(answer.get('account_id')) is int and a.id == answer['account_id']]
+                confidence = answer.get('confidence')
+                if matches and type(confidence) in (int,float) and 0 <= confidence <= 1:
+                    predicted = matches[0].code
+                    status = 'correct' if predicted == sample['expected_account_code'] else 'incorrect'
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+            status = 'error'
+        results.append(dict(case_id=sample['id'], answer_kind=sample['answer_kind'], source_url=sample['source_url'],
+            expected_account_code=sample['expected_account_code'], predicted_account_code=predicted,
+            status=status, latency_ms=round((time.monotonic()-start)*1000)))
+        if len(results) == 4:
+            break
+    total = len(results)
+    counts = {state:sum(r['status']==state for r in results) for state in ('correct','incorrect','abstained','error')}
+    result = dict(model=row.model, total=total, **counts, accuracy=counts['correct']/total if total else None,
+        evaluated_at=datetime.now(timezone.utc).isoformat(),
+        official_cases=sum(r['answer_kind']=='official_worked_example' for r in results),
+        policy_derived_cases=sum(r['answer_kind']=='policy_derived' for r in results),
+        results=results, scope='固定公开案例的主业务科目建议评估，法规推导案例单独标记，不代表真实原件识别率或财务签注')
+    from .tenant import get_current_tenant
+    db.add(models.OperationLog(tenant_id=get_current_tenant() or 1, action_type='account',action='公开案例模型评估',
+        method='POST',path='/api/llm-settings/evaluate',summary=f'真实模型评估{total}例，正确{counts["correct"]}、错误{counts["incorrect"]}、弃答{counts["abstained"]}、失败{counts["error"]}',
+        detail=json.dumps(result,ensure_ascii=False),status_code=200))
+    db.commit()
+    return result
+
+
 @router.put("", response_model=LlmSettingsOut, dependencies=[Depends(require_admin)])
 def save_settings(payload: LlmSettingsIn, db: Session = Depends(get_db)):
     row = _get(db)

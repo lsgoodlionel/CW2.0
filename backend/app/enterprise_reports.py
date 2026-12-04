@@ -54,6 +54,11 @@ _ITEMS["asset"].update({"预付款项":"预付账款 预付款项", "其他应�
                          "长期股权投资":"长期股权投资 长期股权投资减值准备",
                          "合同资产":"合同资产 合同资产减值准备", "长期应收款":"长期应收款 未实现融资收益"})
 _ITEMS["asset"]["存货"] += " 材料采购 材料成本差异 商品进销差价 包装物及低值易耗品 消耗性生物资产"
+_ITEMS["asset"]["存货"] += " 消耗性生物资产跌价准备"
+_ITEMS["asset"]["生产性生物资产"] = "生产性生物资产 生产性生物资产累计折旧 生产性生物资产减值准备"
+_ITEMS["asset"]["投资性房地产"] = "投资性房地产 投资性房地产累计折旧 投资性房地产累计摊销 投资性房地产减值准备"
+_ITEMS["asset"]["油气资产"] = "油气资产 累计折耗 油气资产累计折耗 油气资产减值准备"
+_ITEMS["asset"]["持有待售资产"] = "持有待售资产 持有待售资产减值准备"
 _ITEMS["liability"].update({"预收款项":"预收款项 预收账款", "应付债券":"应付债券 长期债券"})
 _ITEMS["equity"]["未分配利润"] = "本年利润 利润分配 未分配利润"
 _ITEMS["cost"] = {"存货":"生产成本 制造费用 劳务成本"}
@@ -76,10 +81,10 @@ FLOW = {
     "投资": {
         "收回投资收到的现金": (1, "债权投资 长期股权投资"),
         "取得投资收益收到的现金": (1, "投资收益"),
-        "处置固定资产、无形资产和其他长期资产收回的现金净额": (1, "固定资产 无形资产"),
+        "处置固定资产、无形资产和其他长期资产收回的现金净额": (1, "固定资产 无形资产 生产性生物资产 投资性房地产 油气资产"),
         "处置子公司及其他营业单位收到的现金净额": (1, ""),
         "收到其他与投资活动有关的现金": (1, ""),
-        "购建固定资产、无形资产和其他长期资产支付的现金": (-1, "固定资产 无形资产 在建工程"),
+        "购建固定资产、无形资产和其他长期资产支付的现金": (-1, "固定资产 无形资产 在建工程 生产性生物资产 投资性房地产 油气资产"),
         "投资支付的现金": (-1, "长期股权投资 债权投资"),
         "取得子公司及其他营业单位支付的现金净额": (-1, ""),
         "支付其他与投资活动有关的现金": (-1, ""),
@@ -137,6 +142,7 @@ def _period(db, tenant, end, issues):
     start = date(end.year, 1, 1)
     opening, closing, income, flows, equity = [defaultdict(Decimal) for _ in range(5)]
     ap_open, ap_close = defaultdict(Decimal), defaultdict(Decimal)
+    sources = defaultdict(set)
     v, e, a = models.Voucher, models.VoucherEntry, models.Account
     query = (select(v.id, v.voucher_date, v.customer_id, e.sub_account_id, e.sub_account, e.debit, e.credit, a.code, a.name, a.category)
              .select_from(v).join(e, v.id == e.voucher_id).join(a, a.id == e.account_id)
@@ -160,6 +166,8 @@ def _period(db, tenant, end, issues):
                 item = "开发支出"
             if not item:
                 issues.add(f"未分配科目 {row.code} {row.name}")
+            if item:
+                sources[item].add(row.code+' '+row.name)
             if item == "货币资金":
                 money.append(delta)
             else:
@@ -191,7 +199,9 @@ def _period(db, tenant, end, issues):
             labels = {CASH_INDEX.get((sign, key)) for key, _ in others}
             if (len(labels) == 1 and None not in labels and all(x*sign > 0 for x in money)
                     and all(x*sign < 0 for _, x in others)):
-                flows[labels.pop()] += abs(amount)
+                flow_item=labels.pop()
+                flows[flow_item] += abs(amount)
+                sources[flow_item].update(r.code+' '+r.name for r in rows)
             else:
                 issues.add(f"凭证 #{ident} 现金流待分类，净额 {amount:.2f}")
     for details, balances in ((ap_open, opening), (ap_close, closing)):
@@ -212,18 +222,46 @@ def _period(db, tenant, end, issues):
         "现金变动与已分类现金流差额": after["货币资金"]-before["货币资金"]-cf["已分类净增加额"],
         "权益变动与净利润及其他权益变动差额": after["所有者权益合计"]-expected,
     }
-    return before, after, profit, cf, movement, checks
+    return before, after, profit, cf, movement, checks, sources
 
 
-def build(db, company, period):
+def build(db, company, period, applicability=None):
     issues = set()
     current = _period(db, company.tenant_id, period.cur_end, issues)
     previous = _period(db, company.tenant_id, period.prev_end, issues)
     sheets = []
+    def explain(index, item):
+        if index==1:
+            if item in {'生产性生物资产','投资性房地产','油气资产','固定资产','无形资产','存货'}:
+                return '原值＋其他组成项目借方净额－累计折旧/摊销/折耗－减值/跌价准备'
+            return '按科目借贷净额归集并转换列报方向，分组合计为组成项目之和'
+        if index==2:
+            return {'营业利润':'营业收入－营业成本－税金及附加－期间费用＋其他收益及各项净损益',
+                    '利润总额':'营业利润＋营业外收入－营业外支出',
+                    '净利润':'利润总额－所得税费用'}.get(item,'本年已过账损益发生额，剔除独立本年利润结转，按项目列报方向折算')
+        if index==3:return '按已过账现金分录与唯一对方用途分类，流入减流出；未唯一分类金额另列差额'
+        if index==4:return '期初权益＋净利润＋除损益结转外的权益科目净变动，与期末权益核对'
+        return '按项目名称所示两侧金额作差，零值仅表示该项勾稽一致'
+    def account_sources(index,item):
+        keys=[item]
+        if index==1:
+            if item.endswith('合计') and item[:-2] in GROUPS:keys=GROUPS[item[:-2]].split()
+            elif item in {'资产总计','负债合计','负债和所有者权益总计'}:
+                keys=[label for group,labels in GROUPS.items() for label in labels.split()
+                      if (item=='资产总计' and '资产' in group) or (item=='负债合计' and '负债' in group)
+                      or (item=='负债和所有者权益总计' and '资产' not in group)]
+            elif item=='未分配利润':keys=[item,*PL]
+        elif index==2 and item in {'营业利润','利润总额','净利润'}:keys=list(PL)
+        elif index>=4:keys=list(PL)+GROUPS['所有者权益'].split()
+        elif index==3 and ('小计' in item or '净额' in item or '净增加额' in item):
+            keys=[label for group in FLOW.values() for label in group]
+        return sorted(set().union(*(current[6].get(k,set())|previous[6].get(k,set()) for k in keys)))
     for i, title in enumerate(("资产负债表", "利润表", "现金流量表", "所有者权益变动表", "勾稽差额"), 1):
         other = current[0] if i == 1 else previous[i]
         sheets.append(dict(title=title, labels=["期末", "上年末"] if i == 1 else ["本年累计", "上年同期累计"],
-                           rows=[dict(item=k, current=str(v), previous=str(other[k]))
+                           rows=[dict(item=k, current=str(v), previous=str(other[k]),
+                                      source_accounts=account_sources(i,k), formula=explain(i,k),
+                                      basis='财会〔2019〕6号附件2')
                                  for k, v in current[i].items()]))
     notes = [
         "财会〔2019〕6号附件2，一般非金融企业单体核对表。仅适用于已执行新金融、收入及租赁准则且尚未执行财会〔2026〕11号的企业。",
@@ -235,27 +273,33 @@ def build(db, company, period):
     ]
     if period.year >= 2027:
         notes.insert(0, "新列报准则已分批生效，请先核对企业上市状态、执行年度和比较期调整。")
-    return dict(company=company.name, period=period.label, sheets=sheets, notes=notes, issues=sorted(issues))
+    return dict(company=company.name, period=period.label, sheets=sheets, notes=notes, issues=sorted(issues),
+                applicability=applicability)
 
 
 def workbook(data):
     book = Workbook()
     guide = book.active
     guide.title = "附注与待核对"
-    for text in [data["company"], data["period"], *data["notes"], *data["issues"]]:
+    applicability=data.get('applicability') or {}
+    disclosures=['须补充披露 '+s for s in applicability.get('required_disclosures',[])]
+    sources=[s['title']+' '+s['url'] for s in applicability.get('sources',[])]
+    for text in [data["company"], data["period"], *data["notes"], *data["issues"],*disclosures,*sources]:
         guide.append([text])
         guide.cell(guide.max_row, 1).data_type = "s"
     guide.column_dimensions["A"].width = 150
     for sheet in data["sheets"]:
         ws = book.create_sheet(sheet["title"])
         ws.append([sheet["title"]+" · 核对版", data["period"], "元"])
-        ws.append(["项目", *sheet["labels"]])
+        ws.append(["项目", *sheet["labels"], "来源科目", "计算说明", "依据"])
         for row in sheet["rows"]:
-            ws.append([row["item"], Decimal(row["current"]), Decimal(row["previous"])])
-            for cell in ws[ws.max_row][1:]:
+            ws.append([row["item"], Decimal(row["current"]), Decimal(row["previous"]),
+                       '、'.join(row.get('source_accounts',[])), row.get('formula',''),row.get('basis','')])
+            for cell in ws[ws.max_row][1:3]:
                 cell.number_format = "#,##0.00"
+            for cell in ws[ws.max_row][3:]:cell.data_type='s'
         ws.freeze_panes = "B3"
-        for col, width in (("A", 62), ("B", 26), ("C", 26)):
+        for col, width in (("A", 62), ("B", 26), ("C", 26), ("D",65), ("E",55), ("F",30)):
             ws.column_dimensions[col].width = width
     out = BytesIO()
     book.save(out)

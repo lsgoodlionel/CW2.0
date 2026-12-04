@@ -6,6 +6,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal
 from urllib.parse import quote
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse
@@ -506,18 +507,16 @@ def enterprise_worksheet(year: int, report_type: str = "year", month: int | None
 
 @router.get("/enterprise")
 def enterprise_forms(year: int, report_type: str = "year", month: int | None = None,
-                     quarter: int | None = None, download: bool = False, db: Session = Depends(get_db)):
+                     quarter: int | None = None, download: bool = False, db: Session = Depends(get_db),
+                     listing_status: Literal['unspecified','nonlisted','domestic_listed','cross_listed','early_adopter'] = 'unspecified'):
     company = db.scalar(select(models.CompanyInfo).where(
         models.CompanyInfo.tenant_id == (get_current_tenant() or 1)))
     if not company or company.accounting_standard != "企业会计准则":
         raise HTTPException(409, "当前账套未选择企业会计准则")
-    if any(term in (company.industry or "").lower() for term in
-           ("银行", "金融", "保险", "证券", "信托", "finance", "insurance")):
-        raise HTTPException(409, "金融保险企业须使用专用报表")
-    if not 2019 <= year < 2030 or company.currency not in ("人民币", "CNY", "RMB"):
-        raise HTTPException(409, "此版仅支持 2019 至 2029 年人民币一般企业核对表")
+    from ..report_applicability import require_profile
+    applicability = require_profile(company, year, listing_status)
     period = _resolve_period(report_type, year, month, quarter)
-    data = enterprise_reports.build(db, company, period)
+    data = enterprise_reports.build(db, company, period, applicability)
     if not download:
         return data
     return StreamingResponse(iter([enterprise_reports.workbook(data)]),
@@ -526,7 +525,10 @@ def enterprise_forms(year: int, report_type: str = "year", month: int | None = N
 
 
 @router.get("/profile")
-def report_profile(db: Session = Depends(get_db)):
-    standard = db.scalar(select(models.CompanyInfo.accounting_standard).where(
+def report_profile(db: Session = Depends(get_db), year: int | None = None,
+                   listing_status: Literal['unspecified','nonlisted','domestic_listed','cross_listed','early_adopter'] = 'unspecified'):
+    company = db.scalar(select(models.CompanyInfo).where(
         models.CompanyInfo.tenant_id == (get_current_tenant() or 1)))
-    return {"enterprise": standard == "企业会计准则"}
+    from ..report_applicability import profile
+    return {"enterprise": bool(company and company.accounting_standard == "企业会计准则"),
+            "applicability": profile(company,year or date.today().year,listing_status) if company else None}
