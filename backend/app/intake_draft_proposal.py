@@ -98,6 +98,10 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
             return proposal
         result["missing"].append(accrual_issue(documents))
         return result
+    from .contract_accounting import contract_proposal
+    contract = contract_proposal(db, documents, result)
+    if contract is not None:
+        return contract
     if not invoices and any(d.document_type in {"order", "contract", "tax_payment"} for d in documents):
         from .intake_support_proposal import support_proposal
         return support_proposal(db, documents, result)

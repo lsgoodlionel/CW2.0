@@ -22,6 +22,7 @@ from ..config import settings
 from .. import models
 from .. import llm_settings
 from .. import financial_rules
+from ..report_disclosures import ReportFact, validate_fact
 from ..intake_models import IntakeBatch, IntakeDocument
 from ..intake_group_models import IntakeBatchGroup
 from ..intake_guard import IntakePostingReview
@@ -30,12 +31,12 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 30
+EXPORT_VERSION = 31
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
 # 22:凭证 required_attachment_kinds(必需附件类型)纳入备份;租户订阅字段(plan 等)可选携带
-SUPPORTED_VERSIONS = set(range(1, 31))
+SUPPORTED_VERSIONS = set(range(1, EXPORT_VERSION + 1))
 
 
 def _json_safe(v):
@@ -116,6 +117,7 @@ def build_backup_zip(db: Session) -> bytes:
         "llm_settings": [
             {"tenant_ref": row.tenant_id, "base_url": row.base_url,
              "model": row.model, "enabled": row.enabled,
+             "timeout_seconds": row.timeout_seconds,
              "encrypted_api_key": row.encrypted_api_key}
             for row in db.scalars(select(llm_settings.LlmSettings)).all()
         ],
@@ -129,6 +131,11 @@ def build_backup_zip(db: Session) -> bytes:
              "approval_note": row.approval_note}
             for row in db.scalars(select(financial_rules.FinancialRule)
                                   .order_by(financial_rules.FinancialRule.id)).all()
+        ],
+        "report_facts": [
+            {"tenant_ref": row.tenant_id, "year": row.year, "key": row.key, "value": row.value,
+             "status": row.status, "basis": row.basis, "updated_at": _json_safe(row.updated_at)}
+            for row in db.scalars(select(ReportFact).order_by(ReportFact.id)).all()
         ],
         "financial_rule_preset_overrides": [
             {"tenant_ref": row.tenant_id, "preset_code": row.preset_code,
@@ -610,6 +617,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.execute(delete(models.AuthPreset))
     db.execute(delete(llm_settings.LlmSettings))
     db.execute(delete(financial_rules.FinancialRule))
+    db.execute(delete(ReportFact))
     db.execute(delete(financial_rules.FinancialRulePresetOverride))
     db.execute(delete(models.UserRole))
     db.execute(delete(models.RolePermission))
@@ -626,6 +634,8 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         company = models.CompanyInfo()
         db.add(company)
     for key, value in (payload.get("company") or {}).items():
+        if key in {'accountant_employee_id','auditor_employee_id','bookkeeper_employee_id','recorder_employee_id'}:
+            continue  # 员工恢复取得新ID后再按备份引用重连。
         if hasattr(company, key):
             setattr(company, key, value)
 
@@ -676,6 +686,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     # cannot decrypt them, so restore the non-secret settings with AI disabled.
     from cryptography.fernet import InvalidToken
     for entry in payload.get("llm_settings", []):
+        timeout_seconds = entry.get('timeout_seconds', 20)
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
+            raise ValueError('模型超时设置无效')
         target_tid = scope_tid or ref_to_tenant_id.get(entry.get("tenant_ref"))
         if target_tid is None:
             continue
@@ -686,6 +699,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             except (InvalidToken, HTTPException, ValueError):
                 encrypted_key = ""
         db.add(llm_settings.LlmSettings(
+            timeout_seconds=timeout_seconds,
             tenant_id=target_tid, base_url=entry.get("base_url") or llm_settings.DEFAULT_BASE_URL,
             model=entry.get("model", ""), encrypted_api_key=encrypted_key,
             enabled=bool(entry.get("enabled") and encrypted_key)))
@@ -736,6 +750,19 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             tenant_id=target_tid, preset_code=code,
             disabled=entry["disabled"]))
 
+    seen_facts = set()
+    for entry in payload.get('report_facts', []):
+        target_tid = scope_tid or ref_to_tenant_id.get(entry.get('tenant_ref'))
+        year = entry.get('year')
+        if target_tid is None or type(year) is not int or not 2019 <= year <= 2100:
+            raise ValueError('披露事实所属账套或年度无效')
+        fact = validate_fact({k: entry.get(k) for k in ('key','value','status','basis')})
+        if (target_tid, year, fact.key) in seen_facts:
+            raise ValueError('披露事实重复')
+        seen_facts.add((target_tid,year,fact.key))
+        db.add(ReportFact(tenant_id=target_tid,year=year,**fact.model_dump(),
+            updated_at=_dt(entry.get('updated_at')) or datetime.now()))
+
     # 3b. 客户(记录旧 ref → 新对象映射)
     ref_to_customer: dict[int, models.Customer] = {}
     for c in payload.get("customers", []):
@@ -775,6 +802,8 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         parent = ref_to_unit.get(u.get("parent_ref"))
         if unit is not None and parent is not None:
             unit.parent_id = parent.id
+    from ..company_staff import STAFF
+    for role in STAFF:setattr(company,role+'_employee_id',None)
     ref_to_emp: dict[int, models.Employee] = {}
     for e in payload.get("employees", []):
         positions = e.get("positions")
@@ -799,6 +828,12 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         db.add(emp)
         if e.get("ref") is not None:
             ref_to_emp[e["ref"]] = emp
+    db.flush()
+    for role in STAFF:
+        old_ref=(payload.get('company') or {}).get(role+'_employee_id')
+        if old_ref is not None:
+            if type(old_ref) is not int or old_ref not in ref_to_emp:raise ValueError('企业财务责任人员工引用无效')
+            setattr(company,role+'_employee_id',ref_to_emp[old_ref].id)
     db.flush()
 
     # 3f. 审批流程(定义 + 步骤 + 实例 + 任务;员工按 ref 映射)

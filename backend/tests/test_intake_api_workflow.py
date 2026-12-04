@@ -84,7 +84,7 @@ def test_batch_upload_draft_review_post_http():
             voucher_id = draft.json()["voucher_id"]
             state = client.get(f"/api/intake/vouchers/{voucher_id}/review-state")
             assert state.status_code == 200 and state.json() == {
-                "is_intake_voucher": True, "reviewed_at": None}
+                "is_intake_voucher": True, "reviewed_at": None, "contract_evidence": []}
             blocked = client.put(f"/api/vouchers/{voucher_id}", json={**voucher, "status": "posted"})
             assert blocked.status_code == 409
             reviewed = client.post(f"/api/intake/vouchers/{voucher_id}/review")

@@ -9,6 +9,7 @@ from .seed_subaccounts import SUB_ACCOUNTS
 from .seed_financial_rules import seed_financial_rule_presets
 from .seed_financial_accounts import seed_financial_account_presets
 from . import subaccounts_svc
+from . import report_disclosures  # Register persistent annual disclosure facts before create_all.
 
 
 def init_db() -> None:
@@ -89,6 +90,7 @@ _ADDED_COLUMNS = {
         ("grouping_completed_at", "TIMESTAMP"),
         ("grouping_error", "VARCHAR(200) NOT NULL DEFAULT ''"),
     ],
+    "llm_settings": [("timeout_seconds", "INTEGER NOT NULL DEFAULT 20")],
     "financial_rules": [
         ("company_tax_id", "VARCHAR(40) DEFAULT ''"),
         ("approval_note", "VARCHAR(500) DEFAULT ''"),
@@ -150,6 +152,10 @@ _ADDED_COLUMNS = {
         ("operator", "VARCHAR(50) DEFAULT ''"),
     ],
     "company_info": [
+        ("accountant_employee_id", "INTEGER"),
+        ("auditor_employee_id", "INTEGER"),
+        ("bookkeeper_employee_id", "INTEGER"),
+        ("recorder_employee_id", "INTEGER"),
         ("tax_number", "VARCHAR(40) DEFAULT ''"),
         ("reg_address", "VARCHAR(200) DEFAULT ''"),
         ("phone", "VARCHAR(50) DEFAULT ''"),

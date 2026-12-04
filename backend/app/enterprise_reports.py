@@ -142,6 +142,7 @@ def _period(db, tenant, end, issues):
     start = date(end.year, 1, 1)
     opening, closing, income, flows, equity = [defaultdict(Decimal) for _ in range(5)]
     ap_open, ap_close = defaultdict(Decimal), defaultdict(Decimal)
+    contract_open, contract_close = defaultdict(Decimal), defaultdict(Decimal)
     sources = defaultdict(set)
     v, e, a = models.Voucher, models.VoucherEntry, models.Account
     query = (select(v.id, v.voucher_date, v.customer_id, e.sub_account_id, e.sub_account, e.debit, e.credit, a.code, a.name, a.category)
@@ -162,6 +163,12 @@ def _period(db, tenant, end, issues):
         for row in rows:
             delta = row.debit - row.credit
             item = INDEX.get((row.category, row.name))
+            contract_settlement=row.category=='asset' and row.name=='合同结算'
+            if contract_settlement:item='合同资产'
+            if row.category in {'asset','cost'} and row.name=='合同履约成本':
+                item='其他非流动资产' if row.sub_account=='一年以上且超过正常营业周期' else '存货'
+                if row.sub_account not in {'一年内','正常营业周期内','一年以上且超过正常营业周期'}:
+                    issues.add(f'{row.code} 合同履约成本回收周期待核对，暂列存货工作底稿，不作为已完成流动性判断')
             if row.category == "cost" and row.name == "研发支出" and row.sub_account == "资本化支出":
                 item = "开发支出"
             if not item:
@@ -171,7 +178,8 @@ def _period(db, tenant, end, issues):
             if item == "货币资金":
                 money.append(delta)
             else:
-                others.append((item, delta))
+                # 合同结算/履约成本的余额项目不能唯一说明收付款性质，保留现金流例外。
+                others.append((None if contract_settlement or row.name=='合同履约成本' else item, delta))
             if row.category == "profit" and item:
                 if current and not transfer:
                     if item == "管理费用" and row.sub_account == "研发费用":
@@ -182,7 +190,15 @@ def _period(db, tenant, end, issues):
                 item = "未分配利润"
             elif row.category == "equity" and current and not transfer and item:
                 equity[item] -= delta
-            if item in {"应付账款", "预付款项"}:
+            if contract_settlement:
+                detail=(row.code,row.sub_account_id or row.sub_account,row.customer_id)
+                if not detail[1]:
+                    issues.add(f'{row.code} 合同结算缺合同明细，禁止不同合同净额抵销')
+                    detail=(row.code,'unknown-voucher-'+str(ident),row.customer_id)
+                contract_close[detail]+=delta
+                if not current:contract_open[detail]+=delta
+                sources['合同资产'].add(row.code+' '+row.name);sources['合同负债'].add(row.code+' '+row.name)
+            elif item in {"应付账款", "预付款项"}:
                 detail = (row.code, row.sub_account_id or row.sub_account, row.customer_id)
                 if not detail[1] and not detail[2]:
                     issues.add(f"{row.code} 存在无往来单位及明细的分录，核对应付预付重分类")
@@ -207,6 +223,8 @@ def _period(db, tenant, end, issues):
     for details, balances in ((ap_open, opening), (ap_close, closing)):
         for amount in details.values():
             balances["应付账款" if amount < 0 else "预付款项"] += amount
+    for details, balances in ((contract_open,opening),(contract_close,closing)):
+        for amount in details.values():balances['合同负债' if amount<0 else '合同资产']+=amount
     before, after = _balance(opening), _balance(closing)
     profit = _profit(income)
     cf = _flow(flows, before["货币资金"], after["货币资金"])

@@ -16,7 +16,7 @@ from .routers import (
     about, contracts, tax, platform, diag,
 )
 from . import diag as diag_svc
-from . import intake_router, llm_settings, financial_rules
+from . import intake_router, llm_settings, financial_rules, report_disclosures, llm_evaluation_jobs
 from .version import APP_NAME, APP_VERSION
 
 
@@ -67,6 +67,15 @@ app.include_router(accounts.router)
 app.include_router(vouchers.router)
 app.include_router(attachments.router)
 app.include_router(reports.router)
+app.include_router(report_disclosures.router)
+from . import report_package
+app.include_router(report_package.router)
+from . import sector_reports, consolidated_reports
+app.include_router(sector_reports.router)
+app.include_router(consolidated_reports.router)
+from . import consolidated_statements
+app.include_router(consolidated_statements.router)
+app.include_router(llm_evaluation_jobs.router)
 app.include_router(data_io.router)
 app.include_router(ledgers.router)
 app.include_router(logs.router)

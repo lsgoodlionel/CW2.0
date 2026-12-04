@@ -406,8 +406,20 @@ def voucher_review_state(voucher_id: int, db: Session = Depends(get_db),
     marker = db.scalar(select(IntakePostingReview).where(
         IntakePostingReview.tenant_id == voucher.tenant_id,
         IntakePostingReview.voucher_id == voucher_id))
+    from .contract_accounting import calculate, FIELD_NAMES, OPERATIONS
+    from .intake_grouping import field
+    evidence=[]
+    for document in db.scalars(select(IntakeDocument).where(IntakeDocument.tenant_id==voucher.tenant_id,
+            IntakeDocument.voucher_id==voucher_id)):
+        operation=field(document,'contract_operation')
+        if operation not in OPERATIONS:continue
+        try:
+            result=calculate(operation,{key:field(document,key) for key in FIELD_NAMES})
+            evidence.append(dict(document_id=document.id,title=OPERATIONS[operation],**result))
+        except ValueError:
+            evidence.append(dict(document_id=document.id,title=OPERATIONS[operation],error='当前原件计算字段不完整，请核对原文后重新匹配'))
     return {"is_intake_voucher": marker is not None,
-            "reviewed_at": marker.reviewed_at if marker else None}
+            "reviewed_at": marker.reviewed_at if marker else None,'contract_evidence':evidence}
 
 
 class ReversalConfirmation(BaseModel):

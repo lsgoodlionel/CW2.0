@@ -148,6 +148,9 @@ def _period(value: str) -> str | None:
 
 
 def _normalized_xml_value(name: str, raw: str) -> str | None:
+    from .contract_accounting import FIELD_NAMES, VALUE_ALIASES
+    if name in FIELD_NAMES:
+        return VALUE_ALIASES.get(raw, raw[:300])
     if name in {"total_amount", "tax_amount", "net_amount", "transaction_amount"}:
         return _money(raw)
     if name == "tax_rate":
@@ -291,6 +294,8 @@ def extract_xml_fields(content: bytes) -> dict:
         "description": ("spmc", "xmmc", "projectname", "itemname", "goodsname"),
         "service_period": ("fwsq", "serviceperiod", "service_period"),
     }
+    from .contract_accounting import FIELD_NAMES
+    names.update({name: (name, name.replace("_", "")) for name in FIELD_NAMES})
     fields = {}
     for field_name, aliases in names.items():
         if field_name == "description":
@@ -349,6 +354,7 @@ def _bank_upper_amount(raw: str) -> str | None:
 def extract_text_fields(text: str, source: str) -> dict:
     """从 PDF 文本层或 OCR 文本提取字段；位置是输入文本的字符区间。"""
     text = text[:100_000]
+    from .contract_accounting import extract_labeled_facts
     from .intake_split import split_fields
     split = split_fields(text, source)
     if split is not None:
@@ -564,6 +570,8 @@ def extract_text_fields(text: str, source: str) -> dict:
         _append_candidate(fields, name, value, source, match[0],
                           {"start": match.start(), "end": match.end()})
     _complete_amounts(fields)
+    for name, value, original, position in extract_labeled_facts(text):
+        _append_candidate(fields, name, value, source, original, position)
     return fields
 
 

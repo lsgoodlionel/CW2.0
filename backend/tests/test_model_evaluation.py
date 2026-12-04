@@ -16,7 +16,7 @@ def test_model_evaluation_reports_all_outcomes_without_raw_answers_or_secrets():
         with Session(engine) as db:
             db.add(LlmSettings(tenant_id=1,base_url='https://example.com/',model='test',enabled=True,encrypted_api_key='cipher'))
             db.commit()
-            def answer(*args):
+            def answer(*args, **kwargs):
                 expected={'办公用品':'6602','广告推广':'6601','借款利息':'6603','技术服务':'6001'}[args[3]]
                 if args[3]=='广告推广':return None
                 if args[3]=='借款利息':raise TimeoutError()

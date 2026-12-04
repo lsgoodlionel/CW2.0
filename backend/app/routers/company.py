@@ -35,7 +35,13 @@ def _get_or_create(db: Session) -> models.CompanyInfo:
 
 @router.get("", response_model=schemas.CompanyOut)
 def read_company(db: Session = Depends(get_db)):
-    return _get_or_create(db)
+    company=_get_or_create(db)
+    from ..company_staff import resolve, STAFF
+    names={}
+    for role in STAFF:
+        if employee:=resolve(db,company,role):
+            names[role]=employee.name;names[role+'_employee_id']=employee.id
+    return schemas.CompanyOut.model_validate(company).model_copy(update=names)
 
 
 @router.put("", response_model=schemas.CompanyOut)
@@ -43,7 +49,8 @@ def update_company(payload: schemas.CompanyUpdate, db: Session = Depends(get_db)
     company = _get_or_create(db)
     from ..financial_automation import prepare_defaults, overview
     before = overview(db)['version']
-    for field, value in payload.model_dump().items():
+    from ..company_staff import apply_staff
+    for field, value in apply_staff(db,company,payload.model_dump()).items():
         setattr(company, field, value)
     db.flush()
     prepare_defaults(db, company.tenant_id, '/api/company')
@@ -54,6 +61,14 @@ def update_company(payload: schemas.CompanyUpdate, db: Session = Depends(get_db)
     db.commit()
     db.refresh(company)
     return company
+
+
+@router.get('/staff-options')
+def staff_options(db:Session=Depends(get_db)):
+    from ..company_staff import options
+    company=db.scalar(select(models.CompanyInfo).order_by(models.CompanyInfo.id).limit(1))
+    if company is None:raise HTTPException(409,'请先保存企业基本信息')
+    return options(db,company)
 
 
 def _kind(kind: str):

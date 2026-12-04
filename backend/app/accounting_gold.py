@@ -42,6 +42,27 @@ def cases():
         expected_account_code=None,expected_role='seller',expected_event='manual_agent_split',model_signals=[],
         fields=dict(description='平台购物卡预收代商家收款',total_amount='200000',seller_name='合成甲企业',seller_tax_id='GOLD-OUR'),
         source_note='只记录原文明确的两项负债金额，不增补原文未明确的银行/现金借方，不当作完整凭证。'))
+    # 输入来自原文合同台账和估计成本，不用期望本期分录金额当作交易输入。
+    progress_inputs = {
+        'contract_income_2021': dict(contract_operation='revenue',contract_price='5800000',
+            cumulative_cost='6100000',remaining_cost='0',prior_revenue='4640000'),
+        'contract_cost_2021': dict(contract_operation='cost',contract_price='5800000',
+            cumulative_cost='6100000',remaining_cost='0',prior_cumulative_cost='4880000'),
+        'contract_loss_reversal': dict(contract_operation='loss_adjustment',contract_price='5800000',
+            cumulative_cost='4880000',remaining_cost='1220000',prior_loss_provision='100000'),
+        'platform_card_split': dict(contract_operation='agent_card',card_receipts='200000',
+            commission_rate='0.05',agent_judgment='agent'),
+    }
+    for item in out:
+        if item['id'] not in progress_inputs: continue
+        item['fields'] = dict(seller_name='合成甲企业',seller_tax_id='GOLD-OUR',
+            buyer_name='合成客户',buyer_tax_id='GOLD-CUSTOMER',contract_no='GOLD-CONTRACT',
+            recognition_on='2026-11-20',performance_pattern='over_time',progress_method='cost_to_cost',
+            tax_basis='no_tax_in_scope',progress_evidence_no='原文合同及进度表',
+            cost_evidence_no='原文成本台账',prior_balance_evidence_no='原文前期收入及预计损失',
+            **progress_inputs[item['id']])
+        item['input_source_note'] = ('亏损合同原文第1页合同价格和成本表、第3及5页此前收入与预计损失；'
+            '平台卡原文第1页收款总额及佣金率。确认日期及身份字段为隔离评估构造。')
     for ident, title, signal, role, event, account in [
         ('office_expense', '本期管理办公耗材', '办公用品', 'buyer', 'payment_confirmed', '6602'),
         ('sales_advertising', '本期销售广告推广', '广告推广', 'buyer', 'payment_confirmed', '6601'),
@@ -100,6 +121,7 @@ def evaluate_system():
     old=get_current_tenant();set_current_tenant(1)
     engine=create_engine('sqlite://');Base.metadata.create_all(engine)
     predictions={}
+    numeric=[]
     try:
         with Session(engine) as db:
             db.add(models.CompanyInfo(tenant_id=1,name='合成甲企业',tax_number='GOLD-OUR',accounting_standard='企业会计准则',
@@ -107,6 +129,10 @@ def evaluate_system():
             # 只建公开案例的匿名客户身份，不种目标分录、历史答案或虚构已核销余额。
             db.add(models.Customer(tenant_id=1,name='合成客户',tax_number='GOLD-CUSTOMER'))
             db.add_all(models.Account(tenant_id=1,code=c,name=n,category=k,direction=d) for c,n,k,d in ACCOUNTS)
+            # 企业准则允许按业务设置的合同科目；仅隔离评估配置，不修改真实账套。
+            for code,name,category,direction in [('CSETTLE','合同结算','asset','debit'),
+                    ('CPERFORM','合同履约成本','asset','debit'),('CLIABLE','合同负债','liability','credit')]:
+                db.add(models.Account(tenant_id=1,code=code,name=name,category=category,direction=direction))
             seed_financial_rule_presets(db);db.commit();prepare_defaults(db,1,'/evaluation/gold');db.commit()
             for case in cases():
                 if case['answer_kind']!='official_worked_example':continue
@@ -122,7 +148,15 @@ def evaluate_system():
                         if Decimal(str(line.get(side,0))):lines.append(dict(account_name=account.name,side=side,amount=line[side]))
                 predictions[case['id']]=dict(ready_to_save=result.get('ready_to_save',False),lines=lines,
                                              missing=result.get('missing',[]))
+                if case['fields'].get('contract_operation'):
+                    from .contract_accounting import calculate
+                    computed=calculate(case['fields']['contract_operation'],case['fields'])
+                    normalize=lambda xs:sorted((x['account_name'],x['side'],Decimal(x['amount'])) for x in xs)
+                    numeric.append(dict(id=case['id'],passed=normalize(computed['lines'])==normalize(case['expected_lines']),
+                        calculation=computed['calculations'],source_url=case['source_url'],source_page=case['source_page']))
             report=evaluate_predictions(predictions)
             report['method']='actual_draft_proposal_with_public_constructed_fields_without_model'
+            report['numeric_assertions']=dict(denominator=len(numeric),passed=sum(r['passed'] for r in numeric),results=numeric,
+                note='部分科目分割运算可验证不等于完整凭证通过；严格完整草稿分母仍为6。')
             return report
     finally:set_current_tenant(old);engine.dispose()

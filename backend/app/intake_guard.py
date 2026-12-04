@@ -198,6 +198,9 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         "attachments": [],
     }
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == voucher.tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    if any((d.extracted_fields or {}).get("contract_operation") for d in documents):
+        from .contract_accounting import VERSION as CONTRACT_VERSION
+        data["contract_rule_version"] = CONTRACT_VERSION
     data["company_identity"] = (company.name, company.tax_number, company.accounting_standard,
                                 company.industry, company.taxpayer_kind) if company else None
     from .financial_automation import review_policy_stamp

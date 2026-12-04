@@ -31,6 +31,7 @@ class LlmSettings(Base, TenantMixin):
     model: Mapped[str] = mapped_column(String(200), default="")
     encrypted_api_key: Mapped[str] = mapped_column(Text, default="")
     enabled: Mapped[bool] = mapped_column(default=False)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
 
 
 class LlmSettingsIn(BaseModel):
@@ -38,6 +39,7 @@ class LlmSettingsIn(BaseModel):
     model: str = Field(default="", max_length=200)
     api_key: str | None = Field(default=None, max_length=500)
     enabled: bool = False
+    timeout_seconds: int = Field(default=20, ge=1, le=60, strict=True)
 
     @field_validator("base_url")
     @classmethod
@@ -55,6 +57,7 @@ class LlmSettingsOut(BaseModel):
     model: str
     has_api_key: bool
     enabled: bool
+    timeout_seconds: int = 20
 
 
 class TestResult(BaseModel):
@@ -103,6 +106,7 @@ def _out(row: LlmSettings | None) -> LlmSettingsOut:
         model=row.model if row else "",
         has_api_key=bool(row and row.encrypted_api_key),
         enabled=bool(row and row.enabled),
+        timeout_seconds=(row.timeout_seconds or 20) if row else 20,
     )
 
 
@@ -119,8 +123,9 @@ def evaluate_saved_model(db: Session = Depends(get_db)):
     from . import models
     from .accounting_gold import cases
     from .intake_llm import _ask_model, _allowed_model_accounts
-    from .financial_rules import CW_CHART
+    from .financial_rules import CW_CHART, _tenant
     from types import SimpleNamespace
+    tenant = _tenant()
     row = _get(db)
     if not row or not row.enabled or not row.encrypted_api_key or not row.model:
         raise HTTPException(409, '请先启用并保存模型与密钥')
@@ -145,7 +150,8 @@ def evaluate_saved_model(db: Session = Depends(get_db)):
         try:
             answer = _ask_model(row.base_url, row.model, key, '；'.join(sample['model_signals']),
                 f"role={sample['expected_role']};event={sample['expected_event']}",
-                [dict(account_id=a.id, code=a.code, category=a.category, direction=a.direction) for a in allowed])
+                [dict(account_id=a.id, code=a.code, category=a.category, direction=a.direction) for a in allowed],
+                timeout_seconds=row.timeout_seconds or 20)
             if answer:
                 matches = [a for a in allowed if type(answer.get('account_id')) is int and a.id == answer['account_id']]
                 confidence = answer.get('confidence')
@@ -166,8 +172,7 @@ def evaluate_saved_model(db: Session = Depends(get_db)):
         official_cases=sum(r['answer_kind']=='official_worked_example' for r in results),
         policy_derived_cases=sum(r['answer_kind']=='policy_derived' for r in results),
         results=results, scope='固定公开案例的主业务科目建议评估，法规推导案例单独标记，不代表真实原件识别率或财务签注')
-    from .tenant import get_current_tenant
-    db.add(models.OperationLog(tenant_id=get_current_tenant() or 1, action_type='account',action='公开案例模型评估',
+    db.add(models.OperationLog(tenant_id=tenant, action_type='account',action='公开案例模型评估',
         method='POST',path='/api/llm-settings/evaluate',summary=f'真实模型评估{total}例，正确{counts["correct"]}、错误{counts["incorrect"]}、弃答{counts["abstained"]}、失败{counts["error"]}',
         detail=json.dumps(result,ensure_ascii=False),status_code=200))
     db.commit()
@@ -189,6 +194,7 @@ def save_settings(payload: LlmSettingsIn, db: Session = Depends(get_db)):
     row.base_url = payload.base_url
     row.model = payload.model.strip()
     row.enabled = payload.enabled
+    row.timeout_seconds = payload.timeout_seconds
     db.commit()
     return _out(row)
 

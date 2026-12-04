@@ -14,6 +14,7 @@ def test_default_and_saved_responses_expose_key_presence_only():
         "model": "",
         "has_api_key": False,
         "enabled": False,
+        "timeout_seconds": 20,
     }
     row = LlmSettings(base_url="https://example.com/", model="qwen3.5:27b",
                       encrypted_api_key="secret-ciphertext", enabled=True)

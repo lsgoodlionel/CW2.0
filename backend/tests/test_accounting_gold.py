@@ -24,6 +24,8 @@ def test_real_service_evaluation_reports_all_cases_without_calling_model():
     assert report['official_denominator']==6
     assert report['passed']+report['failed']+report['unsupported']==6
     assert report['failed']==0
+    assert report['passed']==5 and report['unsupported']==1
+    assert report['numeric_assertions']['denominator']==4 and report['numeric_assertions']['passed']==4
     assert all(next(r for r in report['results'] if r['id']==key)['status']=='passed'
                for key in ('contract_cash_2018','contract_cash_2019'))
     assert report['source_documents']==2

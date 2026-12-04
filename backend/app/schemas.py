@@ -27,6 +27,10 @@ class CompanyFields(BaseModel):
     start_period: str = ""
     legal_person: str = ""
     accountant: str = ""
+    accountant_employee_id: int | None = Field(default=None,gt=0,strict=True)
+    auditor_employee_id: int | None = Field(default=None,gt=0,strict=True)
+    bookkeeper_employee_id: int | None = Field(default=None,gt=0,strict=True)
+    recorder_employee_id: int | None = Field(default=None,gt=0,strict=True)
     auditor: str = ""
     bookkeeper: str = ""
     recorder: str = ""

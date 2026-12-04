@@ -74,7 +74,7 @@ def test_approved_claim_with_intake_source_stays_draft_until_receipt_and_review(
             assert len(client.get("/api/expense/claims", params={"status": "voucher_draft"}).json()) == 1
             assert client.get("/api/expense/claims", params={"status": "paid"}).json() == []
             assert client.get(f"/api/intake/vouchers/{voucher_id}/review-state").json() == {
-                "is_intake_voucher": True, "reviewed_at": None}
+                "is_intake_voucher": True, "reviewed_at": None, "contract_evidence": []}
             assert client.get(f"/api/intake/documents/{document_id}").json()["voucher_id"] == voucher_id
             with Session(engine) as db:
                 assert db.get(IntakeDocument, document_id).expense_claim_id == claim_id

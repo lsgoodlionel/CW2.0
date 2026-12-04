@@ -122,6 +122,36 @@ def main():
     status, pdf = call("GET", f"/api/logs/export-pdf?year={today.year}", raw=True)
     check("操作日志导出 PDF", status == 200 and isinstance(pdf, bytes) and pdf[:4] == b"%PDF", status)
 
+    status, cfg = call('GET', '/api/llm-settings')
+    check('模型超时默认20秒', status == 200 and cfg.get('timeout_seconds') == 20, status)
+    status, _ = call('POST', '/api/llm-settings/evaluations', {})
+    check('未配置模型禁止后台推理', status == 409, status)
+    status, employee = call('POST', '/api/personnel/employees', {
+        'name':'隔离会计主管','employee_no':'SMOKE-SUPERVISOR','status':'active',
+        'positions':[{'position':'会计主管','role_type':'management'}]})
+    check('隔离主管及任职创建',status==201,status)
+    status, company = call('GET','/api/company')
+    if status == 200 and isinstance(employee,dict) and employee.get('id'):
+        company.update(accountant='隔离会计主管',accountant_employee_id=employee['id'])
+        status, assigned = call('PUT','/api/company',company)
+        check('企业主管关联员工',status==200 and assigned.get('accountant_employee_id')==employee['id'],status)
+    status, options = call('GET','/api/company/staff-options')
+    check('主管任职匹配',status==200 and options.get('roles',[{}])[0].get('matched') is True,status)
+    status, notes = call('PUT',f'/api/reports/disclosures?year={today.year}',{
+        'facts':[{'key':'compliance_statement','value':'隔离合成准则声明，非生产财务签收','status':'confirmed','basis':'仅用于API隔离冒烟验证'}]})
+    check('披露事实真实持久化',status==200 and any(f['key']=='compliance_statement' and f['status']=='confirmed' for f in notes.get('facts',[])),status)
+    status, package = call('GET',f'/api/reports/package?year={today.year}')
+    check('小企业八项附注核验包',status==200 and len([s for s in package.get('sections',[]) if s['key'].startswith('small_')])==8 and not package.get('filing_ready',True),status)
+    status, _ = call('GET',f'/api/reports/package/export?year={today.year}',raw=True)
+    check('附注核验包Excel下载',status==200,status)
+    status, _ = call('GET',f'/api/reports/sector?year={today.year}')
+    check('普通企业禁止冒用金融专表',status==409,status)
+    status, template = call('GET','/api/reports/consolidation/statements/template')
+    check('合并四表示例明确标记合成',status==200 and template.get('synthetic') is True,status)
+    if status==200:
+        status, statements = call('POST','/api/reports/consolidation/statements/preview',template['example'])
+        check('合并四表HTTP计算与勾稽',status==200 and statements.get('statements_ready') is True and len(statements.get('sheets',[]))==4,status)
+
     status, backup = call("GET", "/api/data/export", raw=True)
     check("导出备份 zip", status == 200 and isinstance(backup, bytes) and backup[:2] == b"PK", status)
     if isinstance(backup, bytes) and backup[:2] == b"PK":
@@ -140,6 +170,10 @@ def main():
         total = page2.get("total") if isinstance(page2, dict) else None
         check("恢复后凭证数与导出前一致", status == 200 and total == before,
               f"{status} total={total} before={before}")
+        status, options = call('GET','/api/company/staff-options')
+        check('恢复后主管员工引用重连',status==200 and options.get('roles',[{}])[0].get('matched') is True,status)
+        status, notes = call('GET',f'/api/reports/disclosures?year={today.year}')
+        check('恢复后披露事实仍在',status==200 and any(f['key']=='compliance_statement' and f['status']=='confirmed' for f in notes.get('facts',[])),status)
 
 
 if __name__ == "__main__":

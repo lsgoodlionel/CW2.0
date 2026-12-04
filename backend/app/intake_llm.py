@@ -36,7 +36,7 @@ class AccountSuggestion:
 
 
 def _ask_model(base_url: str, model: str, api_key: str, description: str,
-               context: str, allowed_accounts: list[dict]) -> dict | None:
+               context: str, allowed_accounts: list[dict], *, timeout_seconds: int = 8) -> dict | None:
     # 网关仅看到本次请求的临时序号和 CW 公共目录，不发送账套数据库 ID 或自定义名称、编码。
     identifiers = {}
     choices = []
@@ -75,7 +75,7 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
                  "Content-Type": "application/json"},
         method="POST",
     )
-    with build_opener(_NoRedirect()).open(request, timeout=8) as response:
+    with build_opener(_NoRedirect()).open(request, timeout=timeout_seconds) as response:
         raw = response.read(16_385)
     if len(raw) > 16_384:
         return None
@@ -249,7 +249,7 @@ def suggest_account(db: Session, document_id: int,
             return None
         api_key = _fernet().decrypt(configuration.encrypted_api_key.encode()).decode()
         output = _ask_model(configuration.base_url, configuration.model, api_key,
-                            safe_model_signals(evidence), context, allowed)
+                            safe_model_signals(evidence), context, allowed, timeout_seconds=configuration.timeout_seconds or 20)
     except (HTTPError, URLError, TimeoutError, ValueError, KeyError, IndexError,
             TypeError, InvalidToken, HTTPException, OSError):
         return None

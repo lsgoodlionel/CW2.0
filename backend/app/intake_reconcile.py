@@ -280,6 +280,13 @@ def reconcile(db, tenant, ids, can_claim):
                     break
         _seal_action(row, members)
         output.append(row)
+    from .contract_accounting import contract_rows
+    for row,members in contract_rows(db,pool,selected,covered):
+        if len(output)>=100:
+            raise HTTPException(409,"关联候选超过100组，请缩小选择范围")
+        covered.update(row["document_ids"])
+        _seal_action(row,members)
+        output.append(row)
     for row,members in relation_rows(db,pool,selected,covered,mode="auto",can_claim=can_claim):
         if len(output)>=100:
             raise HTTPException(409,"关联候选超过100组，请缩小选择范围")
