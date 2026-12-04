@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .consolidated_reports import TrialLine, Control, Elimination
 from .report_disclosures import _read
 
-VERSION='2026.12.4-complex-1'
+VERSION='2026.12.4-complex-2'
 SOURCES={
     'control':'https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46248.htm',
     'fx':'https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46229.htm',
@@ -136,6 +136,10 @@ class Disposal(Evidence):
     oci_treatment_reviewed:bool=False
     is_bundled_transaction:bool=False
     bundle_accounting_reviewed:bool=False
+    original_common_control:bool|None=Field(default=None,title='已识别原取得为同控合并；未知保持空')
+    original_common_origin_source_ref:str=Field(default='',max_length=500,title='原取得方式及同控资本公积来源')
+    original_common_capital_to_profit:Decimal|None=Field(default=None,max_digits=20,decimal_places=2,title='原同控资本公积转损益（禁止，须明确0）')
+    original_common_capital_to_retained:Decimal|None=Field(default=None,max_digits=20,decimal_places=2,title='原同控资本公积转留存（禁止，须明确0）')
 
     @model_validator(mode='after')
     def shares(self):
@@ -149,6 +153,8 @@ class ComplexConsolidationIn(Strict):
     policy_id:str=Field(default='policy',min_length=1,max_length=100)
     parent_id:str|None=Field(default=None,min_length=1,max_length=80)
     scope_complete:bool=False
+    reciprocal_ordinary_rights_confirmed:bool=Field(default=False,title='互持均为普通经济权益且无特殊优先/非比例回报')
+    reciprocal_rights_source_ref:str=Field(default='',max_length=500,title='互持经济权利和资本层级核实来源')
     entities:list[GroupEntity]=Field(default_factory=list,max_length=100)
     ownership:list[Ownership]=Field(default_factory=list,max_length=300)
     translations:list[FXTranslation]=Field(default_factory=list,max_length=100)
@@ -241,6 +247,8 @@ def measure_disposal(case:Disposal):
     pending=[]
     if not case.complete or not case.control_conclusion_reviewed:pending.append('处置时点和是否丧失控制须有独立证据，不能只按出售比例判断')
     if not case.valuation_reviewed or not case.oci_treatment_reviewed:pending.append('须核实净资产、剩余权益估值、商誉及OCI按性质处理')
+    if case.disposal_on.year>=2026 and case.original_common_control:
+        if not case.original_common_origin_source_ref or case.original_common_capital_to_profit!=ZERO or case.original_common_capital_to_retained!=ZERO:pending.append('解释19号：原同控资本公积不得转损益或留存，须有取得档案和明确0的转出核对')
     if case.is_bundled_transaction and not case.bundle_accounting_reviewed:pending.append('一揽子分步处置须合并判断及先前累计OCI处理')
     if case.kind=='retained_control':
         if case.retained_interest_fair_value or case.reclassifiable_oci_to_profit:pending.append('未丧失控制的权益交易不得擅自重估剩余股权或转出OCI至损益')
@@ -287,9 +295,10 @@ def _multi_layer(payload,fx):
         if not account or remaining[(link.owner_id,link.investment_account)]>Decimal(account['closing']):errors.append('内部投资抵销累计超出来源账面余额')
     for child,links in owners.items():
         if sum((x.share for x in links),ZERO)>1:errors.append(child+'集团内直接份额累计超过100%')
-    order=[];temporary=set();visited=set()
+    order=[];temporary=set();visited=set();cyclic=False
     def visit(ident):
-        if ident in temporary:errors.append('交叉/循环持股尚未支持，必须专门核验');return
+        nonlocal cyclic
+        if ident in temporary:cyclic=True;return
         if ident in visited:return
         temporary.add(ident)
         for link in children[ident]:visit(link.child_id)
@@ -298,9 +307,15 @@ def _multi_layer(payload,fx):
     if visited!=set(entities):errors.append('存在不在母公司控制路径内的主体，不得直接并入')
     if errors:return dict(ready=False,errors=sorted(set(errors)),pending=pending,rows=[],effective_ownership=[],checks={})
     effective={ident:ZERO for ident in entities};effective[parent]=Decimal(1)
-    for ident in reversed(order):
-        for link in children[ident]:effective[link.child_id]+=effective[ident]*link.share
-    if any(v>1 for v in effective.values()):errors.append('有效经济权益超过100%，请核实重复路径和交叉持股')
+    if cyclic:
+        if not payload.reciprocal_ordinary_rights_confirmed or not payload.reciprocal_rights_source_ref.strip():pending.append('互持结构需核实普通经济权利及资本层级来源，有优先权不套简单矩阵')
+        from .group_linear import solve
+        try:effective=solve(entities,[(l.owner_id,l.child_id,l.share) for l in payload.ownership],{parent:Decimal(1)},True)
+        except ValueError as error:return dict(ready=False,errors=[str(error)],pending=pending,rows=[],effective_ownership=[],checks={})
+    else:
+        for ident in reversed(order):
+            for link in children[ident]:effective[link.child_id]+=effective[ident]*link.share
+    if any(v>1 or v<0 for v in effective.values()):errors.append('有效经济权益越界，请核实重复路径和交叉持股')
     combined=defaultdict(lambda:[ZERO,ZERO]);source_refs=defaultdict(list);profits={};net_assets={}
     for ident,rows in rows_by_id.items():
         net_assets[ident]=sum((Decimal(x['closing']) for x in rows if x['category'] in {'asset','cost','liability'}),ZERO)
@@ -342,8 +357,14 @@ def _multi_layer(payload,fx):
         combined[('asset',link.investment_account)][0]-=link.investment_carrying
         if link.recognized_goodwill:combined[('asset','商誉')][0]+=link.recognized_goodwill
     expanded={}
-    for ident in order:
-        expanded[ident]=net_assets[ident]+sum((link.share*expanded[link.child_id]-link.investment_carrying+link.recognized_goodwill for link in children[ident]),ZERO)
+    if cyclic:
+        from .group_linear import solve
+        base={ident:net_assets[ident]+sum((-link.investment_carrying+link.recognized_goodwill for link in children[ident]),ZERO) for ident in entities}
+        try:expanded=solve(entities,[(l.owner_id,l.child_id,l.share) for l in payload.ownership],base)
+        except ValueError as error:return dict(ready=False,errors=[str(error)],pending=pending,rows=[],effective_ownership=[],checks={})
+    else:
+        for ident in order:
+            expanded[ident]=net_assets[ident]+sum((link.share*expanded[link.child_id]-link.investment_carrying+link.recognized_goodwill for link in children[ident]),ZERO)
     group_net=sum((v[0] for k,v in combined.items() if k[0] in {'asset','liability','cost'}),ZERO)
     parent_equity=_cent(expanded[parent]);nci=_cent(group_net-parent_equity)
     minority_profit=_cent(sum((profits[i]*(1-effective[i]) for i in entities if i!=parent),ZERO))
@@ -361,12 +382,13 @@ def _multi_layer(payload,fx):
     difference=sum((Decimal(x['closing']) for x in rows),ZERO)
     if difference:errors.append('多层合并桥接试算不平，不能用其他项目补差')
     return dict(ready=not pending and not errors,parent=entities[parent].name,rows=rows,
-        effective_ownership=[dict(entity_id=i,economic_interest=_s(effective[i]),outside_interest=_s(1-effective[i]),source='按显式直接持股无环路径求和，仅用于经济归属') for i in order],
+        effective_ownership=[dict(entity_id=i,economic_interest=_s(effective[i]),outside_interest=_s(1-effective[i]),source='按已核实直接持股矩阵求经济归属（含子公司相互持股），不代替控制判断') for i in order],
         group_net_assets=_s(_cent(group_net)),parent_equity=_s(parent_equity),minority_equity=_s(nci),minority_profit=_s(minority_profit),
         parent_oci_balance=_s(parent_oci),minority_oci_balance=_s(_cent(sum(oci_by_entity.values(),ZERO)-parent_oci)),
         parent_profit=_s(_cent(sum(profits.values(),ZERO)-minority_profit)),applied_eliminations=applied,
         checks={'trial_difference':_s(difference),'equity_attribution_difference':_s(_cent(group_net)-parent_equity-nci)},pending=sorted(set(pending)),errors=sorted(set(errors)),
-        formula='母体归属净资产按控制树自底向上以直接份额替换内部投资账面；总净资产减母体归属为少数权益，防止直接加权导致多层投资重复')
+        economic_attribution_method='直接份额矩阵联立求解' if cyclic else '无环持股路径',
+        formula='子公司互持使用(I-S)联立求净资产及经济归属，内部投资抵销一次，总净资产减归母为少数权益' if cyclic else '母体归属净资产按控制树自底向上以直接份额替换内部投资账面；总净资产减母体归属为少数权益，防止直接加权导致多层投资重复')
 
 
 def _build_complex(payload:ComplexConsolidationIn):
@@ -387,7 +409,7 @@ def _build_complex(payload:ComplexConsolidationIn):
                   dict(key='elimination',label='按主体及来源抵销并测算多层归属',basis='CAS33第26—39条，投资及内部利润不可重复'),
                   dict(key='change',label='按取得/保留/丧失控制分别处理范围变化',basis='CAS33第48—51条，保留控制不确认处置损益')],
         limitations=['本工作流不跨账套读取或修改原账，不自动批准估值、税务或控制判断',
-                    '多层模块支持明确直接份额的无环结构；交叉循环持股、投资性主体、复杂优先权须专门处理',
+                    '多层模块支持直接持股无环及子公司相互持股的普通权益矩阵；反向持有母公司股份、投资性主体及复杂优先权须另核',
                     '境外报表折算与单笔外币交易汇兑不同，现金流折算须另按逐笔现金来源核验',
                     '收购/处置测算是事项底稿，不自动把收购后的全年损益合入；须提供取得控制期间已调整的单体资料',
                     '多层归属桥接不等于完整合并四表与法定附注已签收；权益分项、比较期、现金和OCI仍须既有四表逐项证据'])

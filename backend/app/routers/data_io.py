@@ -32,7 +32,7 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 32
+EXPORT_VERSION = 33
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -139,7 +139,7 @@ def build_backup_zip(db: Session) -> bytes:
             for row in db.scalars(select(ReportFact).order_by(ReportFact.id)).all()
         ],
         "reporting_workspaces": [
-            {"tenant_ref":row.tenant_id,**{key:_json_safe(getattr(row,key)) for key in (
+            {"ref":row.id,"tenant_ref":row.tenant_id,**{key:_json_safe(getattr(row,key)) for key in (
                 'title','kind','year','payload','fingerprint','engine_version','status','revision','created_by',
                 'events','needs_revalidation','synthetic','archives','created_at','updated_at')}}
             for row in db.scalars(select(ReportingWorkspace).order_by(ReportingWorkspace.id)).all()
@@ -532,7 +532,11 @@ async def import_data(file: UploadFile = File(...), db: Session = Depends(get_db
             raise HTTPException(status_code=400, detail="data.json 解析失败")
         if payload.get("version") not in SUPPORTED_VERSIONS:
             raise HTTPException(status_code=400, detail="备份版本不兼容")
-        counts = _restore(db, zf, payload)
+        try:
+            counts = _restore(db, zf, payload)
+        except ValueError as error:
+            db.rollback()
+            raise HTTPException(status_code=400,detail=str(error)) from error
         return {"success": True, **counts}
 
 
@@ -559,6 +563,44 @@ def _restore_scope(payload: dict) -> int | None:
     return scope_tid
 
 
+def _prepare_workspace_restore(payload):
+    """先校验引用封闭性；不得让旧数字ID回落到恢复范围之外的现行记录。"""
+    entries=payload.get('reporting_workspaces',[]);prepared=[];references={}
+    tenant_refs={t.get('ref') for t in payload.get('tenants',[])}
+    version=payload.get('version',1)
+    for entry in entries:
+        tenant_ref=entry.get('tenant_ref');reference=entry.get('ref')
+        if version>=33 and (type(tenant_ref) is not int or tenant_ref not in tenant_refs):
+            raise ValueError('工作底稿账套引用无效')
+        if reference is not None and (type(reference) is not int or reference<=0):raise ValueError('工作底稿引用编号无效')
+        if version>=33 and reference is None:raise ValueError('v33工作底稿缺少引用编号')
+        if reference is not None:
+            if reference in references:raise ValueError('工作底稿引用编号重复')
+            references[reference]=entry
+        item=WorkspaceBackup.model_validate({k:v for k,v in entry.items() if k not in {'tenant_ref','ref'}})
+        data=item.model_dump(mode='json')
+        data['payload']=validate_workspace_payload(item.kind,item.payload)
+        data['events']=entry.get('events',[]);data['archives']=entry.get('archives',[])
+        if len({record.revision for record in item.archives})!=len(item.archives) or any(record.revision>item.revision for record in item.archives):
+            raise ValueError('底稿归档修订重复或超出当前修订')
+        for record in item.archives:
+            json.dumps(record.payload,allow_nan=False);json.dumps(record.result,allow_nan=False)
+        data['created_at']=item.created_at;data['updated_at']=item.updated_at;data['needs_revalidation']=True
+        prepared.append((entry,data))
+    for entry,data in prepared:
+        source=data['payload'].get('insurance_source') if data['kind']=='regulatory_details' else None
+        if source is None:continue
+        if version<33:raise ValueError('旧版本工作底稿不能携带跨底稿引用，请以v33重新导出')
+        target=references.get(source['workspace_id'])
+        if target is None:raise ValueError('监管明细所引用的保险主表未包含在备份中')
+        if target.get('tenant_ref')!=entry.get('tenant_ref'):raise ValueError('监管明细不能跨账套引用保险主表')
+        if target.get('kind')!='insurance_regulatory' or target.get('year')!=data['year']:
+            raise ValueError('监管明细所引用底稿须为同年度保险主表')
+        if data['payload'].get('year')!=data['year'] or target.get('payload',{}).get('year')!=target.get('year'):
+            raise ValueError('跨底稿引用的记录年度与实际输入年度不一致')
+    return prepared
+
+
 def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     """在单个事务内清空并重建数据。附件文件落盘后再提交元数据。
 
@@ -567,6 +609,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     新账号一律非超管,成员关系只增不删,其他租户与平台账号不受影响。
     """
     scope_tid = _restore_scope(payload)
+    workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
     intake_files: list[tuple[dict, bytes]] = []
     for entry in payload.get("intake_documents", []):
@@ -771,22 +814,22 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         db.add(ReportFact(tenant_id=target_tid,year=year,**fact.model_dump(),
             updated_at=_dt(entry.get('updated_at')) or datetime.now()))
 
-    for entry in payload.get('reporting_workspaces',[]):
+    workspace_references={};restored_workspaces=[]
+    for entry,data in workspace_rows:
         target_tid=scope_tid or ref_to_tenant_id.get(entry.get('tenant_ref'))
         if target_tid is None:raise ValueError('工作底稿所属账套无效')
-        item=WorkspaceBackup.model_validate({k:v for k,v in entry.items() if k!='tenant_ref'})
-        data=item.model_dump(mode='json')
-        data['events']=entry.get('events',[])
-        data['archives']=entry.get('archives',[])
-        data['payload']=validate_workspace_payload(item.kind,item.payload)
-        if len({record.revision for record in item.archives})!=len(item.archives) or any(record.revision>item.revision for record in item.archives):
-            raise ValueError('底稿归档修订重复或超出当前修订')
-        for record in item.archives:
-            json.dumps(record.payload,allow_nan=False);json.dumps(record.result,allow_nan=False)
-        data['created_at']=item.created_at;data['updated_at']=item.updated_at
-        # 保留历史决定，不把恢复后的账号/内部ID当成原签收身份；须重新计算与复核。
-        data['needs_revalidation']=True
-        db.add(ReportingWorkspace(tenant_id=target_tid,**data))
+        row=ReportingWorkspace(tenant_id=target_tid,**data);db.add(row)
+        restored_workspaces.append((entry,row))
+        if entry.get('ref') is not None:workspace_references[(entry.get('tenant_ref'),entry['ref'])]=row
+    db.flush()
+    for entry,row in restored_workspaces:
+        source=row.payload.get('insurance_source') if row.kind=='regulatory_details' else None
+        if source is None:continue
+        referenced=workspace_references.get((entry.get('tenant_ref'),source['workspace_id']))
+        if referenced is None or referenced.tenant_id!=row.tenant_id or referenced.kind!='insurance_regulatory' or referenced.year!=row.year:
+            raise ValueError('恢复后的监管明细引用未与同账套同年度保险主表衔接')
+        # 只重映射当前引用；归档、历史决定与旧快照仍指向原修订，恢复后须重算重绑。
+        row.payload={**row.payload,'insurance_source':{**source,'workspace_id':referenced.id}}
 
     # 3b. 客户(记录旧 ref → 新对象映射)
     ref_to_customer: dict[int, models.Customer] = {}

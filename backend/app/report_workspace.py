@@ -22,10 +22,10 @@ from .report_disclosures import _read
 from .tenant import TenantMixin
 
 KINDS={'statutory_notes':'statutory_notes','sector_statements':'sector_statements',
-       'complex_consolidation':'complex_consolidation','complex_statements':'complex_statements','valuation':'valuation_workpapers','regulatory':'regulatory_workpapers','insurance_regulatory':'insurance_regulatory_forms'}
-LABELS={'statutory_notes':'法定附注','sector_statements':'金融保险专表','complex_consolidation':'复杂合并事项','complex_statements':'复杂合并两期四表','valuation':'精算估值测算','regulatory':'监管专表核验','insurance_regulatory':'保险偿付主表'}
-READY_KEYS={'statutory_notes':'requirements_ready','sector_statements':'statements_ready','complex_consolidation':'worksheet_ready','complex_statements':'statements_ready','valuation':'valuation_ready','regulatory':'regulatory_ready','insurance_regulatory':'insurance_ready'}
-Kind=Literal['statutory_notes','sector_statements','complex_consolidation','complex_statements','valuation','regulatory','insurance_regulatory']
+       'complex_consolidation':'complex_consolidation','complex_statements':'complex_statements','valuation':'valuation_workpapers','regulatory':'regulatory_workpapers','insurance_regulatory':'insurance_regulatory_forms','advanced_measurement':'advanced_measurement','regulatory_details':'regulatory_details','bank_disclosures':'bank_disclosures'}
+LABELS={'statutory_notes':'法定附注','sector_statements':'金融保险专表','complex_consolidation':'复杂合并事项','complex_statements':'复杂合并两期四表','valuation':'精算估值测算','regulatory':'监管专表核验','insurance_regulatory':'保险偿付主表','advanced_measurement':'高级计量与信用回收','regulatory_details':'监管明细与集团表','bank_disclosures':'银行公开监管披露'}
+READY_KEYS={'statutory_notes':'requirements_ready','sector_statements':'statements_ready','complex_consolidation':'worksheet_ready','complex_statements':'statements_ready','valuation':'valuation_ready','regulatory':'regulatory_ready','insurance_regulatory':'insurance_ready','advanced_measurement':'measurement_ready','regulatory_details':'details_ready','bank_disclosures':'bank_ready'}
+Kind=Literal['statutory_notes','sector_statements','complex_consolidation','complex_statements','valuation','regulatory','insurance_regulatory','advanced_measurement','regulatory_details','bank_disclosures']
 
 
 class ReportingWorkspace(Base,TenantMixin):
@@ -242,7 +242,7 @@ def export_workspace(ident:int,revision:int|None=Query(default=None,ge=1),db:Ses
         result=current['result'];fingerprint=current['current_fingerprint'];version=current['current_engine_version']
         notice='按当前来源重新计算；来源已变时历史签收不适用于本次金额。' if current['stale'] else '当前保存修订；核验记录不等于正式法定报送批准。'
     module=_module(row.kind)
-    exporter=getattr(module,{'statutory_notes':'notes_workbook','sector_statements':'statements_workbook','complex_consolidation':'complex_workbook','complex_statements':'statements_workbook','valuation':'valuation_workbook','regulatory':'regulatory_workbook','insurance_regulatory':'insurance_workbook'}[row.kind])
+    exporter=getattr(module,{'statutory_notes':'notes_workbook','sector_statements':'statements_workbook','complex_consolidation':'complex_workbook','complex_statements':'statements_workbook','valuation':'valuation_workbook','regulatory':'regulatory_workbook','insurance_regulatory':'insurance_workbook','advanced_measurement':'measurement_workbook','regulatory_details':'details_workbook','bank_disclosures':'bank_workbook'}[row.kind])
     book=load_workbook(io.BytesIO(exporter(result)))
     meta=book.create_sheet('底稿修订与签收',0)
     for values in [('底稿',row.title),('类型',LABELS[row.kind]),('年度',row.year),('修订',revision or row.revision),

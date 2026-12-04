@@ -83,6 +83,11 @@ app.include_router(valuation_workpapers.router)
 app.include_router(regulatory_workpapers.router)
 from . import insurance_regulatory_forms
 app.include_router(insurance_regulatory_forms.router)
+from . import advanced_measurement,regulatory_details
+app.include_router(advanced_measurement.router)
+app.include_router(regulatory_details.router)
+from . import bank_disclosures
+app.include_router(bank_disclosures.router)
 from . import sector_reports, consolidated_reports
 app.include_router(sector_reports.router)
 app.include_router(consolidated_reports.router)

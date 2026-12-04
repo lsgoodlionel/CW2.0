@@ -18,7 +18,7 @@ from .financial_rules import _tenant
 from .report_disclosures import _read
 from .sector_reports import _sector
 
-VERSION='2026.12.4-regulatory-1'
+VERSION='2026.12.4-regulatory-2'
 SECURITIES_SOURCE='https://www.csrc.gov.cn/csrc/c101954/c7507765/content.shtml'
 SECURITIES_PDF='https://www.gov.cn/zhengce/zhengceku/202409/P020240924491899644116.pdf'
 SECURITIES_RULE='https://www.csrc.gov.cn/csrc/c106256/c1653957/content.shtml'
@@ -28,6 +28,7 @@ ZERO=Decimal(0)
 
 # 所有金额采用人民币元。监管净资本、RWA等不是会计净资产的别名。
 LABELS={
+ 'third_other_capital':'第三档其他资本净额（已扣规定扣减）','third_cet1_addon_pct':'第三档核心一级个别附加要求（百分点）','third_total_addon_pct':'第三档总资本个别附加要求（百分点）',
  'asset_adjustment':'账面资产至监管认可资产调整净额','liability_adjustment':'账面负债至监管认可负债调整净额',
  'core_capital':'保险核心资本','minimum_capital':'保险最低资本',
  'cet1':'银行核心一级资本净额','tier1':'银行一级资本净额','total_capital':'银行总资本净额',
@@ -46,6 +47,9 @@ LABELS={
  'margin_financing':'融资含融券业务监管规模',
 }
 BANK_KEYS={'cet1','tier1','total_capital','rwa','leverage_exposure','countercyclical_pct','systemic_pct','pillar2_cet1_pct','pillar2_tier1_pct','pillar2_total_pct','cet1_adjustment','additional_tier1','tier2'}
+BANK_GENERAL_KEYS=set(BANK_KEYS)
+BANK_THIRD_KEYS={'cet1','total_capital','cet1_adjustment','third_other_capital','rwa','leverage_exposure','third_cet1_addon_pct','third_total_addon_pct'}
+BANK_KEYS|=BANK_THIRD_KEYS
 INSURANCE_KEYS={'asset_adjustment','liability_adjustment','core_capital','minimum_capital'}
 SECURITIES_KEYS=set(LABELS)-BANK_KEYS-INSURANCE_KEYS
 RANKS={
@@ -147,7 +151,7 @@ def _ledger(db,as_of):
         sources=[dict(voucher_id=v.id,voucher_no=v.voucher_no,entry_id=e.id,account_id=a.id,account_name=a.name,debit=str(e.debit),credit=str(e.credit)) for e,v,a in rows],difference=assets-liabilities-equity)
 
 
-def _period(period,sector,ledger,pending,label):
+def _period(period,sector,ledger,pending,label,bank_class=None):
     facts={f.key:f for f in period.facts};values={}
     if not period.ledger_scope_confirmed or not period.source_ref:pending.append(f'{label}：须确认账簿完整性和监管主体范围')
     if period.as_of is None:pending.append(f'{label}：缺监管数据日期')
@@ -163,7 +167,12 @@ def _period(period,sector,ledger,pending,label):
     def calc(key,items,fn):
         values[key]=None if any(v is None for v in items) else fn(*items);return values[key]
     if sector=='bank':
-        for key in BANK_KEYS:values[key]=val(key)
+        for key in (BANK_THIRD_KEYS if bank_class=='third' else BANK_GENERAL_KEYS):values[key]=val(key)
+        if bank_class=='third':
+            if values['cet1'] is not None and values['total_capital'] is not None and values['cet1']>values['total_capital']:pending.append(label+'：第三档核心一级资本超过总资本')
+            for target,parts in [('cet1',[ledger['net_assets'],values['cet1_adjustment']]),('total_capital',[values['cet1'],values['third_other_capital']])]:
+                if values[target] is not None and all(x is not None for x in parts) and values[target]!=sum(parts,ZERO):pending.append(label+'：第三档资本与账面净资产/其他资本净额桥接不一致')
+            return values
         if all(values[k] is not None for k in ('cet1','tier1','total_capital')) and not values['cet1']<=values['tier1']<=values['total_capital']:
             pending.append(f'{label}：核心一级≤一级≤总资本的层次关系不成立')
         for num,parts in [('cet1',[ledger['net_assets'],values['cet1_adjustment']]),('tier1',[values['cet1'],values['additional_tier1']]),('total_capital',[values['tier1'],values['tier2']])]:
@@ -222,7 +231,7 @@ def build_regulatory(db,payload):
     if not payload.special_rules_reviewed or not payload.special_rules_source_ref:pending.append('须核实本机构个别监管要求、过渡安排及报告日版本')
     periods={};ledgers={}
     for key,p in [('current',payload.current),('previous',payload.previous)]:
-        ledgers[key]=_ledger(db,p.as_of);periods[key]=_period(p,payload.sector,ledgers[key],pending,'期末' if key=='current' else '期初')
+        ledgers[key]=_ledger(db,p.as_of);periods[key]=_period(p,payload.sector,ledgers[key],pending,'期末' if key=='current' else '期初',payload.bank_class)
     rows=[]
     def amount(row,item,key,formula='已核实监管输入或账内取数'):
         rows.append(dict(row=row,item=item,current=_text(periods['current'].get(key)),previous=_text(periods['previous'].get(key)),formula=formula,unit='元'))
@@ -241,8 +250,14 @@ def build_regulatory(db,payload):
                 status[when]='breach';failures.append(f'{when} {item}不符合监管底线')
             elif warning is not None and ((maximum is None and v<Decimal(warning)) or (maximum is not None and v>Decimal(warning))):
                 status[when]='warning';warnings.append(f'{when} {item}进入管理规定第23条重点核查区间' if payload.sector=='insurance' else f'{when} {item}达到预警区间')
-        rows.append(dict(row=row,item=item,**values,warning_kind='重点核查阈值（管理规定第23条，非最低充足率）' if payload.sector=='insurance' else '证券附件6预警标准' if payload.sector=='securities' else None,formula=f'{num}/{den}×100%',unit='%',minimum=minimum if not callable(minimum) else '基础最低+2.5+逆周期+系统重要性+第二支柱',maximum=maximum,warning=warning,status=status))
-    if payload.sector=='bank':
+        rows.append(dict(row=row,item=item,**values,warning_kind='重点核查阈值（管理规定第23条，非最低充足率）' if payload.sector=='insurance' else '证券附件6预警标准' if payload.sector=='securities' else None,formula=f'{num}/{den}×100%',unit='%',minimum=minimum if not callable(minimum) else '第三档7.5/8.5+经核实个别附加（不默认储备2.5）' if payload.bank_class=='third' else '基础最低+2.5+逆周期+系统重要性+第二支柱',maximum=maximum,warning=warning,status=status))
+    if payload.sector=='bank' and payload.bank_class=='third':
+        for key,label,base,extra in [('cet1','第三档核心一级资本充足率','7.5','third_cet1_addon_pct'),('total_capital','第三档资本充足率','8.5','third_total_addon_pct')]:
+            ratio(key,label,key,'rwa',minimum=base)
+            def third_target(p,base=Decimal(base),extra=extra):return base+p[extra] if p.get(extra) is not None else None
+            ratio(key+'_individual',label+'（个别要求后）',key,'rwa',minimum=third_target)
+        ratio('leverage','第三档杠杆率（核心一级资本净额作分子）','cet1','leverage_exposure',minimum='4')
+    elif payload.sector=='bank':
         for k,label,minimal in [('cet1','核心一级资本充足率','5'),('tier1','一级资本充足率','6'),('total_capital','资本充足率','8')]:
             ratio(k,label,k,'rwa',minimum=minimal)
             def target(p,base=Decimal(minimal),k=k):
@@ -366,7 +381,7 @@ def _synthetic_example(blank):
         notice='合成案例不是企业实际资料；没有对应隔离账簿时保留差异，不能将示例数值覆盖真实账内数值。')
 
 
-def template(year=2026,db=None,sector=None):
+def template(year=2026,db=None,sector=None,bank_class='unconfirmed'):
     applicability_notice=None
     if sector is None and db is not None:
         company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==_tenant()))
@@ -375,8 +390,8 @@ def template(year=2026,db=None,sector=None):
             except HTTPException as error:
                 if error.status_code!=409:raise
                 applicability_notice='本企业尚不适用持牌金融监管口径；目录仅供查阅，不能据此生成可用监管底稿。'
-    sector=sector or 'bank';keys={'bank':BANK_KEYS,'securities':SECURITIES_KEYS,'insurance':INSURANCE_KEYS}[sector]
-    blank=RegulatoryIn(year=year,sector=sector).model_dump(mode='json')
+    sector=sector or 'bank';keys={'bank':BANK_THIRD_KEYS if bank_class=='third' else BANK_GENERAL_KEYS,'securities':SECURITIES_KEYS,'insurance':INSURANCE_KEYS}[sector]
+    blank=RegulatoryIn(year=year,sector=sector,bank_class=bank_class if sector=='bank' else 'unconfirmed').model_dump(mode='json')
     for name,day in [('current',date(year,12,31)),('previous',date(year-1,12,31))]:
         blank[name]['as_of']=day.isoformat();blank[name]['facts']=[dict(key=k,value=None,source_ref='',complete=False) for k in sorted(keys)]
     if sector=='securities':blank['ranked_groups']=[dict(key=k,items=[],complete=False,source_ref='') for k in RANKS]
@@ -386,7 +401,7 @@ def template(year=2026,db=None,sector=None):
 
 router=APIRouter(prefix='/api/reports/regulatory',tags=['regulatory-workpapers'],dependencies=[Depends(_read)])
 @router.get('/template')
-def read_template(year:int=Query(default=2026,ge=2021,le=2100),sector:Literal['bank','securities','insurance']|None=None,db:Session=Depends(get_db)):return template(year,db,sector)
+def read_template(year:int=Query(default=2026,ge=2021,le=2100),sector:Literal['bank','securities','insurance']|None=None,bank_class:Literal['unconfirmed','first','second','third']='unconfirmed',db:Session=Depends(get_db)):return template(year,db,sector,bank_class)
 @router.post('/preview')
 def preview(payload:RegulatoryIn,db:Session=Depends(get_db)):return build_regulatory(db,payload)
 @router.post('/export-excel')

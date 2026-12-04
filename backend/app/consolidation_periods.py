@@ -45,8 +45,8 @@ class OwnershipTransaction(PeriodEvidence):
     changed_on:date
     owner_id:str=Field(min_length=1,max_length=80)
     child_id:str=Field(min_length=1,max_length=80)
-    share_before:Decimal=Field(gt=0,le=1,max_digits=10,decimal_places=8)
-    share_after:Decimal=Field(gt=0,le=1,max_digits=10,decimal_places=8)
+    share_before:Decimal=Field(ge=0,le=1,max_digits=10,decimal_places=8)
+    share_after:Decimal=Field(ge=0,le=1,max_digits=10,decimal_places=8)
     consideration:Decimal=Field(ge=0,max_digits=20,decimal_places=2)
     net_assets_at_change:Decimal=Field(max_digits=20,decimal_places=2)
     capital_reserve_available:Decimal=Field(ge=0,max_digits=20,decimal_places=2)
@@ -55,6 +55,9 @@ class OwnershipTransaction(PeriodEvidence):
     control_retained:bool=False
     bundled_transaction:bool=False
     equity_movement_source_ref:str=Field(min_length=1,max_length=500)
+    owner_equity_before:list[TrialLine]=Field(default_factory=list,max_length=2000,title='冲减资本公积时持股方交易前实际权益试算')
+    intraday_order:int|None=Field(default=None,ge=1,le=1000,title='同日生效先后序号')
+    intraday_order_source_ref:str=Field(default='',max_length=500,title='日内交割先后及净资产时点依据')
 
     @model_validator(mode='after')
     def trial_sources(self):
@@ -69,6 +72,7 @@ class RestatedSnapshot(PeriodEvidence):
     original:ComplexConsolidationIn
     restated:ComplexConsolidationIn
     ultimate_controller_entities:list[GroupEntity]=Field(default_factory=list,max_length=100)
+    ultimate_controller_group:ComplexConsolidationIn|None=Field(default=None,title='最终控制方合并层面被合并子集团及全部内部投资抵销')
     capital_reserve_available:Decimal=Field(ge=0,max_digits=20,decimal_places=2)
 
 class CommonRestatement(PeriodEvidence):
@@ -96,19 +100,16 @@ def _effective(parent,shares,ids,pending,label):
             pending.append(label+'持股范围/来源无效');return None
         children[edge.owner_id].append(edge);indeg[edge.child_id]+=1;fractions[edge.child_id]+=edge.share
     if any(v>1 for v in fractions.values()):pending.append(label+'集团直接份额超过100%');return None
-    order=[];seen=set();active=set()
-    def walk(node):
-        if node in active:return False
-        if node in seen:return True
-        active.add(node)
-        for edge in children[node]:
-            if not walk(edge.child_id):return False
-        active.remove(node);seen.add(node);order.append(node);return True
-    if not walk(parent) or seen!=set(ids):pending.append(label+'持股图循环或不在受控路径');return None
-    values=defaultdict(Decimal);values[parent]=Decimal(1)
-    for ident in reversed(order):
-        for edge in children[ident]:values[edge.child_id]+=values[ident]*edge.share
-    if any(v>1 for v in values.values()):pending.append(label+'多层经济份额超过100%');return None
+    reachable=set();stack=[parent]
+    while stack:
+        node=stack.pop()
+        if node in reachable:continue
+        reachable.add(node);stack.extend(e.child_id for e in children[node])
+    if reachable!=set(ids):pending.append(label+'持股主体不在受控路径');return None
+    from .group_linear import solve
+    try:values=solve(sorted(ids),[(e.owner_id,e.child_id,e.share) for e in shares],{parent:Decimal(1)},True)
+    except ValueError as error:pending.append(label+str(error));return None
+    if any(v<0 or v>1 for v in values.values()):pending.append(label+'经济权益比例越界');return None
     return values
 
 
@@ -143,19 +144,29 @@ def validate_common(payload,current,previous,pending):
             actual=payload.current if point=='current_closing' else payload.comparative if point=='comparative_closing' else None
             if actual is not None and _scope_signature(actual)!=_scope_signature(snap.restated):local.append(point+'重述来源与实际四表试算不一致')
             before={e.entity_id:e for e in snap.original.entities};after={e.entity_id:e for e in snap.restated.entities};ultimate={e.entity_id:e for e in snap.ultimate_controller_entities}
+            descendants={fact.entity_id};stack=[fact.entity_id]
+            while stack:
+                owner=stack.pop()
+                for relation in snap.restated.ownership:
+                    if relation.owner_id==owner and relation.child_id not in descendants:descendants.add(relation.child_id);stack.append(relation.child_id)
             active=fact.common_control_from<=date(expected_year,12,31)
             if active and (snap.income_included_from!=max(date(expected_year,1,1),fact.common_control_from) or snap.income_included_to!=date(expected_year,12,31)):local.append(point+'损益/现金纳入区间不得早于最终共同控制起点')
-            if set(ultimate)!=({fact.entity_id} if active else set()) or len(ultimate)!=len(snap.ultimate_controller_entities):local.append(point+'最终控制方试算主体重复或范围不符')
-            if set(after)-set(before)!=({fact.entity_id} if active else set()) or set(before)-set(after):local.append(point+'重述范围必须只增加自最终共同控制起点纳入的主体')
+            proof_group=snap.ultimate_controller_group
+            if proof_group:
+                ultimate={e.entity_id:e for e in proof_group.entities}
+                if proof_group.parent_id!=fact.entity_id or proof_group.year!=expected_year or proof_group.policy_id!=snap.restated.policy_id or proof_group.reporting_currency!=snap.restated.reporting_currency or proof_group.acquisitions or proof_group.disposals:local.append(point+'最终控制方子集团报告主体/年度/政策/币种或事项范围不符')
+                if snap.ultimate_controller_entities:local.append(point+'子集团证据不能与另一套单体证明同时混用')
+            if set(ultimate)!=(descendants if active else set()) or (not proof_group and len(ultimate)!=len(snap.ultimate_controller_entities)):local.append(point+'最终控制方试算主体重复或范围不符')
+            if set(after)-set(before)!=(descendants if active else set()) or set(before)-set(after):local.append(point+'重述范围必须只增加自最终共同控制起点纳入的主体')
             for ident in set(before)&set(after):
                 if _rows_signature(before[ident])!=_rows_signature(after[ident]):local.append(point+'原范围试算被改写，调整须先以单独来源核定')
             old_links=[r.model_dump(mode='json') for r in snap.original.ownership]
-            unchanged_links=[r.model_dump(mode='json') for r in snap.restated.ownership if r.child_id!=fact.entity_id and r.owner_id!=fact.entity_id]
+            unchanged_links=[r.model_dump(mode='json') for r in snap.restated.ownership if r.child_id not in descendants and r.owner_id not in descendants]
             if old_links!=unchanged_links:local.append(point+'原范围持股关系不得借同控追溯改写')
             old_elims={r.key:r.model_dump(mode='json') for r in snap.original.eliminations}
             new_elims={r.key:r.model_dump(mode='json') for r in snap.restated.eliminations}
             if any(new_elims.get(k)!=v for k,v in old_elims.items()):local.append(point+'原抵销档案被删除或改写')
-            if any(fact.entity_id not in {r.entity_id for r in e.lines} for e in snap.restated.eliminations if e.key not in old_elims):local.append(point+'新增抵销须与此次纳入主体相关，其他差错须独立调整')
+            if any(not descendants.intersection({r.entity_id for r in e.lines}) for e in snap.restated.eliminations if e.key not in old_elims):local.append(point+'新增抵销须与此次纳入主体相关，其他差错须独立调整')
             if active:
                 child=after.get(fact.entity_id);proof=ultimate.get(fact.entity_id)
                 if not child or not proof or not proof.complete or proof.year!=expected_year or proof.policy_id!=snap.restated.policy_id or _rows_signature(child)!=_rows_signature(proof) or child.currency!=proof.currency:local.append(point+'被合并方未衔接最终控制方同政策账面明细')
@@ -164,9 +175,24 @@ def validate_common(payload,current,previous,pending):
                 link=links[0]
                 if link.share!=case.ownership_after:local.append(point+'同控追溯持股份额须按本次取得份额核定，第三方股权交易应分开处理')
                 if link.recognized_goodwill:local.append(point+'同控新增不能以公允价值重新生成商誉')
-                if any(l.owner_id==fact.entity_id for l in snap.restated.ownership):local.append(point+'含下层合并组须先完成最终控制方合并层面的账面试算')
+                subgroup_result=None
+                if len(descendants)>1:
+                    if not proof_group:local.append(point+'缺最终控制方完整子集团及内部投资抵销证明')
+                    else:
+                        internal=[r.model_dump(mode='json') for r in snap.restated.ownership if r.owner_id in descendants and r.child_id in descendants]
+                        if internal!=[r.model_dump(mode='json') for r in proof_group.ownership]:local.append(point+'子集团内部持股/投资成本与最终控制方来源不符')
+                        for ident in descendants:
+                            a=after.get(ident);b=ultimate.get(ident)
+                            if not a or not b or _rows_signature(a)!=_rows_signature(b) or not b.complete:local.append(point+'子集团穿透单体与最终控制方账面不符')
+                        subgroup_result=build_complex(proof_group)
+                        if not subgroup_result['worksheet_ready']:local.append(point+'子集团控制、抵销或计量来源未通过核验')
+                        sub_elims={r.key:r.model_dump(mode='json') for r in proof_group.eliminations}
+                        actual_sub={r.key:r.model_dump(mode='json') for r in snap.restated.eliminations if {l.entity_id for l in r.lines}.issubset(descendants)}
+                        if sub_elims!=actual_sub:local.append(point+'子集团既有抵销须完整保留，不能重复或遗漏')
                 # 原多层算法将未抵销差额先列留存；同控中资本性投入需按最终账面权益成分重分类。
                 capital=sum((-r.closing for r in child.balances if r.category=='equity' and r.account_name not in {'利润分配','未分配利润','其他综合收益','本年利润'}),ZERO)
+                if subgroup_result and subgroup_result.get('multi_layer'):
+                    capital=sum((-Decimal(r['closing']) for r in subgroup_result['multi_layer']['rows'] if r['category']=='equity' and r['account_name'] not in {'利润分配','未分配利润','其他综合收益','本年利润','少数股东权益'}),ZERO)
                 delta=cent(capital*link.share-link.investment_carrying)
                 if delta<0 and -delta>snap.capital_reserve_available:local.append(point+'恢复历史留存所需资本公积不足，须补充依法可恢复范围依据')
                 reclass[point]=delta
@@ -230,6 +256,19 @@ def apply_reclassification(data,amount,source,pending,label):
     balance,_,sources=map_statement_rows(data['rows'],pending,label);data.update(balance=balance,sources=sources)
 
 
+def _cyclic(direct):
+    graph=defaultdict(list)
+    for owner,child in direct:graph[owner].append(child)
+    done=set();active=set()
+    def visit(node):
+        if node in active:return True
+        if node in done:return False
+        active.add(node)
+        if any(visit(child) for child in graph[node]):return True
+        active.remove(node);done.add(node);return False
+    return any(visit(node) for node in list(graph))
+
+
 def apply_periods(payload,current,previous,pending):
     """按实际期间损益分配，不能以日期天数均摊利润或沿用期末股比。"""
     details=[];transactions={t.key:t for t in payload.ownership_transactions};used=set()
@@ -237,7 +276,7 @@ def apply_periods(payload,current,previous,pending):
         if not group or not data:continue
         periods=sorted((s for s in payload.ownership_periods if s.year==group.year),key=lambda s:s.period_from)
         if not periods:continue
-        local=[];ids={e.entity_id for e in group.entities};totals=defaultdict(Decimal);parent_profit=minority=oci_parent=oci_minority=ZERO;effective_before=None;direct_before=None;last_day=None;segment_results=[]
+        local=[];lower_capital_reclass=ZERO;ids={e.entity_id for e in group.entities};totals=defaultdict(Decimal);parent_profit=minority=oci_parent=oci_minority=ZERO;effective_before=None;direct_before=None;last_day=None;segment_results=[]
         rows_by_id={ident:[] for ident in ids}
         for entity in group.entities:
             translated=next((f['rows'] for f in data['complex']['fx'] if f['entity_id']==entity.entity_id),None)
@@ -260,25 +299,41 @@ def apply_periods(payload,current,previous,pending):
             direct={(e.owner_id,e.child_id):e.share for e in segment.ownership}
             if effective is None:continue
             if direct_before is not None:
-                for pair in set(direct_before)|set(direct):
-                    if direct_before.get(pair)!=direct.get(pair):
-                        matching=[t for t in transactions.values() if t.changed_on==segment.period_from and (t.owner_id,t.child_id)==pair and t.share_before==direct_before.get(pair) and t.share_after==direct.get(pair)]
-                        if len(matching)!=1:local.append('股比变化必须与唯一交易及分段生效日衔接');continue
-                        t=matching[0];used.add(t.key)
-                        if t.counterparty_scope!='external':local.append('集团内部权益重组需另核内部投资和现金双边，不能套用外部少数股权交易')
-                        if sum((r.closing for r in t.net_assets_trial),ZERO) or _net(t.net_assets_trial)-_equity(t.net_assets_trial,'少数股东权益')!=t.net_assets_at_change or any(not r.source_ref.strip() for r in t.net_assets_trial):local.append('交易日持续计算净资产须与平衡试算勾稽，不能输入公允价值或期末净额替代')
-                        if not t.complete or not t.control_retained or t.bundled_transaction:local.append('保控股权交易必须有控制结论，且非待处理一揽子处置')
-                        delta=t.share_after-t.share_before
-                        difference=delta*t.net_assets_at_change+(-t.consideration if delta>0 else t.consideration)
-                        cap=difference if difference>=0 else -min(-difference,t.capital_reserve_available)
-                        retained=difference-cap
-                        owner_factor=effective_before[t.owner_id]
-                        if owner_factor!=effective[t.owner_id]:local.append('同一生效日上层和下层同时交易须提供日内先后桥接，不能猜测交易顺序')
-                        eq=payload.equity_current if group.year==payload.current.year else payload.equity_comparative
-                        entries=[m for m in eq.movements if m.source_ref==t.equity_movement_source_ref] if eq else []
-                        expected={'资本公积':cent(cap*owner_factor),'未分配利润':cent(retained*owner_factor),'少数股东权益':cent(-delta*t.net_assets_at_change*owner_factor)}
-                        if len(entries)!=1 or entries[0].kind not in {'所有者投入和减少资本','其他变动'} or not entries[0].complete or any(entries[0].cells.get(k,ZERO)!=v for k,v in expected.items()) or set(entries[0].cells)-set(expected):local.append('保控交易须逐笔衔接资本、留存及少数权益变动行，不能确认投资收益或重估')
-                        segment_results.append(dict(transaction=t.key,date=t.changed_on.isoformat(),capital_reserve_change=str(cent(cap*owner_factor)),retained_earnings_change=str(cent(retained*owner_factor)),minority_equity_change=str(expected['少数股东权益']),disposal_gain='0'))
+                changed={pair for pair in set(direct_before)|set(direct) if direct_before.get(pair)!=direct.get(pair)}
+                boundary=[t for t in transactions.values() if t.changed_on==segment.period_from]
+                ordered=sorted(boundary,key=lambda t:(t.intraday_order or 0,t.key))
+                if boundary and (_cyclic(direct_before) or _cyclic(direct)):local.append('循环持股结构交易需同步投资净资产矩阵桥接；静态经济归属不直接代替处置测算')
+                current_direct=dict(direct_before)
+                if len(boundary)>1:
+                    if any(t.intraday_order is None or not t.intraday_order_source_ref for t in boundary) or len({t.intraday_order for t in boundary})!=len(boundary):local.append('同日多笔交易须唯一先后序号及独立交割来源，不得猜日内顺序')
+                if changed and not boundary:local.append('股比变化必须与唯一交易及分段生效日衔接')
+                for t in ordered:
+                    pair=(t.owner_id,t.child_id);used.add(t.key)
+                    if current_direct.get(pair,ZERO)!=t.share_before:local.append('日内交易前股比未衔接上一步实际持股');continue
+                    before_edges=[PeriodShare(owner_id=o,child_id=c,share=v,source_ref=t.source_ref,complete=t.complete) for (o,c),v in current_direct.items()]
+                    factors=_effective(group.parent_id,before_edges,ids,local,'交易前')
+                    if factors is None:continue
+                    if t.share_after:current_direct[pair]=t.share_after
+                    else:current_direct.pop(pair,None)
+                    if t.counterparty_scope!='external':local.append('集团内部权益重组需另核内部投资和现金双边，不能套用外部少数股权交易')
+                    if sum((r.closing for r in t.net_assets_trial),ZERO) or _net(t.net_assets_trial)-_equity(t.net_assets_trial,'少数股东权益')!=t.net_assets_at_change or any(not r.source_ref.strip() for r in t.net_assets_trial):local.append('交易日持续计算净资产须与平衡试算勾稽，不能输入公允价值或期末净额替代')
+                    if not t.complete or not t.control_retained or t.bundled_transaction:local.append('保控股权交易必须有控制结论，且非待处理一揽子处置')
+                    delta=t.share_after-t.share_before
+                    if not delta:local.append('保控交易前后股比不能相同')
+                    external_cash=-t.consideration if delta>0 else t.consideration
+                    difference=delta*t.net_assets_at_change+external_cash
+                    if difference<0:
+                        proof=t.owner_equity_before
+                        if not proof or sum((r.closing for r in proof),ZERO) or any(not r.source_ref.strip() for r in proof) or t.capital_reserve_available>max(_capital(proof),ZERO):local.append('资本公积不足分配须核对持股方交易前真实权益试算')
+                    cap=difference if difference>=0 else -min(-difference,t.capital_reserve_available);retained=difference-cap
+                    owner_factor=factors.get(t.owner_id,ZERO)
+                    eq=payload.equity_current if group.year==payload.current.year else payload.equity_comparative
+                    entries=[m for m in eq.movements if m.source_ref==t.equity_movement_source_ref] if eq else []
+                    expected={'资本公积':cent(cap*owner_factor),'未分配利润':cent(retained*owner_factor),'少数股东权益':cent(external_cash-difference*owner_factor)}
+                    if len(entries)!=1 or entries[0].kind not in {'所有者投入和减少资本','其他变动'} or not entries[0].complete or any(entries[0].cells.get(k,ZERO)!=v for k,v in expected.items()) or set(entries[0].cells)-set(expected):local.append('保控交易须逐笔衔接资本、留存及少数权益变动行，不能确认投资收益或重估')
+                    if t.owner_id!=group.parent_id:lower_capital_reclass+=expected['资本公积']
+                    segment_results.append(dict(transaction=t.key,date=t.changed_on.isoformat(),intraday_order=t.intraday_order,owner_economic_interest=str(owner_factor),capital_reserve_change=str(expected['资本公积']),retained_earnings_change=str(expected['未分配利润']),minority_equity_change=str(expected['少数股东权益']),disposal_gain='0'))
+                if current_direct!=direct:local.append('同日交易逐步持股未衔接分段末图，存在遗漏或额外交易')
             for r in segment.results:
                 totals[r.entity_id]+=r.net_profit;oci_totals[r.entity_id]+=r.oci
                 parent_profit+=r.net_profit*effective[r.entity_id];minority+=r.net_profit*(1-effective[r.entity_id]);oci_parent+=r.oci*effective[r.entity_id];oci_minority+=r.oci*(1-effective[r.entity_id])
@@ -299,6 +354,7 @@ def apply_periods(payload,current,previous,pending):
             if first!=prior:local.append('第一分段持股与比较期期末不一致，期初交易也须保留明确前后时点')
         if local:pending.extend(label+'持股期间：'+p for p in local)
         else:
+            apply_reclassification(data,lower_capital_reclass,'下层保控权益交易资本分类',pending,label)
             data['profit']['少数股东损益']=cent(minority);data['profit']['归属于母公司股东的净利润']=data['profit']['净利润']-cent(minority)
         details.append(dict(year=group.year,ready=not local,parent_profit=str(data['profit']['净利润']-cent(minority)),minority_profit=str(cent(minority)),parent_oci=str(rounded_parent_oci),minority_oci=str(rounded_minority_oci),segments=segment_results,pending=local,source_url=SOURCE))
     knownyears={payload.current.year}|({payload.comparative.year} if payload.comparative else set())

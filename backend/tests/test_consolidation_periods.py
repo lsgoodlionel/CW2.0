@@ -124,7 +124,7 @@ def test_upstream_share_change_recalculates_economic_paths_and_subgroup_net_asse
     r=build(raw);assert r['statements_ready'],r['pending']
     assert amount(r,0,'少数股东权益')==675 and amount(r,1,'归属于母公司股东的净利润')==175
     assert amount(r,1,'少数股东损益')==125 and all(Decimal(v)==0 for v in r['checks'].values())
-    assert r['calculations']['ownership_periods'][0]['segments'][-1]['effective_ownership']['B']=='0.450'
+    assert Decimal(r['calculations']['ownership_periods'][0]['segments'][-1]['effective_ownership']['B'])==Decimal('.450')
 
 
 def test_wrong_or_missing_transaction_day_trial_cannot_become_ready_from_matching_equity_totals():

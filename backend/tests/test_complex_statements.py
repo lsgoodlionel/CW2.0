@@ -181,8 +181,8 @@ def test_real_http_and_excel_use_computed_multilayer_results_and_preserve_empty_
         assert all(row['previous'] is None for row in data['sheets'][0]['rows'])
 
 
-def test_all_six_downloadable_scenarios_are_explicitly_synthetic_valid_and_computed():
-    data=template();assert data['synthetic'] and len(data['examples'])==6
+def test_all_downloadable_scenarios_are_explicitly_synthetic_valid_and_computed():
+    data=template();assert data['synthetic'] and len(data['examples'])==10
     for key,raw in data['examples'].items():
         result=build_complex_statements(ComplexStatementsIn(**raw))
         assert result['statements_ready'],(key,result['pending'])

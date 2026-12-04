@@ -210,3 +210,28 @@ def test_nonfinancial_can_read_catalog_but_cannot_apply_financial_rules(db):
     assert data['catalog'] and '不适用' in data['notice']
     with pytest.raises(HTTPException) as error:build_regulatory(session,RegulatoryIn(**data['blank']))
     assert error.value.status_code==409
+
+
+def third_example():
+    from app.regulatory_workpapers import BANK_THIRD_KEYS
+    raw=example('bank');raw['bank_class']='third'
+    values=dict(cet1='900000000',total_capital='1000000000',cet1_adjustment='-100000000',third_other_capital='100000000',rwa='10000000000',leverage_exposure='20000000000',third_cet1_addon_pct='0',third_total_addon_pct='0')
+    for period in ['current','previous']:raw[period]['facts']=[dict(key=k,value=v,complete=True,source_ref='SYN-附件23净资本/个别要求') for k,v in values.items()]
+    return raw
+
+def test_third_bank_uses_annex23_capital_and_leverage_not_general_tier1(db):
+    session,company=db;company.industry='银行';session.commit();raw=third_example();r=build_regulatory(session,RegulatoryIn(**raw))
+    assert r['regulatory_ready'],r['pending']
+    assert not any(item['row']=='tier1' for item in r['rows'])
+    assert row(r,'cet1')['minimum']=='7.5' and row(r,'total_capital')['minimum']=='8.5'
+    assert Decimal(row(r,'leverage')['current'])==Decimal('4.5')
+    values={f['key']:f for f in raw['current']['facts']};values['third_cet1_addon_pct']['value']='2'
+    assert build_regulatory(session,RegulatoryIn(**raw))['failures']
+
+def test_third_bank_missing_other_capital_or_low_ratio_is_not_pass(db):
+    session,company=db;company.industry='银行';session.commit();raw=third_example();raw['current']['facts']=[f for f in raw['current']['facts'] if f['key']!='third_other_capital']
+    assert not build_regulatory(session,RegulatoryIn(**raw))['regulatory_ready']
+    raw=third_example();fs={f['key']:f for f in raw['current']['facts']};fs['rwa']['value']='12500000000'
+    r=build_regulatory(session,RegulatoryIn(**raw));assert r['failures'] and not r['regulatory_ready']
+    t=template(2026,sector='bank',bank_class='third');assert t['blank']['bank_class']=='third'
+    assert not any(f['key']=='tier1' for f in t['blank']['current']['facts'])
