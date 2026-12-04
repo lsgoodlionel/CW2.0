@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Form, Input, Space, Spin, Switch, Typography, message } from 'antd'
+import { Alert, Button, Card, Form, Input, Space, Spin, Switch, Table, Typography, message } from 'antd'
 import { http } from '../api'
 
 const DEFAULT_URL = 'https://newapi.lsgood.cn:15008/'
@@ -19,6 +19,8 @@ export default function AISettings() {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [hasApiKey, setHasApiKey] = useState(false)
+  const [evaluating, setEvaluating] = useState(false)
+  const [evaluation, setEvaluation] = useState<any>(null)
   const [testMessage, setTestMessage] = useState<{ ok: boolean; message: string } | null>(null)
 
   useEffect(() => {
@@ -77,7 +79,23 @@ export default function AISettings() {
       <Space>
         <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
         <Button loading={testing} onClick={testConnection}>测试已保存的配置</Button>
+        <Button loading={evaluating} onClick={async()=>{
+          setEvaluating(true)
+          try {setEvaluation((await http.post('/llm-settings/evaluate', {}, {timeout:60000})).data)}
+          catch(e:any) {message.error(e.response?.data?.detail || '模型评估未完成，请核对接口响应')}
+          finally {setEvaluating(false)}
+        }}>运行公开案例模型评估</Button>
       </Space>
+      {evaluation && <Card title="真实模型建议评估" style={{marginTop:16}}>
+        <p>共 {evaluation.total} 例，正确 {evaluation.correct}，错误 {evaluation.incorrect}，弃答 {evaluation.abstained}，调用失败 {evaluation.error}。</p>
+        <p>{evaluation.scope}</p>
+        <Table rowKey="case_id" size="small" pagination={false} dataSource={evaluation.results} columns={[
+          {title:'案例',dataIndex:'case_id'}, {title:'标准科目',dataIndex:'expected_account_code'},
+          {title:'模型科目',dataIndex:'predicted_account_code'},
+          {title:'答案依据',render:(_,r:any)=><a href={r.source_url} target="_blank" rel="noreferrer">{r.answer_kind==='official_worked_example'?'官方原例':'法规推导'}</a>},
+          {title:'结果',render:(_,r:any)=>({correct:'正确',incorrect:'错误',abstained:'弃答',error:'调用失败'}[r.status as string] || r.status)},
+        ]}/>
+      </Card>}
     </Card>
   )
 }

@@ -12,7 +12,8 @@ import {
 const yuan = (n: number | null) => (n === null || n === undefined ? '' : formatAmount(n))
 
 type EnterpriseForms = { company: string; period: string; notes: string[]; issues: string[];
-  sheets: {title: string; labels: string[]; rows: {item:string; current:string; previous:string}[]}[] }
+  applicability?: {industry_label:string; required_disclosures:string[]; sources:{title:string;url:string}[]};
+  sheets: {title: string; labels: string[]; rows: {item:string; current:string; previous:string;source_accounts?:string[];formula?:string;basis?:string}[]}[] }
 type ReportType = 'month' | 'quarter' | 'year'
 
 export default function Reports() {
@@ -21,6 +22,7 @@ export default function Reports() {
   const [year, setYear] = useState(now.year())
   const [month, setMonth] = useState(now.month() + 1)
   const [quarter, setQuarter] = useState(Math.floor(now.month() / 3) + 1)
+  const [listingStatus, setListingStatus] = useState('unspecified')
   const [data, setData] = useState<OfficialReports | null>(null)
   const [worksheet, setWorksheet] = useState<{item:string; accounts:string[]; current:number; previous:number}[]>([])
   const [enterprise, setEnterprise] = useState(false)
@@ -32,18 +34,18 @@ export default function Reports() {
     (localStorage.getItem('report_pdf_orientation') as 'auto' | 'portrait' | 'landscape') || 'auto')
 
   const params = useMemo(() => {
-    const p: Record<string, string | number> = { report_type: reportType, year }
+    const p: Record<string, string | number> = { report_type: reportType, year, listing_status:listingStatus }
     if (reportType === 'month') p.month = month
     if (reportType === 'quarter') p.quarter = quarter
     return p
-  }, [reportType, year, month, quarter])
+  }, [reportType, year, month, quarter, listingStatus])
 
   useEffect(() => {
     let active = true
     setForms(null)
     setData(null)
     setReportError('')
-    http.get<{enterprise:boolean}>('/reports/profile').then(async ({data: profile}) => {
+    http.get<{enterprise:boolean}>('/reports/profile', {params}).then(async ({data: profile}) => {
       if (!active) return
       setEnterprise(profile.enterprise)
       setReportBlocked(profile.enterprise)
@@ -100,6 +102,10 @@ export default function Reports() {
           options={[{ label: '月报', value: 'month' }, { label: '季报', value: 'quarter' }, { label: '年报', value: 'year' }]} />
         <DatePicker picker="year" value={dayjs().year(year)} allowClear={false}
           onChange={(v) => v && setYear(v.year())} />
+        {enterprise && year>=2027 && <Select aria-label="报表准则执行类别" value={listingStatus} style={{width:250}} onChange={setListingStatus}
+          options={[{value:'unspecified',label:'请选择法定报表执行类别'},{value:'nonlisted',label:'非上市企业'},
+            {value:'domestic_listed',label:'境内上市企业'},{value:'cross_listed',label:'境内外同时上市及适用境外上市企业'},
+            {value:'early_adopter',label:'已提前执行新列报准则'}]}/>}
         {reportType === 'month' && (
           <Select value={month} style={{ width: 90 }} onChange={setMonth}
             options={Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: `${i + 1}月` }))} />
@@ -137,9 +143,13 @@ export default function Reports() {
             {title:'项目（元）', dataIndex:'item'},
             {title:sheet.labels[0], dataIndex:'current', align:'right', render:(v:string) => yuan(Number(v))},
             {title:sheet.labels[1], dataIndex:'previous', align:'right', render:(v:string) => yuan(Number(v))},
+            {title:'取数依据',render:(_,r:any)=>r.formula?<details><summary>计算与来源</summary><p>{r.formula}</p><p>{r.source_accounts?.join('、')}</p><p>{r.basis}</p></details>:'—'},
           ]}/> })) || []),
         ...(forms ? [{key:'notes', label:'附注与待核对', children:<>
           {forms.notes.map(n => <p key={n}>{n}</p>)}
+          {forms.applicability && <><p>{forms.applicability.industry_label}应核对披露项目</p>
+            <ul>{forms.applicability.required_disclosures.map(n=><li key={n}>{n}</li>)}</ul>
+            {forms.applicability.sources.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></p>)}</>}
           <Table rowKey="item" size="small" dataSource={forms.issues.map(item => ({item}))}
             columns={[{title:'待核对事项', dataIndex:'item'}]}/>
         </>}] : []),
