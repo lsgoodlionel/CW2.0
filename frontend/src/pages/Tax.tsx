@@ -24,6 +24,7 @@ interface TaxSubBalance { sub_account: string; debit: number; credit: number; ba
 interface TaxFilingAudit {
   filing_id: number; tax_type: string; tax_type_label: string; period: string; status: string
   tax_amount: number; paid_amount: number; expected_sub_account: string | null
+  comparison_status: string; group_tax_amount: number; group_filing_ids: number[]; comparison_basis: string
   account_balance: number | null; current_balance: number
   issues: { code: string; level: string; message: string }[]
 }
@@ -178,8 +179,8 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     { title: '联动审查', width: 120, render: (_: unknown, r: TaxFiling) => {
       const a = audit?.filings.find((x) => x.filing_id === r.id)
       if (!a) return '-'
-      if (!a.issues.length) return <Tag color="success">账务一致</Tag>
-      return <Tag color={a.issues.some((i) => i.level === 'warning') ? 'warning' : 'blue'}>{a.issues.length} 项提示</Tag>
+      const detail = <div><div>{a.comparison_basis}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids.length} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div>{a.issues.map(i=><div key={i.code}>{i.message}</div>)}</div>
+      return <Tooltip title={detail}><Tag color={a.comparison_status === 'mismatch' ? 'warning' : a.comparison_status === 'matched' ? 'success' : 'default'}>{a.issues.some(i=>i.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'matched' ? '期间合计一致' : a.comparison_status === 'mismatch' ? '期间合计差异' : '待核验'}</Tag></Tooltip>
     } },
     { title: '备注', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },
     { title: '附件', dataIndex: 'attachments', width: 70, align: 'center' as const,

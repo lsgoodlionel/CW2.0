@@ -263,6 +263,10 @@ class TaxFilingAuditOut(BaseModel):
     status: str
     tax_amount: float
     paid_amount: float
+    comparison_status: str = "unavailable"
+    group_tax_amount: float = 0
+    group_filing_ids: list[int] = []
+    comparison_basis: str = ""
     expected_sub_account: str | None = None
     account_balance: float | None = None
     current_balance: float = 0

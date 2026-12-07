@@ -1,6 +1,7 @@
 """税务凭证、财务报表与税务申报记录联动审查。"""
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
@@ -31,8 +32,23 @@ def audit(db: Session, as_of: date | None = None) -> dict:
     as_of = as_of or date.today()
     sub_rows = _tax_payable_subaccounts(db, as_of)
     issues = _subaccount_issues(sub_rows)
-    filings = [_filing_row(db, f, sub_rows, issues)
-               for f in db.scalars(select(models.TaxFiling).order_by(models.TaxFiling.id.desc())).all()]
+    records = list(db.scalars(select(models.TaxFiling).order_by(models.TaxFiling.id.desc())).all())
+    groups = defaultdict(list)
+    for filing in records:
+        groups[(filing.tenant_id, filing.tax_type, filing.taxpayer_type,
+                filing.period_start, filing.period_end)].append(filing)
+    filings = []
+    for group in groups.values():
+        sample = group[0]
+        overlaps = [other for other in records
+                    if other.tenant_id == sample.tenant_id and other.tax_type == sample.tax_type
+                    and other.taxpayer_type == sample.taxpayer_type
+                    and sample.period_start and sample.period_end and other.period_start and other.period_end
+                    and sample.period_start <= sample.period_end and other.period_start <= other.period_end
+                    and (sample.period_start, sample.period_end) != (other.period_start, other.period_end)
+                    and sample.period_start <= other.period_end and other.period_start <= sample.period_end]
+        for index, filing in enumerate(group):
+            filings.append(_filing_row(db, filing, sub_rows, issues, group, index == 0, overlaps))
     return {
         "as_of": as_of.isoformat(),
         "tax_payable_total": float(sum((r["balance_decimal"] for r in sub_rows), ZERO)),
@@ -103,20 +119,38 @@ def _subaccount_issues(sub_rows: list[dict]) -> list[dict]:
 
 
 def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
-                issues: list[dict]) -> dict:
+                issues: list[dict], group: list[models.TaxFiling], first: bool, overlaps: list[models.TaxFiling]) -> dict:
     expected_sub = TAX_SUB_BY_TYPE.get(filing.tax_type)
-    account_balance = _period_tax_movement(db, expected_sub, filing.period_start, filing.period_end) \
-        if expected_sub else None
+    account_balance = _period_tax_accrual(db, expected_sub, filing.period_start, filing.period_end) \
+        if expected_sub and filing.taxpayer_type == "enterprise" else None
     current_balance = next((r["balance_decimal"] for r in sub_rows
                             if r["sub_account"] == expected_sub), None)
     filing_issues: list[dict] = []
-    if expected_sub and filing.status != "paid" and filing.tax_amount and account_balance is not None:
-        if abs(account_balance - Decimal(filing.tax_amount)) >= Decimal("0.01"):
-            filing_issues.append({
-                "code": "filing_amount_mismatch",
-                "level": "warning",
-                "message": f"申报应纳税额与账务期间计提金额不一致:申报 {filing.tax_amount},账务 {account_balance}。",
-            })
+    group_amount = sum((Decimal(row.tax_amount) for row in group), ZERO)
+    comparison_status = "unavailable" if account_balance is None else "matched"
+    if overlaps:
+        comparison_status = "unavailable"
+        periods = "、".join(sorted({f"{row.period_start}至{row.period_end}" for row in overlaps}))
+        filing_issues.append({
+            "code": "filing_period_overlap", "level": "warning",
+            "message": f"本记录所属期{filing.period_start}至{filing.period_end}与{periods}重叠。"
+                       "不能把年度与月度记录直接相加，也不能将单项税源与全税种余额比较。"
+                       "请核对申报回执的税目、原始凭证和真实所属期；若为不同税目请分别核实范围。"
+                       "当前仅列示期间贷方发生额与累计余额，不按相近金额自动绑定凭证或改写记录。",
+        })
+    elif account_balance is None:
+        filing_issues.append({
+            "code": "filing_comparison_unavailable", "level": "info",
+            "message": "尚不能与本企业账务自动比较：请补齐有效所属期起止日期，并核对税种和纳税人类型。",
+        })
+    elif abs(account_balance - group_amount) >= Decimal("0.01"):
+        comparison_status = "mismatch"
+        filing_issues.append({
+            "code": "filing_amount_mismatch", "level": "warning",
+            "message": f"同税种、同纳税人、同起止期间共{len(group)}条申报合计 {group_amount}，"
+                       f"与账务期间贷方计提额 {account_balance} 不一致；差额 {group_amount-account_balance}。"
+                       "请核对分项是否齐全、是否重复或更正申报，以及所属期和计提调整。",
+        })
     if filing.status == "pending" and current_balance and current_balance > 0:
         filing_issues.append({
             "code": "filing_pending_with_balance",
@@ -131,9 +165,15 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
             "message": it["message"],
             "amount": float(current_balance or ZERO),
             "related": [expected_sub] if expected_sub else [],
-        } for it in filing_issues)
+        } for it in filing_issues if first or it["code"] not in {"filing_amount_mismatch", "filing_period_overlap"})
     return {
         "filing_id": filing.id,
+        "comparison_status": comparison_status,
+        "group_tax_amount": float(group_amount),
+        "group_filing_ids": [row.id for row in group],
+        "comparison_basis": "同账套、同税种、同纳税人类型、相同所属期起止日期的应纳税额合计，"
+                            "对比已过账应交税费对应明细的期间贷方发生额（含红字调整）；缴税借方不冲减计提。"
+                            "分项合计一致不证明单项分配正确；更正申报不能与原记录重复保留为有效金额。",
         "tax_type": filing.tax_type,
         "tax_type_label": TAX_TYPE_LABEL.get(filing.tax_type, filing.tax_type),
         "period": filing.period,
@@ -147,14 +187,13 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
     }
 
 
-def _period_tax_movement(db: Session, sub_account: str | None,
+def _period_tax_accrual(db: Session, sub_account: str | None,
                          start: date | None, end: date | None) -> Decimal | None:
-    if not sub_account or not start or not end:
+    if not sub_account or not start or not end or start > end:
         return None
     stmt = (
         select(
             func.coalesce(func.sum(models.VoucherEntry.credit), 0)
-            - func.coalesce(func.sum(models.VoucherEntry.debit), 0)
         )
         .join(models.Account, models.Account.id == models.VoucherEntry.account_id)
         .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)

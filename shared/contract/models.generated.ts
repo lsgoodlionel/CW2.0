@@ -2373,6 +2373,10 @@ export interface TaxFilingAuditOut {
   status: string
   tax_amount: number
   paid_amount: number
+  comparison_status: string
+  group_tax_amount: number
+  group_filing_ids: number[]
+  comparison_basis: string
   expected_sub_account: string | null
   account_balance: number | null
   current_balance: number
