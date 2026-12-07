@@ -140,6 +140,7 @@ _ADDED_COLUMNS = {
         ("workflow_instance_id", "INTEGER"),
     ],
     "tax_filings": [
+        ("tax_item", "VARCHAR(40) DEFAULT ''"),
         ("workflow_instance_id", "INTEGER"),
     ],
     "tenants": [

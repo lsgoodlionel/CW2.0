@@ -2366,6 +2366,9 @@ export interface TaxDepreciationSave {
 }
 
 export interface TaxFilingAuditOut {
+  tax_item: string
+  unclassified_credit: number
+  other_tax_item_credits: Record<string, number>
   filing_id: number
   tax_type: string
   tax_type_label: string
@@ -2385,6 +2388,7 @@ export interface TaxFilingAuditOut {
 
 export interface TaxFilingIn {
   tax_type: string
+  tax_item?: string
   taxpayer_type?: string
   period: string
   period_start?: string | null
@@ -2398,6 +2402,7 @@ export interface TaxFilingIn {
 }
 
 export interface TaxFilingOut {
+  tax_item: string
   id: number
   tax_type: string
   taxpayer_type: string

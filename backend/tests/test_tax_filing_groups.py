@@ -99,3 +99,48 @@ def test_real_shape_annual_and_december_overlap_is_not_auto_added_or_bound_by_am
         assert row['comparison_status']=='unavailable'
         assert any(i['code']=='filing_period_overlap' for i in row['issues'])
         assert not any(i['code']=='filing_amount_mismatch' for i in row['issues'])
+
+def test_confirmed_annual_books_scope_excludes_explicit_contract_tax(db):
+    session,tax,_=db
+    # Existing .1.52 tax entry is explicitly marked as books in this synthetic case.
+    entry=session.query(models.VoucherEntry).filter_by(account_id=tax.id).one()
+    entry.summary='营业账簿印花税'
+    other=_voucher('SYN合同',date(2026,7,1),'购销合同印花税',[_entry(1,tax,'应交印花税',credit='6')])
+    session.add(other)
+    a=filing(session,'.14',tax_item='营业账簿',period_start=date(2026,1,1),period_end=date(2026,12,31))
+    b=filing(session,'1.38',tax_item='营业账簿',period_start=date(2026,1,1),period_end=date(2026,12,31))
+    contract=filing(session,'6',tax_item='买卖合同',period_start=date(2026,7,1),period_end=date(2026,7,1))
+    rows={r['filing_id']:r for r in tax_reconcile.audit(session)['filings']}
+    for ident in [a.id,b.id]:
+        assert rows[ident]['tax_item']=='营业账簿'
+        assert rows[ident]['account_balance']==1.52
+        assert rows[ident]['comparison_status']=='matched'
+        assert set(rows[ident]['group_filing_ids'])=={a.id,b.id}
+    assert rows[contract.id]['account_balance']==6
+
+def test_unknown_ledger_scope_cannot_silently_disappear_from_books_check(db):
+    session,tax,_=db
+    filing(session,'1.52',tax_item='营业账簿')
+    row=tax_reconcile.audit(session)['filings'][0]
+    assert row['comparison_status']=='unavailable'
+    assert any(i['code']=='filing_tax_item_unknown' for i in row['issues'])
+
+
+def test_legacy_note_scope_is_explained_without_changing_record(db):
+    session,tax,_=db
+    session.query(models.VoucherEntry).filter_by(account_id=tax.id).one().summary='资金账簿印花税'
+    f=filing(session,'1.52',note='营业账簿印花税')
+    row=tax_reconcile.audit(session)['filings'][0]
+    assert row['comparison_status']=='matched' and row['tax_item']=='营业账簿'
+    assert f.tax_item==''
+
+def test_legacy_service_label_is_not_invented_as_statutory_tax_item(db):
+    session,tax,_=db
+    session.query(models.VoucherEntry).filter_by(account_id=tax.id).one().summary='营业账簿印花税'
+    session.add(_voucher('SYN历史服务',date(2026,7,1),'服务合同印花税',[_entry(1,tax,'应交印花税',credit='6')]))
+    a=filing(session,'1.52',tax_item='营业账簿')
+    old=filing(session,'6',note='服务合同',period_start=date(2026,7,1),period_end=date(2026,7,1))
+    rows={r['filing_id']:r for r in tax_reconcile.audit(session)['filings']}
+    assert rows[a.id]['comparison_status']=='matched' and rows[a.id]['account_balance']==1.52
+    assert rows[a.id]['other_tax_item_credits']=={'历史服务合同（税目待核）':6.0}
+    assert rows[old.id]['comparison_status']=='unavailable'

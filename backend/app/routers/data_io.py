@@ -32,7 +32,7 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 33
+EXPORT_VERSION = 34
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -264,7 +264,7 @@ def build_backup_zip(db: Session) -> bytes:
                                  .options(selectinload(models.Contract.voucher_links))).all()
         ],
         "tax_filings": [
-            {"ref": t.id, "tax_type": t.tax_type, "taxpayer_type": t.taxpayer_type, "period": t.period,
+            {"ref": t.id, "tax_item": t.tax_item, "tax_type": t.tax_type, "taxpayer_type": t.taxpayer_type, "period": t.period,
              "period_start": t.period_start.isoformat() if t.period_start else None,
              "period_end": t.period_end.isoformat() if t.period_end else None,
              "tax_basis": str(t.tax_basis), "tax_amount": str(t.tax_amount),
@@ -1225,7 +1225,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     for t in payload.get("tax_filings", []):
         ts = t.get("created_at")
         tf = models.TaxFiling(
-            tax_type=t.get("tax_type", "other"),
+            tax_type=t.get("tax_type", "other"), tax_item=t.get("tax_item") or "",
             taxpayer_type=t.get("taxpayer_type", "enterprise"), period=t.get("period", ""),
             period_start=date.fromisoformat(t["period_start"]) if t.get("period_start") else None,
             period_end=date.fromisoformat(t["period_end"]) if t.get("period_end") else None,

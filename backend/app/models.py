@@ -706,6 +706,7 @@ class TaxFiling(Base, TenantMixin):
     # stamp 印花税 / vat 增值税 / vat_surtax 增值税及附加 / cit 企业所得税 / iit 个人所得税 / other 其他
     tax_type: Mapped[str] = mapped_column(String(20), index=True)
     # enterprise 国税(企业) / individual 自然人
+    tax_item: Mapped[str] = mapped_column(String(40), default="", server_default="")
     taxpayer_type: Mapped[str] = mapped_column(String(20), default="enterprise", index=True)
     period: Mapped[str] = mapped_column(String(20), index=True)        # 所属期,如 2026Q2 / 2026-06 / 2026
     period_start: Mapped[date | None] = mapped_column(Date, nullable=True)

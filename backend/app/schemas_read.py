@@ -256,6 +256,9 @@ class TaxPayableSubaccountOut(BaseModel):
 
 
 class TaxFilingAuditOut(BaseModel):
+    tax_item: str = ""
+    unclassified_credit: float = 0
+    other_tax_item_credits: dict[str, float] = {}
     filing_id: int
     tax_type: str
     tax_type_label: str

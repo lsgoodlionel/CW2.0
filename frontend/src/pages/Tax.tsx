@@ -13,7 +13,7 @@ import AttachmentEditor from '../components/AttachmentEditor'
 import AttachmentPreview from '../components/AttachmentPreview'
 
 interface TaxFiling {
-  id: number; tax_type: string; taxpayer_type: string; period: string
+  id: number; tax_item: string; tax_type: string; taxpayer_type: string; period: string
   period_start: string | null; period_end: string | null
   tax_basis: number | string; tax_amount: number | string; paid_amount: number | string
   filed_date: string | null; status: string; note: string; attachments: Attachment[]
@@ -22,6 +22,7 @@ interface TaxFiling {
 interface TaxAuditIssue { code: string; level: string; title: string; message: string; amount: number; related: string[] }
 interface TaxSubBalance { sub_account: string; debit: number; credit: number; balance: number }
 interface TaxFilingAudit {
+  tax_item: string; other_tax_item_credits: Record<string,number>; unclassified_credit: number
   filing_id: number; tax_type: string; tax_type_label: string; period: string; status: string
   tax_amount: number; paid_amount: number; expected_sub_account: string | null
   comparison_status: string; group_tax_amount: number; group_filing_ids: number[]; comparison_basis: string
@@ -34,7 +35,7 @@ interface TaxAudit {
   issues: TaxAuditIssue[]
   filings: TaxFilingAudit[]
 }
-interface Meta { tax_type: Record<string, string>; taxpayer_type: Record<string, string>; status: Record<string, string>; approval_enabled?: boolean }
+interface Meta { stamp_items?: string[]; tax_type: Record<string, string>; taxpayer_type: Record<string, string>; status: Record<string, string>; approval_enabled?: boolean }
 interface CitRow extends AnnualEvidence { line_no: string; label: string; amount: number; level: number; category?: string }
 interface A104Row { line_no: string; label: string; sell: number; admin: number; fin: number }
 interface A105Row extends OverrideRow {
@@ -111,6 +112,7 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
   const [previewing, setPreviewing] = useState<Attachment | null>(null)
   const [audit, setAudit] = useState<TaxAudit | null>(null)
   const [form] = Form.useForm()
+  const selectedTaxType = Form.useWatch('tax_type', form)
 
   const load = useCallback(() => {
     setLoading(true)
@@ -132,13 +134,13 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
   const copyNew = (f: TaxFiling) => {
     openEdit(null)
     form.setFieldsValue({
-      tax_type: f.tax_type, taxpayer_type: f.taxpayer_type,
+      tax_type: f.tax_type, tax_item: f.tax_item, taxpayer_type: f.taxpayer_type,
       period: f.period, tax_basis: Number(f.tax_basis), tax_amount: Number(f.tax_amount),
       paid_amount: 0, status: 'pending', note: f.note,
     })
   }
   const _payload = (v: Record<string, unknown>) => ({
-    ...v,
+    ...v, tax_item: v.tax_type === 'stamp' ? v.tax_item || '' : '',
     period_start: v.period_start ? (v.period_start as dayjs.Dayjs).format('YYYY-MM-DD') : null,
     period_end: v.period_end ? (v.period_end as dayjs.Dayjs).format('YYYY-MM-DD') : null,
     filed_date: v.filed_date ? (v.filed_date as dayjs.Dayjs).format('YYYY-MM-DD') : null,
@@ -167,7 +169,7 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
   const columns = [
     { title: '税种', dataIndex: 'tax_type', width: 120, render: (v: string) => <Tag color="blue">{meta.tax_type[v] || v}</Tag> },
     { title: '纳税人', dataIndex: 'taxpayer_type', width: 100, render: (v: string) => meta.taxpayer_type[v] || v },
-    { title: '所属期', dataIndex: 'period', width: 100 },
+    { title: '所属期', dataIndex: 'period', width: 190, render: (value:string,r:TaxFiling)=><div>{value}<div style={{fontSize:11,color:'#666'}}>{r.period_start || '起日待填'} 至 {r.period_end || '止日待填'}</div>{r.tax_item && <Tag>{r.tax_item}</Tag>}</div> },
     { title: '计税依据', dataIndex: 'tax_basis', width: 120, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
     { title: '应纳税额', dataIndex: 'tax_amount', width: 120, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
     { title: '已缴', dataIndex: 'paid_amount', width: 110, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
@@ -179,7 +181,7 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     { title: '联动审查', width: 120, render: (_: unknown, r: TaxFiling) => {
       const a = audit?.filings.find((x) => x.filing_id === r.id)
       if (!a) return '-'
-      const detail = <div><div>{a.comparison_basis}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids.length} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div>{a.issues.map(i=><div key={i.code}>{i.message}</div>)}</div>
+      const detail = <div><div>{a.tax_item && `本次核对税目：${a.tax_item}。`}{a.comparison_basis}</div><div>本期间其他税目或历史分类：{Object.entries(a.other_tax_item_credits || {}).map(([key,value])=>`${key} ${formatYuan(value)}`).join('；') || '无'}；未明确税目：{formatYuan(a.unclassified_credit || 0)}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids.length} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div>{a.issues.map(i=><div key={i.code}>{i.message}</div>)}</div>
       return <Tooltip title={detail}><Tag color={a.comparison_status === 'mismatch' ? 'warning' : a.comparison_status === 'matched' ? 'success' : 'default'}>{a.issues.some(i=>i.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'matched' ? '期间合计一致' : a.comparison_status === 'mismatch' ? '期间合计差异' : '待核验'}</Tag></Tooltip>
     } },
     { title: '备注', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },
@@ -243,6 +245,9 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
             <Form.Item name="tax_type" label="税种" rules={[{ required: true }]}>
               <Select style={{ width: 150 }} options={opts(meta.tax_type)} />
             </Form.Item>
+            {selectedTaxType === 'stamp' && <Form.Item name="tax_item" label="印花税税目" extra="按应税凭证及申报回执选择；未知可留空">
+              <Select allowClear style={{width:180}} options={(meta.stamp_items || []).map(value=>({value,label:value}))}/>
+            </Form.Item>}
             <Form.Item name="taxpayer_type" label="纳税人类型">
               <Select style={{ width: 140 }} options={opts(meta.taxpayer_type)} />
             </Form.Item>

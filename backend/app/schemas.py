@@ -701,6 +701,7 @@ TAX_FILING_STATUSES = {"pending", "filed", "paid"}
 
 class TaxFilingIn(BaseModel):
     tax_type: str
+    tax_item: str = Field(default="", max_length=40)
     taxpayer_type: str = "enterprise"
     period: str = Field(min_length=1, max_length=20)
     period_start: date | None = None
@@ -715,6 +716,7 @@ class TaxFilingIn(BaseModel):
 
 class TaxFilingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    tax_item: str = ""
     id: int
     tax_type: str
     taxpayer_type: str

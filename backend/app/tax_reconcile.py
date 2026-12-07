@@ -9,6 +9,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from . import models
+from .stamp_items import filing_item, infer_stamp_item, STAMP_ITEMS
 
 ZERO = Decimal("0")
 TAX_SUB_BY_TYPE = {
@@ -35,7 +36,7 @@ def audit(db: Session, as_of: date | None = None) -> dict:
     records = list(db.scalars(select(models.TaxFiling).order_by(models.TaxFiling.id.desc())).all())
     groups = defaultdict(list)
     for filing in records:
-        groups[(filing.tenant_id, filing.tax_type, filing.taxpayer_type,
+        groups[(filing.tenant_id, filing.tax_type, filing.taxpayer_type, filing_item(filing),
                 filing.period_start, filing.period_end)].append(filing)
     filings = []
     for group in groups.values():
@@ -43,6 +44,7 @@ def audit(db: Session, as_of: date | None = None) -> dict:
         overlaps = [other for other in records
                     if other.tenant_id == sample.tenant_id and other.tax_type == sample.tax_type
                     and other.taxpayer_type == sample.taxpayer_type
+                    and (not filing_item(sample) or filing_item(other) == filing_item(sample))
                     and sample.period_start and sample.period_end and other.period_start and other.period_end
                     and sample.period_start <= sample.period_end and other.period_start <= other.period_end
                     and (sample.period_start, sample.period_end) != (other.period_start, other.period_end)
@@ -121,8 +123,10 @@ def _subaccount_issues(sub_rows: list[dict]) -> list[dict]:
 def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
                 issues: list[dict], group: list[models.TaxFiling], first: bool, overlaps: list[models.TaxFiling]) -> dict:
     expected_sub = TAX_SUB_BY_TYPE.get(filing.tax_type)
-    account_balance = _period_tax_accrual(db, expected_sub, filing.period_start, filing.period_end) \
+    tax_item = filing_item(filing)
+    movement = _period_tax_accrual(db, expected_sub, filing.period_start, filing.period_end, tax_item) \
         if expected_sub and filing.taxpayer_type == "enterprise" else None
+    account_balance = movement["amount"] if movement is not None else None
     current_balance = next((r["balance_decimal"] for r in sub_rows
                             if r["sub_account"] == expected_sub), None)
     filing_issues: list[dict] = []
@@ -138,6 +142,18 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
                        "请核对申报回执的税目、原始凭证和真实所属期；若为不同税目请分别核实范围。"
                        "当前仅列示期间贷方发生额与累计余额，不按相近金额自动绑定凭证或改写记录。",
         })
+    elif tax_item and tax_item not in STAMP_ITEMS:
+        comparison_status = "unavailable"
+        filing_issues.append({"code":"filing_tax_item_unknown", "level":"warning",
+                              "message":"历史服务合同不是明确的法定印花税税目，请按应税凭证及申报回执核实；系统不自行归为技术合同。"})
+    elif tax_item and movement is not None and movement["unclassified_count"]:
+        comparison_status = "unavailable"
+        filing_issues.append({
+            "code": "filing_tax_item_unknown", "level": "warning",
+            "message": f"本次仅核对{tax_item}，但期间另有{movement['unclassified_count']}条非零贷方分录"
+                       f"（合计{movement['unclassified_credit']}）缺少明确税目。请核对原始凭证并补充税目摘要；"
+                       "不能静默忽略或按金额归属，当前暂不认定一致。",
+        })
     elif account_balance is None:
         filing_issues.append({
             "code": "filing_comparison_unavailable", "level": "info",
@@ -149,7 +165,7 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
             "code": "filing_amount_mismatch", "level": "warning",
             "message": f"同税种、同纳税人、同起止期间共{len(group)}条申报合计 {group_amount}，"
                        f"与账务期间贷方计提额 {account_balance} 不一致；差额 {group_amount-account_balance}。"
-                       "请核对分项是否齐全、是否重复或更正申报，以及所属期和计提调整。",
+                       "请核对税目、分项是否齐全、是否重复或更正申报，以及所属期和计提调整。",
         })
     if filing.status == "pending" and current_balance and current_balance > 0:
         filing_issues.append({
@@ -168,10 +184,13 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
         } for it in filing_issues if first or it["code"] not in {"filing_amount_mismatch", "filing_period_overlap"})
     return {
         "filing_id": filing.id,
+        "tax_item": tax_item,
+        "other_tax_item_credits": {key:float(value) for key,value in movement["other_items"].items()} if movement else {},
+        "unclassified_credit": float(movement["unclassified_credit"]) if movement else 0,
         "comparison_status": comparison_status,
         "group_tax_amount": float(group_amount),
         "group_filing_ids": [row.id for row in group],
-        "comparison_basis": "同账套、同税种、同纳税人类型、相同所属期起止日期的应纳税额合计，"
+        "comparison_basis": "同账套、同税种及明确税目、同纳税人类型、相同所属期起止日期的应纳税额合计，"
                             "对比已过账应交税费对应明细的期间贷方发生额（含红字调整）；缴税借方不冲减计提。"
                             "分项合计一致不证明单项分配正确；更正申报不能与原记录重复保留为有效金额。",
         "tax_type": filing.tax_type,
@@ -188,19 +207,31 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
 
 
 def _period_tax_accrual(db: Session, sub_account: str | None,
-                         start: date | None, end: date | None) -> Decimal | None:
+                        start: date | None, end: date | None, tax_item: str = "") -> dict | None:
     if not sub_account or not start or not end or start > end:
         return None
-    stmt = (
-        select(
-            func.coalesce(func.sum(models.VoucherEntry.credit), 0)
-        )
+    rows = db.execute(
+        select(models.VoucherEntry.credit, models.VoucherEntry.summary,
+               models.VoucherEntry.voucher_id, models.Voucher.note)
         .join(models.Account, models.Account.id == models.VoucherEntry.account_id)
         .join(models.Voucher, models.Voucher.id == models.VoucherEntry.voucher_id)
-        .where(models.Account.code == "2221",
-               models.VoucherEntry.sub_account == sub_account,
-               models.Voucher.status == "posted",
-               models.Voucher.voucher_date >= start,
+        .where(models.Account.code == "2221", models.VoucherEntry.sub_account == sub_account,
+               models.Voucher.status == "posted", models.Voucher.voucher_date >= start,
                models.Voucher.voucher_date <= end)
-    )
-    return Decimal(db.scalar(stmt) or 0)
+    ).all()
+    amount=ZERO;unknown=ZERO;unknown_count=0;voucher_items={};other_items=defaultdict(lambda: ZERO)
+    for credit, summary, voucher_id, note in rows:
+        credit=Decimal(credit)
+        if not tax_item:
+            amount+=credit;continue
+        if not credit:continue
+        item=infer_stamp_item(summary)
+        if not item:
+            if voucher_id not in voucher_items:
+                texts=list(db.scalars(select(models.VoucherEntry.summary).where(models.VoucherEntry.voucher_id==voucher_id)))
+                voucher_items[voucher_id]=infer_stamp_item(" ".join([note or "",*texts]))
+            item=voucher_items[voucher_id]
+        if item==tax_item:amount+=credit
+        elif not item:unknown+=credit;unknown_count+=1
+        else:other_items[item]+=credit
+    return dict(amount=amount, unclassified_credit=unknown, unclassified_count=unknown_count, other_items=other_items)

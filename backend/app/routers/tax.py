@@ -14,6 +14,7 @@ from .. import vat_review, models, schemas, attach_svc, tax_report, tax_reconcil
 from ..auth_mw import current_user
 from .attachments import read_upload
 from ..schemas_read import TaxAuditOut
+from ..stamp_items import STAMP_ITEMS
 
 router = APIRouter(prefix="/api/tax", tags=["tax"])
 
@@ -35,7 +36,7 @@ def _load(db: Session, fid: int) -> models.TaxFiling:
 
 @router.get("/meta")
 def tax_meta(db: Session = Depends(get_db)):
-    return {"tax_type": TAX_TYPE_LABEL, "taxpayer_type": TAXPAYER_LABEL, "status": STATUS_LABEL,
+    return {"stamp_items": list(STAMP_ITEMS), "tax_type": TAX_TYPE_LABEL, "taxpayer_type": TAXPAYER_LABEL, "status": STATUS_LABEL,
             "approval_enabled": workflow_svc.has_active(db, "tax")}
 
 
@@ -68,6 +69,8 @@ def list_filings(tax_type: str | None = None, taxpayer_type: str | None = None,
 
 
 def _validate_filing(payload: schemas.TaxFilingIn) -> None:
+    if payload.tax_item and (payload.tax_type != "stamp" or payload.tax_item not in STAMP_ITEMS):
+        raise HTTPException(status_code=400, detail="请选择有效的印花税税目，其他税种不填写印花税税目")
     if payload.tax_type not in schemas.TAX_TYPES:
         raise HTTPException(status_code=400, detail="税种无效")
     if payload.taxpayer_type not in schemas.TAXPAYER_TYPES:
