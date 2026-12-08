@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 281 个类型。
+ * 共 283 个类型。
  */
 /* eslint-disable */
 
@@ -346,6 +346,30 @@ export interface CSM {
   coverage_units_source_ref?: string
   measurement_scope_confirmed?: boolean
   contract_scope_source_ref?: string
+}
+
+export interface CalculationFacts {
+  asset_type?: 'unconfirmed' | 'movable' | 'housing'
+  confirmed?: boolean
+  resident_confirmed?: boolean
+  facts_source?: string
+  cumulative_income?: number | string | null
+  /**
+   * 已核累计减除费用、专项、专项附加及其他扣除合计，不含另列免税收入
+   */
+  cumulative_deduction?: number | string | null
+  cumulative_withheld?: number | string | null
+  cumulative_exempt?: number | string
+  cumulative_relief?: number | string
+  tax_exclusive_income?: number | string | null
+  deductible_taxes?: number | string
+  repairs?: number | string
+}
+
+export interface CalculationIn {
+  income_type: 'salary' | 'rental' | 'labor' | 'manuscript' | 'royalty' | 'interest' | 'transfer' | 'incidental'
+  gross_income: number | string
+  facts?: CalculationFacts
 }
 
 export interface Cash {
@@ -2344,6 +2368,7 @@ export interface TaxAuditIssueOut {
 }
 
 export interface TaxAuditOut {
+  personal_income: Record<string, unknown>
   as_of: string
   tax_payable_total: number
   tax_payable_subaccounts: TaxPayableSubaccountOut[]
@@ -2366,6 +2391,7 @@ export interface TaxDepreciationSave {
 }
 
 export interface TaxFilingAuditOut {
+  income_comparison: Record<string, unknown> | null
   tax_item: string
   unclassified_credit: number
   other_tax_item_credits: Record<string, number>

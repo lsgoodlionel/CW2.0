@@ -9,6 +9,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from . import models
+from . import personal_income_tax as iit
 from .stamp_items import filing_item, infer_stamp_item, STAMP_ITEMS
 
 ZERO = Decimal("0")
@@ -28,15 +29,17 @@ TAX_TYPE_LABEL = {
 }
 
 
-def audit(db: Session, as_of: date | None = None) -> dict:
+def audit(db: Session, as_of: date | None = None, *, include_personal_details: bool = True) -> dict:
     """返回应交税费明细余额和税务申报记录联动审查结果。"""
     as_of = as_of or date.today()
     sub_rows = _tax_payable_subaccounts(db, as_of)
     issues = _subaccount_issues(sub_rows)
+    personal = iit.review(db, as_of.year, as_of)
+    personal_years = {as_of.year: personal}
     records = list(db.scalars(select(models.TaxFiling).order_by(models.TaxFiling.id.desc())).all())
     groups = defaultdict(list)
     for filing in records:
-        groups[(filing.tenant_id, filing.tax_type, filing.taxpayer_type, filing_item(filing),
+        groups[(filing.tenant_id, filing.tax_type, filing.taxpayer_type, iit.filing_scope(filing) if filing.tax_type=="iit" else filing_item(filing),
                 filing.period_start, filing.period_end)].append(filing)
     filings = []
     for group in groups.values():
@@ -50,8 +53,43 @@ def audit(db: Session, as_of: date | None = None) -> dict:
                     and (sample.period_start, sample.period_end) != (other.period_start, other.period_end)
                     and sample.period_start <= other.period_end and other.period_start <= sample.period_end]
         for index, filing in enumerate(group):
-            filings.append(_filing_row(db, filing, sub_rows, issues, group, index == 0, overlaps))
+            if filing.tax_type == "iit":
+                year = filing.period_start.year if filing.period_start and 2000<=filing.period_start.year<=2100 else as_of.year
+                if year not in personal_years:personal_years[year]=iit.review(db, year, as_of)
+                context=personal_years[year]
+                row=iit.filing_audit(context,filing,group)
+                filings.append(row)
+                if index==0:
+                    issues.extend(dict(code=it["code"],level=it["level"],title="个人所得税 "+filing.period,message=it["message"],amount=row['tax_amount'],related=['应交个人所得税']) for it in row['issues'])
+            else:
+                filings.append(_filing_row(db, filing, sub_rows, issues, group, index == 0, overlaps))
+    records_by_id={f.id:f for f in records}
+    for row in filings:
+        filing=records_by_id[row['filing_id']]
+        if filing.status=='paid' and abs(Decimal(filing.paid_amount)-Decimal(filing.tax_amount))>=Decimal('.01'):
+            item=dict(code='filing_paid_state_amount',level='warning',message='记录状态为已缴纳，但已缴金额与应纳税额不一致；请核完税、退抵税及实际缴纳金额，不自动认定欠税或改写原记录')
+            row['issues'].append(item)
+            if row['comparison_status']=='matched':row['comparison_status']='review'
+            issues.append({**item,'title':f"{TAX_TYPE_LABEL.get(filing.tax_type,filing.tax_type)} {filing.period}",'amount':float(filing.paid_amount),'related':[]})
+    for month in personal['months']:
+        issues.extend(dict(code=it['code'],level=it['level'],title='个人所得税 '+month['period'],message=it['message'],amount=month['income'],related=['账内个人付款']) for it in month['issues'])
+    for group in personal['groups']:
+        day = date.fromisoformat(group['period']+'-01')
+        covered = any(f.tax_type=='iit' and f.period_start and f.period_end and f.period_start<=day<=f.period_end and iit.accepts(iit.filing_scope(f),group['income_type']) for f in records)
+        if not covered:
+            issues.extend(dict(code=it['code'],level=it['level'],title='个人所得税 '+group['period'],message=group['person_name']+'：'+it['message'],amount=group['gross_income'],related=[v['voucher_no'] for v in group['source_vouchers']]) for it in group['issues'])
+    unique={}
+    for it in issues:unique.setdefault((it['code'],it['title'],it['message']),it)
+    issues=list(unique.values())
+    if not include_personal_details:
+        personal={}
+        for row in filings:
+            if row['tax_type']=='iit':
+                row['income_comparison']=None
+                row['issues']=[dict(code=it['code'],level=it['level'],message='个人所得资料需在具备税务权限的税务管理中核对') for it in row['issues']]
+        issues=[{**it,'message':'个人所得资料需在具备税务权限的税务管理中核对','amount':0,'related':[]} if it['code'].startswith('iit_') else it for it in issues]
     return {
+        "personal_income": personal,
         "as_of": as_of.isoformat(),
         "tax_payable_total": float(sum((r["balance_decimal"] for r in sub_rows), ZERO)),
         "tax_payable_subaccounts": [
@@ -159,6 +197,9 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
             "code": "filing_comparison_unavailable", "level": "info",
             "message": "尚不能与本企业账务自动比较：请补齐有效所属期起止日期，并核对税种和纳税人类型。",
         })
+    elif filing.tax_type=='stamp' and any(f.status=='paid' for f in group) and account_balance==ZERO and group_amount!=ZERO:
+        comparison_status='unavailable'
+        filing_issues.append(dict(code='stamp_paid_basis_unconfirmed',level='warning',message='已缴印花税可能按合同书立日填所属期、跨期缴纳或直接费用化；本期间没有对应2221计提证据，不能把零发生额直接当作已缴税款差异。请核合同税源、实际完税及关联税费/银行凭证'))
     elif abs(account_balance - group_amount) >= Decimal("0.01"):
         comparison_status = "mismatch"
         filing_issues.append({

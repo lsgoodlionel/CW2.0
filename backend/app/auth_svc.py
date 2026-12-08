@@ -119,6 +119,9 @@ _PREFIX_MODULE = [
 
 def classify_perm(method: str, path: str) -> tuple[str, str] | None:
     """返回 (module, action);无法归类返回 None(仅需登录)。"""
+    # 此接口仅对请求给定事实做只读数学预览，不创建申报或读取额外人员资料。
+    if method == "POST" and path == "/api/tax/personal-income/preview":
+        return "tax", "view"
     # 审批流程域细分:流程定义=流程设计(workflow);实例/待办=审批中心(approval)
     if path.startswith("/api/workflow"):
         # 元数据与就绪自检供多页面读取,仅需登录

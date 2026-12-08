@@ -52,6 +52,7 @@ export default function Dashboard() {
   const lab = data.period.label
   const taxIssues = data.tax_audit?.issues || []
   const taxIssueCount = taxIssues.length
+  const taxWarningCount = taxIssues.filter(issue => issue.level !== 'info').length
 
   // 紧凑 KPI 卡
   const Kpi = ({ span = 3, title, value, prefix, suffix = '元', color, precision = 2, onClick }: {
@@ -114,13 +115,13 @@ export default function Dashboard() {
       {data.tax_audit && (
         <Alert
           style={{ marginTop: 12, paddingTop: 6, paddingBottom: 6, alignItems: 'center' }}
-          type={taxIssueCount === 0 ? 'success' : taxIssues.some((i) => i.level === 'error') ? 'error' : 'warning'}
+          type={taxIssueCount === 0 ? 'success' : taxIssues.some((i) => i.level === 'error') ? 'error' : taxWarningCount ? 'warning' : 'info'}
           showIcon
           message={
             <Space size={8} wrap>
               <span>税务联动审查</span>
-              <Tag color={taxIssueCount === 0 ? 'success' : 'warning'} style={{ marginInlineEnd: 0 }}>
-                {taxIssueCount === 0 ? '暂未发现异常' : `发现 ${taxIssueCount} 项提示`}
+              <Tag color={taxIssueCount === 0 ? 'success' : taxWarningCount ? 'warning' : 'blue'} style={{ marginInlineEnd: 0 }}>
+                {taxIssueCount === 0 ? '暂未发现异常' : `${taxWarningCount} 项需核验，${taxIssueCount - taxWarningCount} 项状态提示`}
               </Tag>
               {data.tax_audit.tax_payable_subaccounts.length > 0 && (
                 <span style={{ color: '#666' }}>
@@ -134,8 +135,8 @@ export default function Dashboard() {
               <div style={{ marginTop: 4 }}>税务凭证、应交税费明细与申报记录暂未发现异常。</div>
             ) : (
               <div style={{ marginTop: 4 }}>
-                {taxIssues.slice(0, 3).map((i) => (
-                  <div key={`${i.code}-${i.title}`}>{i.title}: {i.message}</div>
+                {[...taxIssues].sort((a, b) => Number(a.level === 'info') - Number(b.level === 'info')).slice(0, 3).map((i, index) => (
+                  <div key={`${i.code}-${i.title}-${index}`}>{i.title}: {i.message}</div>
                 ))}
                 <a onClick={() => navigate('/tax')}>前往税务管理查看明细</a>
               </div>

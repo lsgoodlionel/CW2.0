@@ -256,6 +256,7 @@ class TaxPayableSubaccountOut(BaseModel):
 
 
 class TaxFilingAuditOut(BaseModel):
+    income_comparison: dict | None = None
     tax_item: str = ""
     unclassified_credit: float = 0
     other_tax_item_credits: dict[str, float] = {}
@@ -277,6 +278,7 @@ class TaxFilingAuditOut(BaseModel):
 
 
 class TaxAuditOut(BaseModel):
+    personal_income: dict = {}
     as_of: str
     tax_payable_total: float
     tax_payable_subaccounts: list[TaxPayableSubaccountOut]

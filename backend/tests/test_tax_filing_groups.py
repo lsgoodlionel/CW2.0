@@ -144,3 +144,18 @@ def test_legacy_service_label_is_not_invented_as_statutory_tax_item(db):
     assert rows[a.id]['comparison_status']=='matched' and rows[a.id]['account_balance']==1.52
     assert rows[a.id]['other_tax_item_credits']=={'历史服务合同（税目待核）':6.0}
     assert rows[old.id]['comparison_status']=='unavailable'
+
+def test_paid_stamp_on_contract_date_without_period_accrual_is_evidence_review_not_false_zero_mismatch(db):
+    session,_,_=db
+    f=filing(session,'3',status='paid',paid_amount=Decimal('3'),note='车辆租赁合同',period_start=date(2026,7,15),period_end=date(2026,7,15))
+    row=next(r for r in tax_reconcile.audit(session)['filings'] if r['filing_id']==f.id)
+    assert row['comparison_status']=='unavailable'
+    assert any(i['code']=='stamp_paid_basis_unconfirmed' for i in row['issues'])
+    assert not any(i['code']=='filing_amount_mismatch' for i in row['issues'])
+
+
+def test_paid_status_and_zero_recorded_payment_is_not_silently_consistent(db):
+    session,_,_=db;f=filing(session,'1.52',status='paid',paid_amount=Decimal('0'))
+    row=next(r for r in tax_reconcile.audit(session)['filings'] if r['filing_id']==f.id)
+    assert row['comparison_status']=='review'
+    assert any(i['code']=='filing_paid_state_amount' for i in row['issues'])

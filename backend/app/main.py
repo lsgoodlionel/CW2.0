@@ -113,3 +113,7 @@ app.include_router(diag.router)
 app.include_router(intake_router.router)
 app.include_router(llm_settings.router)
 app.include_router(financial_rules.router)
+
+# 个人支付个税联审：只读预览，不自动代报。
+from .routers.tax_personal_income import router as tax_personal_income_router
+app.include_router(tax_personal_income_router)

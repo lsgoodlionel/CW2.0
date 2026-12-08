@@ -440,7 +440,7 @@ def dashboard(
         "trend": _monthly_trend(db, months=6),
         "ops": ops,
         "finance": finance,
-        "tax_audit": tax_reconcile.audit(db, end),
+        "tax_audit": tax_reconcile.audit(db, end, include_personal_details=False),
     }
 
 

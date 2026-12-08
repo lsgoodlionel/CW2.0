@@ -11,6 +11,7 @@ import dayjs from 'dayjs'
 import { http, Attachment, formatYuan, withToken } from '../api'
 import AttachmentEditor from '../components/AttachmentEditor'
 import AttachmentPreview from '../components/AttachmentPreview'
+import PersonalIncomeReview, {type PersonalIncomeDraft} from '../components/PersonalIncomeReview'
 
 interface TaxFiling {
   id: number; tax_item: string; tax_type: string; taxpayer_type: string; period: string
@@ -27,6 +28,7 @@ interface TaxFilingAudit {
   tax_amount: number; paid_amount: number; expected_sub_account: string | null
   comparison_status: string; group_tax_amount: number; group_filing_ids: number[]; comparison_basis: string
   account_balance: number | null; current_balance: number
+  income_comparison?: {expected_income?: number | null; expected_tax?: number | null; formula?: string; scope?: string}
   issues: { code: string; level: string; message: string }[]
 }
 interface TaxAudit {
@@ -35,7 +37,7 @@ interface TaxAudit {
   issues: TaxAuditIssue[]
   filings: TaxFilingAudit[]
 }
-interface Meta { stamp_items?: string[]; tax_type: Record<string, string>; taxpayer_type: Record<string, string>; status: Record<string, string>; approval_enabled?: boolean }
+interface Meta { stamp_items?: string[]; iit_items?: string[]; tax_type: Record<string, string>; taxpayer_type: Record<string, string>; status: Record<string, string>; approval_enabled?: boolean }
 interface CitRow extends AnnualEvidence { line_no: string; label: string; amount: number; level: number; category?: string }
 interface A104Row { line_no: string; label: string; sell: number; admin: number; fin: number }
 interface A105Row extends OverrideRow {
@@ -111,13 +113,16 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
   const [attView, setAttView] = useState<TaxFiling | null>(null)   // 查看某记录附件列表
   const [previewing, setPreviewing] = useState<Attachment | null>(null)
   const [audit, setAudit] = useState<TaxAudit | null>(null)
+  const [auditError, setAuditError] = useState('')
+  const [personalRevision, setPersonalRevision] = useState(0)
   const [form] = Form.useForm()
   const selectedTaxType = Form.useWatch('tax_type', form)
 
   const load = useCallback(() => {
     setLoading(true)
     http.get<TaxFiling[]>('/tax/filings').then((r) => setRows(r.data)).finally(() => setLoading(false))
-    http.get<TaxAudit>('/tax/audit').then((r) => setAudit(r.data))
+    setAuditError('')
+    http.get<TaxAudit>('/tax/audit').then((r) => setAudit(r.data)).catch(() => {setAudit(null); setAuditError('联动审查暂未加载成功，请刷新页面重试；当前不能视为核对通过。')})
   }, [])
   useEffect(() => { load() }, [load, revision])
 
@@ -139,8 +144,15 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
       paid_amount: 0, status: 'pending', note: f.note,
     })
   }
+  const bringIncomeDraft = (candidate: PersonalIncomeDraft) => {
+    openEdit(null)
+    form.setFieldsValue({...candidate, tax_type: 'iit', taxpayer_type: 'individual', status: 'pending',
+      tax_basis: Number(candidate.tax_basis), tax_amount: Number(candidate.tax_amount), paid_amount: 0,
+      period_start: D(candidate.period_start), period_end: D(candidate.period_end), filed_date: undefined})
+    message.info('已带入未保存申报，请核对个人、所得项目、收入与所属期后再保存。')
+  }
   const _payload = (v: Record<string, unknown>) => ({
-    ...v, tax_item: v.tax_type === 'stamp' ? v.tax_item || '' : '',
+    ...v, tax_item: v.tax_type === 'stamp' || v.tax_type === 'iit' ? v.tax_item || '' : '',
     period_start: v.period_start ? (v.period_start as dayjs.Dayjs).format('YYYY-MM-DD') : null,
     period_end: v.period_end ? (v.period_end as dayjs.Dayjs).format('YYYY-MM-DD') : null,
     filed_date: v.filed_date ? (v.filed_date as dayjs.Dayjs).format('YYYY-MM-DD') : null,
@@ -151,7 +163,7 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     try {
       const v = await form.validateFields()
       const r = await http.post<TaxFiling>('/tax/filings', _payload(v))
-      setDraftId(r.data.id); load(); return r.data.id
+      setDraftId(r.data.id); load(); setPersonalRevision(value => value + 1); return r.data.id
     } catch { return null }
   }
   const save = async () => {
@@ -159,18 +171,18 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     const id = editing?.id ?? draftId
     if (id) await http.put(`/tax/filings/${id}`, _payload(v))
     else await http.post('/tax/filings', _payload(v))
-    message.success('已保存'); setOpen(false); load()
+    message.success('已保存'); setOpen(false); load(); setPersonalRevision(value => value + 1)
   }
-  const remove = (id: number) => http.delete(`/tax/filings/${id}`).then(() => { message.success('已删除'); load() })
+  const remove = (id: number) => http.delete(`/tax/filings/${id}`).then(() => { message.success('已删除'); load(); setPersonalRevision(value => value + 1) })
   const submitApproval = (id: number) =>
-    http.post(`/tax/filings/${id}/submit`).then(() => { message.success('已提交审批'); load() })
+    http.post(`/tax/filings/${id}/submit`).then(() => { message.success('已提交审批'); load(); setPersonalRevision(value => value + 1) })
       .catch((e) => message.error(e?.response?.data?.detail || '提交失败'))
 
   const columns = [
     { title: '税种', dataIndex: 'tax_type', width: 120, render: (v: string) => <Tag color="blue">{meta.tax_type[v] || v}</Tag> },
     { title: '纳税人', dataIndex: 'taxpayer_type', width: 100, render: (v: string) => meta.taxpayer_type[v] || v },
     { title: '所属期', dataIndex: 'period', width: 190, render: (value:string,r:TaxFiling)=><div>{value}<div style={{fontSize:11,color:'#666'}}>{r.period_start || '起日待填'} 至 {r.period_end || '止日待填'}</div>{r.tax_item && <Tag>{r.tax_item}</Tag>}</div> },
-    { title: '计税依据', dataIndex: 'tax_basis', width: 120, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
+    { title: '计税依据／收入', dataIndex: 'tax_basis', width: 130, align: 'right' as const, render: (value: number | string, row: TaxFiling) => <Tooltip title={row.tax_type === 'iit' ? '本系统个税记录用于核对申报收入额，不是扣除后的应纳税所得额；旧记录口径请以回执复核。' : '申报记录的计税依据'}>{formatYuan(value)}</Tooltip> },
     { title: '应纳税额', dataIndex: 'tax_amount', width: 120, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
     { title: '已缴', dataIndex: 'paid_amount', width: 110, align: 'right' as const, render: (v: number | string) => formatYuan(v) },
     { title: '申报日期', dataIndex: 'filed_date', width: 110, render: (v: string) => v || '-' },
@@ -181,8 +193,11 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     { title: '联动审查', width: 120, render: (_: unknown, r: TaxFiling) => {
       const a = audit?.filings.find((x) => x.filing_id === r.id)
       if (!a) return '-'
-      const detail = <div><div>{a.tax_item && `本次核对税目：${a.tax_item}。`}{a.comparison_basis}</div><div>本期间其他税目或历史分类：{Object.entries(a.other_tax_item_credits || {}).map(([key,value])=>`${key} ${formatYuan(value)}`).join('；') || '无'}；未明确税目：{formatYuan(a.unclassified_credit || 0)}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids.length} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div>{a.issues.map(i=><div key={i.code}>{i.message}</div>)}</div>
-      return <Tooltip title={detail}><Tag color={a.comparison_status === 'mismatch' ? 'warning' : a.comparison_status === 'matched' ? 'success' : 'default'}>{a.issues.some(i=>i.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'matched' ? '期间合计一致' : a.comparison_status === 'mismatch' ? '期间合计差异' : '待核验'}</Tag></Tooltip>
+      const detail = <div><div>{a.tax_item && `本次核对项目：${a.tax_item}。`}{a.comparison_basis}</div>
+        {r.tax_type === 'iit' ? <div>申报收入 {formatYuan(r.tax_basis)}；识别收入 {a.income_comparison?.expected_income == null ? '待核实' : formatYuan(a.income_comparison.expected_income)}；申报税额 {formatYuan(a.tax_amount)}；标准测算 {a.income_comparison?.expected_tax == null ? '待核实' : formatYuan(a.income_comparison.expected_tax)}。{a.income_comparison?.formula}</div> : <><div>本期间其他税目或历史分类：{Object.entries(a.other_tax_item_credits || {}).map(([key,value])=>`${key} ${formatYuan(value)}`).join('；') || '无'}；未明确税目：{formatYuan(a.unclassified_credit || 0)}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids?.length || 0} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div></>}
+        {a.issues.map((issue, index)=><div key={`${issue.code}-${index}`}>{issue.message}</div>)}</div>
+      const label = a.issues.some(issue => issue.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'review' ? '需复核依据' : a.comparison_status === 'matched' ? r.tax_type === 'iit' ? '账内收入／税额一致' : '期间合计一致' : a.comparison_status === 'mismatch' ? '存在核对差异' : '待核验'
+      return <Tooltip title={detail}><Tag color={a.comparison_status === 'mismatch' || a.comparison_status === 'review' ? 'warning' : a.comparison_status === 'matched' ? 'success' : 'default'}>{label}</Tag></Tooltip>
     } },
     { title: '备注', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },
     { title: '附件', dataIndex: 'attachments', width: 70, align: 'center' as const,
@@ -212,16 +227,19 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
           options={[{ value: 'all', label: '全部申报状态' },
             ...Object.entries(meta.status).map(([value, label]) => ({ value, label }))]} />
       </Space>
+      <PersonalIncomeReview revision={revision + personalRevision} onDraft={bringIncomeDraft}/>
+      {auditError && <Alert showIcon type="warning" message={auditError} style={{marginBottom: 12}}/>}
       {audit && (
         <Card size="small" title="税务凭证 / 报表 / 申报联动审查" style={{ marginBottom: 12 }}>
           {audit.issues.length === 0 ? (
             <Alert type="success" showIcon message="暂未发现应交税费明细串户或申报记录联动异常" />
           ) : (
-            <Alert type={audit.issues.some((i) => i.level === 'error') ? 'error' : 'warning'} showIcon
-              message={`发现 ${audit.issues.length} 项联动提示`}
-              description={audit.issues.slice(0, 5).map((i) => (
-                <div key={`${i.code}-${i.title}`}>{i.title}: {i.message}</div>
-              ))} />
+            <>
+              <Alert type={audit.issues.some(issue => issue.level === 'error') ? 'error' : audit.issues.some(issue => issue.level === 'warning') ? 'warning' : 'info'} showIcon
+                message={`${audit.issues.filter(issue => issue.level !== 'info').length} 项需核验，${audit.issues.filter(issue => issue.level === 'info').length} 项状态／说明提示`}
+                description="待申报等状态提示与金额差异分别列示；账内一致也不等于已完成正式申报。"/>
+              <Collapse ghost items={[{key: 'all-tax-issues', label: `查看全部 ${audit.issues.length} 项联动提示及处理依据`, children: <Space direction="vertical" style={{width: '100%'}}>{audit.issues.map((issue, index) => <div key={`${issue.code}-${issue.title}-${index}`}><Tag color={issue.level === 'error' ? 'error' : issue.level === 'warning' ? 'warning' : 'blue'}>{issue.level === 'error' ? '差异' : issue.level === 'warning' ? '需核实' : '说明'}</Tag><b>{issue.title}：</b>{issue.message}</div>)}</Space>}]} />
+            </>
           )}
           <Table rowKey="sub_account" size="small" pagination={false} style={{ marginTop: 8 }}
             dataSource={audit.tax_payable_subaccounts}
@@ -243,10 +261,13 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
         <Form form={form} layout="vertical">
           <Space wrap>
             <Form.Item name="tax_type" label="税种" rules={[{ required: true }]}>
-              <Select style={{ width: 150 }} options={opts(meta.tax_type)} />
+              <Select style={{ width: 150 }} options={opts(meta.tax_type)} onChange={() => form.setFieldValue('tax_item', '')} />
             </Form.Item>
             {selectedTaxType === 'stamp' && <Form.Item name="tax_item" label="印花税税目" extra="按应税凭证及申报回执选择；未知可留空">
               <Select allowClear style={{width:180}} options={(meta.stamp_items || []).map(value=>({value,label:value}))}/>
+            </Form.Item>}
+            {selectedTaxType === 'iit' && <Form.Item name="tax_item" label="个税所得项目" extra="按实际收入性质选择；员工身份不代表所有付款都属于工资">
+              <Select allowClear style={{width:180}} options={(meta.iit_items || []).map(value=>({value,label:value}))}/>
             </Form.Item>}
             <Form.Item name="taxpayer_type" label="纳税人类型">
               <Select style={{ width: 140 }} options={opts(meta.taxpayer_type)} />
@@ -264,7 +285,7 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
             </Form.Item>
           </Space>
           <Space wrap>
-            <Form.Item name="tax_basis" label="计税依据(元)"><InputNumber min={0} precision={2} style={{ width: 160 }} /></Form.Item>
+            <Form.Item name="tax_basis" label={selectedTaxType === 'iit' ? '申报收入额(元)' : '计税依据(元)'} extra={selectedTaxType === 'iit' ? '不是扣除费用后的应纳税所得额；税额为零时，实际收入也应如实填写。' : undefined}><InputNumber min={0} precision={2} style={{ width: 160 }} /></Form.Item>
             <Form.Item name="tax_amount" label="应纳税额(元)"><InputNumber precision={2} style={{ width: 160 }} /></Form.Item>
             <Form.Item name="paid_amount" label="已缴税额(元)"><InputNumber precision={2} style={{ width: 160 }} /></Form.Item>
           </Space>
