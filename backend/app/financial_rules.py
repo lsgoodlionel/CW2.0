@@ -254,6 +254,10 @@ def export_legal_library(format: Literal['json', 'csv'] = 'json'):
         output = StringIO()
         writer = csv.writer(output)
         standard_labels = {'small': '小企业会计准则', 'enterprise': '企业会计准则', 'common': '通用（含税务）'}
+        def archive_label(doc):
+            if doc['archive']:
+                return doc['archive']['kind']
+            return '技术标识，无需法规原文' if doc.get('archive_resolution') else '待留存'
         writer.writerow(['目录版本', '层级', '机关', '文件', '准则范围', '地域', '文件状态', '官方地址',
                          '算法/规则', '具体条文', '系统使用方法', '边界及待核事项', '实现模块', '原文留存', 'PDF SHA-256'])
         for doc in data['documents']:
@@ -262,7 +266,7 @@ def export_legal_library(format: Literal['json', 'csv'] = 'json'):
                        '/'.join(standard_labels[s] for s in doc['standards']), doc['jurisdiction'], doc['status'], doc['url'],
                        usage.get('title', doc['trace_status']), usage.get('clause', '待逐条核验'),
                        usage.get('method', ''), usage.get('boundary', doc['verification']),
-                       '/'.join(usage.get('paths', [])), (doc['archive'] or {}).get('kind', '待留存'),
+                       '/'.join(usage.get('paths', [])), archive_label(doc),
                        (doc['archive'] or {}).get('sha256', '')]
                 writer.writerow(["'"+str(v) if str(v).startswith(('=', '+', '-', '@')) else v for v in row])
         by_id = {d['id']: d for d in data['documents']}
@@ -273,7 +277,7 @@ def export_legal_library(format: Literal['json', 'csv'] = 'json'):
                        standard_labels[preset['standard']], doc['jurisdiction'], doc['status'], doc['url'],
                        preset['name']+' ('+preset['code']+')', ref['label']+(f" 第{ref['page']}页" if ref['page'] else ''),
                        preset['rationale'], preset['required_evidence']+' '+preset['boundary'],
-                       'seed_financial_rules.py', (doc['archive'] or {}).get('kind', '待留存'),
+                       'seed_financial_rules.py', archive_label(doc),
                        (doc['archive'] or {}).get('sha256', '')]
                 writer.writerow(["'"+str(v) if str(v).startswith(('=', '+', '-', '@')) else v for v in row])
         return Response(('\ufeff'+output.getvalue()).encode('utf-8'), media_type='text/csv; charset=utf-8',

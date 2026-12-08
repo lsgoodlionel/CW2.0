@@ -1,0 +1,3 @@
+# Preserve archived original documents byte-for-byte; PDF structure is not source text.
+*.pdf binary
+*.zip binary

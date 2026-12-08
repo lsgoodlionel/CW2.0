@@ -200,7 +200,7 @@ export default function FinancialRules() {
       ...(advanced ? [{ key: 'editor', label: '例外规则调整' }, { key: 'feedback', label: '模型反馈' }, { key: 'migration', label: '科目迁移对照' }] : []),
       ...(activeTab === 'reader' ? [{key:'reader',label:'原文预览'}] : []),
     ]} />
-    {activeTab === 'references' ? <LegalLibrary selected={param('law')} select={id=>update({law:id},true)} companyStandard={pack?.standard}/> : activeTab === 'reader' ? <>
+    {activeTab === 'references' ? <LegalLibrary selected={param('law')} select={(id,view='usages',page=1)=>update({law:id,lawtab:view,lawpage:String(page)},true)} view={param('lawtab')} page={Math.max(1,parseInt(param('lawpage'),10)||1)} companyStandard={pack?.standard}/> : activeTab === 'reader' ? <>
       <Space wrap><Button onClick={() => setActiveTab(tabs.includes(param('from')) ? param('from') : 'references')}>返回来源页</Button><Button onClick={()=>update({tab:'references',law:param('doc')})}>查看该法规的条文与算法映射</Button>
         {currentReference && <a href={currentReference.pdf_url} download>下载 PDF</a>}</Space>
       {!currentReference && references.length > 0 && <Alert type="warning" message="目录中没有这份文件，请返回重新选择" />}

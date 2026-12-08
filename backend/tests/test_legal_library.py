@@ -109,9 +109,50 @@ def test_routes_are_authenticated_readonly_and_export_the_same_manifest():
         csv = client.get('/api/financial-rules/legal-library/export?format=csv')
         assert csv.status_code == 200 and csv.content.startswith(b'\xef\xbb\xbf')
         assert '具体条文' in csv.text and '个人所得税' in csv.text
+        assert '技术标识，无需法规原文' in csv.text
         assert client.get('/api/financial-rules/legal-library/export?format=html').status_code == 422
         assert client.post('/api/financial-rules/legal-library').status_code == 405
     # Callers cannot modify the frozen catalogue for another request.
     data = library()
     data['documents'].clear()
     assert library()['documents']
+
+
+def test_original_36_archive_gaps_and_27_citation_gaps_are_resolved_honestly():
+    data = library()
+    assert data['summary']['pending_archive'] == 0
+    assert data['summary']['pending_clauses'] == 0
+    assert data['summary']['archived'] == 124
+    assert data['summary']['non_document_sources'] == 1
+    review = data['completion_review']
+    assert review['original_pending_archive'] == 36 and review['original_pending_mapping'] == 27
+    assert len(set(review['reviewed_document_ids'])) == 27
+    docs = {d['id']: d for d in data['documents']}
+    for ident in review['reviewed_document_ids']:
+        assert docs[ident]['usages'] and docs[ident]['source_review']['checked_on'] == '2026-12-08'
+    technical = docs['law_639476a62e2b']
+    assert technical['archive'] is None  # A namespace URI is not a missing law and must not get a fake PDF.
+    resolution = technical['archive_resolution']
+    assert resolution['state'] == 'technical_identifier' and resolution['related_document_ids']
+    import zipfile
+    from xml.etree.ElementTree import fromstring
+    for asset in resolution['source_assets']:
+        path = ROOT/'frontend/public'/asset['file_url'].lstrip('/')
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == asset['sha256']
+        with zipfile.ZipFile(path) as archive:
+            for xsd in asset['xsd_evidence']:
+                raw = archive.read(xsd['path'])
+                assert hashlib.sha256(raw).hexdigest() == xsd['sha256']
+                assert fromstring(raw).get('targetNamespace') == xsd['target_namespace']
+    assert docs['law_92cae4a2f225']['effective_until'] == '2025-12-31'
+    assert '2027' in docs['law_4522155a254b']['status']
+
+
+def test_template_controls_have_specific_source_pages_and_lease_or_pit_boundaries():
+    data = library()
+    for preset in data['presets']:
+        assert any(r['document_id'] == 'accounting_software' and r['page'] == 5 for r in preset['references'])
+        if preset['standard'] == 'enterprise' and '租赁' in preset['signal']:
+            assert any(r['document_id'] == 'law_6e7690eee1f4' for r in preset['references'])
+        if preset['signal'] in ('车辆租赁', '服务器租赁'):
+            assert any(r['document_id'] == 'law_a52736f1aabe' for r in preset['references'])
