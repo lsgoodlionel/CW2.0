@@ -3,7 +3,7 @@
 - 全部端点要求 request.state.user.is_super_admin,否则 403。
 - 租户与成员关系(Tenant/TenantMembership/User)均非 TenantMixin,不受租户 SELECT 过滤,
   故超管在此可跨租户操作;新建租户后调用 tenant_provision 预置基础数据。
-- 说明:企业信息(CompanyInfo)当前为 id=1 单例,未随租户开通预置,属已知遗留待后续重构。
+- 企业信息由 provision_tenant 按租户初始化；主键不作为租户归属依据。
 """
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel

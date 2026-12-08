@@ -44,7 +44,7 @@ def init_db() -> None:
 
 
 def _seed_tenant(db) -> None:
-    """确保默认租户(id=1)存在且为长期有效;私有化模式与存量数据均归属该租户。"""
+    """缺失时创建长期有效默认租户；已有租户配置保持不变。"""
     default = db.get(models.Tenant, 1)
     if default is None:
         company = db.get(models.CompanyInfo, 1)
@@ -53,17 +53,24 @@ def _seed_tenant(db) -> None:
             id=1, name=name, code="default", is_active=True,
             plan="enterprise", status="active", expires_at="", max_users=0))
         db.commit()
-    elif default.status != "active":
-        # 存量默认租户经迁移得到 trial 默认值,回填为长期有效企业版(不受到期/配额限制)
-        default.plan = "enterprise"
-        default.status = "active"
-        default.expires_at = ""
-        default.max_users = 0
+    # 已存在的试用/停用/到期及套餐、期限属于平台配置，重启不得重置。
+    if db.get_bind().dialect.name == 'postgresql':
+        # 显式插入默认id=1不会推进PostgreSQL序列；仅落后时推进，绝不回退已用序列。
+        db.execute(text("""SELECT setval(pg_get_serial_sequence('tenants','id'),
+            (SELECT MAX(id) FROM tenants), true)
+            WHERE COALESCE(pg_sequence_last_value(pg_get_serial_sequence('tenants','id')::regclass),0)
+                < (SELECT MAX(id) FROM tenants)"""))
         db.commit()
 
 
 def _seed_membership(db) -> None:
-    """为所有用户补齐与默认租户的成员关系(超管为租户管理员)。幂等。"""
+    """仅在旧单租户尚无成员记录时迁移；SaaS 已启用后不自动扩大成员范围。"""
+    from .config import is_saas
+    if is_saas() and (
+        db.scalar(select(models.TenantMembership.id).limit(1)) is not None
+        or db.scalar(select(models.Tenant.id).where(models.Tenant.id != 1).limit(1)) is not None
+    ):
+        return
     existing = {uid for (uid,) in db.execute(
         select(models.TenantMembership.user_id).where(
             models.TenantMembership.tenant_id == 1)).all()}
