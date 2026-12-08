@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """同步发布版本；prepare在成功CI之后自动递增，stamp写入不可混淆的构建身份。"""
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
 import subprocess
-from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_RE = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)')
@@ -98,7 +97,8 @@ def main():
     parser.add_argument('action', choices=['check', 'sync', 'prepare', 'stamp'])
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--version')
-    parser.add_argument('--date', default=datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat())
+    # 发布日按北京时间；Windows构建机不要求额外安装IANA tzdata。
+    parser.add_argument('--date', default=datetime.now(timezone(timedelta(hours=8))).date().isoformat())
     parser.add_argument('--commit')
     parser.add_argument('--github-output', type=Path)
     args = parser.parse_args(); root = args.root.resolve()
