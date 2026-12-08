@@ -3,6 +3,9 @@
 # frontend/package-lock.json、packaging/version_win.txt。
 # 传入标签(如 v1.0.9)时,另校验标签与 VERSION 一致。用法:scripts/check-version.sh [tag]
 set -euo pipefail
+# Windows默认CP1252无法输出中文检查结果；固定脚本及子进程的编码。
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
 cd "$(dirname "$0")/.."
 
 # 读取文件中第一处匹配(先去掉 CR,兼容 Windows 检出的 CRLF)

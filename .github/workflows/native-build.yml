@@ -16,6 +16,9 @@ permissions:
 
 jobs:
   build:
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
     strategy:
       fail-fast: false
       matrix:
@@ -88,3 +91,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: gh release upload "$RELEASE_TAG" "out/${{ matrix.artifact }}" -R "$GITHUB_REPOSITORY" --clobber
+
+  report-result:
+    name: 同步安装包验收状态到Release
+    needs: build
+    if: always() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 明确记录完整通过或失败，不把部分资产当全部完成
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/native-notes.md"
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          path=Path(os.environ['RUNNER_TEMP'])/'native-notes.md'
+          body=path.read_text(encoding='utf-8')
+          state='Windows、macOS、Linux安装包均完成实际版本/提交/日期校验并上传。' if os.environ['BUILD_RESULT']=='success' else '安装包尚未全部通过；请查看失败/取消的平台，不能把已有部分资产当完整交付。'
+          block='<!-- CW_NATIVE_STATUS -->\n'+state+'\n[安装包验收任务]('+os.environ['RUN_URL']+')\n<!-- /CW_NATIVE_STATUS -->'
+          pattern=r'<!-- CW_NATIVE_STATUS -->.*?<!-- /CW_NATIVE_STATUS -->'
+          body=re.sub(pattern,lambda _:block,body,flags=re.S) if re.search(pattern,body,flags=re.S) else body+'\n\n'+block
+          path.write_text(body,encoding='utf-8')
+          PY
+          gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/native-notes.md"

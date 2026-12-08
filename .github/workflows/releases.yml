@@ -101,6 +101,10 @@ jobs:
           - Docker 镜像：\`ghcr.io/${REPO%%/*}/cw2-backend:sha-${SOURCE_SHA:0:7}\`、\`ghcr.io/${REPO%%/*}/cw2-frontend:sha-${SOURCE_SHA:0:7}\`。
           - 安装与升级：按 [README](https://github.com/$REPO/blob/$SOURCE_SHA/README.md#升级) 核对部署目录、备份及配置。
           - 当前仍有需要财务口径和真实票样验收的功能；此标签为预发布，不能代替生产验收。
+
+          <!-- CW_NATIVE_STATUS -->
+          三平台安装包正在构建和逐包校验；资产只在对应平台通过后上传，不能仅据Release存在认定安装包齐全。
+          <!-- /CW_NATIVE_STATUS -->
           EOF
           gh release create "$tag" -R "$REPO" --target "$SOURCE_SHA" \
             --title "$tag · CW2.0 预发布" --prerelease --generate-notes --notes-file release-notes.md

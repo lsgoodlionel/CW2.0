@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -85,3 +86,9 @@ def test_native_metadata_command_does_not_initialize_database_or_user_directory(
     monkeypatch.setattr(standalone,'_data_dir',lambda:pytest.fail('metadata command must not create user data'))
     standalone.main()
     assert json.loads(target.read_text())['version']==version.APP_VERSION
+
+
+def test_version_check_overrides_legacy_windows_stdout_encoding():
+    output=subprocess.check_output(['bash',str(ROOT/'scripts/check-version.sh')],cwd=ROOT,
+        env={**os.environ,'PYTHONIOENCODING':'cp1252','PYTHONUTF8':'0'},text=True,encoding='utf-8')
+    assert '版本号一致' in output and '标记一致' in output
