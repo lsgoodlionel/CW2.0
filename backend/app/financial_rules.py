@@ -258,6 +258,10 @@ def export_legal_library(format: Literal['json', 'csv'] = 'json'):
             if doc['archive']:
                 return doc['archive']['kind']
             return '技术标识，无需法规原文' if doc.get('archive_resolution') else '待留存'
+        def usage_method(usage):
+            return usage.get('method', '') + ''.join(
+                f"\n{t['path']}：输入 {t['inputs']}；步骤 {t['decision']}；输出 {t['outputs']}；入口 {t['screen']}。"
+                for t in usage.get('implementation_trace', []))
         writer.writerow(['目录版本', '层级', '机关', '文件', '准则范围', '地域', '文件状态', '官方地址',
                          '算法/规则', '具体条文', '系统使用方法', '边界及待核事项', '实现模块', '原文留存', 'PDF SHA-256'])
         for doc in data['documents']:
@@ -265,7 +269,7 @@ def export_legal_library(format: Literal['json', 'csv'] = 'json'):
                 row = [data['version'], doc['level'], doc['authority'], doc['title'],
                        '/'.join(standard_labels[s] for s in doc['standards']), doc['jurisdiction'], doc['status'], doc['url'],
                        usage.get('title', doc['trace_status']), usage.get('clause', '待逐条核验'),
-                       usage.get('method', ''), usage.get('boundary', doc['verification']),
+                       usage_method(usage), usage.get('boundary', doc['verification']),
                        '/'.join(usage.get('paths', [])), archive_label(doc),
                        (doc['archive'] or {}).get('sha256', '')]
                 writer.writerow(["'"+str(v) if str(v).startswith(('=', '+', '-', '@')) else v for v in row])

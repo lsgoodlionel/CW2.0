@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from . import personal_income_tax as iit
+from . import stamp_contract_review
 from .stamp_items import filing_item, infer_stamp_item, STAMP_ITEMS
 
 ZERO = Decimal("0")
@@ -79,17 +80,30 @@ def audit(db: Session, as_of: date | None = None, *, include_personal_details: b
         if not covered:
             issues.extend(dict(code=it['code'],level=it['level'],title='个人所得税 '+group['period'],message=group['person_name']+'：'+it['message'],amount=group['gross_income'],related=[v['voucher_no'] for v in group['source_vouchers']]) for it in group['issues'])
     unique={}
+    contract_stamp = stamp_contract_review.review(db, as_of)
+    for contract in contract_stamp['contracts']:
+        issues.extend(dict(code=it['code'], level=it['level'], title='合同印花税 '+contract['contract_no'],
+                           message=it['message'], amount=contract['estimated_tax'] or 0,
+                           related=[contract['contract_no']]) for it in contract['issues'])
+    for comparison in contract_stamp['filing_comparisons']:
+        if comparison['status'] != '候选合计一致':
+            issues.append(dict(code='stamp_contract_filing_comparison', level='warning',
+                               title='合同印花税 '+comparison['tax_item'],
+                               message=f"{comparison['period_start']}至{comparison['period_end']}：合同候选{comparison['expected_tax']}，申报合计{comparison['filed_tax']}，{comparison['status']}。{comparison['basis']}",
+                               amount=comparison['filed_tax'], related=[]))
     for it in issues:unique.setdefault((it['code'],it['title'],it['message']),it)
     issues=list(unique.values())
     if not include_personal_details:
         personal={}
+        contract_stamp={}
         for row in filings:
             if row['tax_type']=='iit':
                 row['income_comparison']=None
                 row['issues']=[dict(code=it['code'],level=it['level'],message='个人所得资料需在具备税务权限的税务管理中核对') for it in row['issues']]
-        issues=[{**it,'message':'个人所得资料需在具备税务权限的税务管理中核对','amount':0,'related':[]} if it['code'].startswith('iit_') else it for it in issues]
+        issues=[{**it,'title':'税务资料待核验','message':'个人所得或合同税源资料需在具备税务权限的税务管理中核对','amount':0,'related':[]} if it['code'].startswith(('iit_', 'stamp_contract_')) else it for it in issues]
     return {
         "personal_income": personal,
+        "contract_stamp": contract_stamp,
         "as_of": as_of.isoformat(),
         "tax_payable_total": float(sum((r["balance_decimal"] for r in sub_rows), ZERO)),
         "tax_payable_subaccounts": [

@@ -156,3 +156,22 @@ def test_template_controls_have_specific_source_pages_and_lease_or_pit_boundarie
             assert any(r['document_id'] == 'law_6e7690eee1f4' for r in preset['references'])
         if preset['signal'] in ('车辆租赁', '服务器租赁'):
             assert any(r['document_id'] == 'law_a52736f1aabe' for r in preset['references'])
+
+
+def test_topic_families_and_code_traces_are_explicit_without_invented_legal_hierarchy():
+    data = library()
+    docs = {d['id']: d for d in data['documents']}
+    assert docs['small_appendix']['organization']['family'] == docs['small_standard']['organization']['family']
+    assert any(r['document_id']=='small_standard' and '附录' in r['relationship'] for r in docs['small_appendix']['relations'])
+    assert docs['law_6db5276dc737']['authority'] == '全国人大及其常委会'
+    assert docs['law_2efd0269adbf']['authority'] == '国务院'
+    for d in data['documents']:
+        assert d['organization']['topic'] and d['organization']['family']
+        assert all(r['document_id'] in docs for r in d['relations'])
+    for u in data['usages']:
+        assert len(u['implementation_trace']) == len(u['paths'])
+        for t in u['implementation_trace']:
+            source = ROOT/'backend/app'/t['path']
+            assert t['sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
+            assert t['inputs'] and t['decision'] and t['outputs'] and t['screen']
+            assert all(f['line'] <= f['end_line'] for f in t['functions'])

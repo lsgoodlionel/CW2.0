@@ -24,7 +24,7 @@ type IncomeMonth = {
   filing_ids: number[]; missing_income_types?: string[]; base_due_date: string; issues: ReviewIssue[]
   has_wages: boolean; zero_wage_candidate: boolean; zero_wage_draft?: PersonalIncomeDraft | null; draft: PersonalIncomeDraft | null
 }
-type ReviewData = {
+export type ReviewData = {
   version: string; year: number; as_of: string; scope: string
   summary: {gross_income: number; estimated_tax: number | null; unresolved_count: number; wage_income: number; zero_wage_months: number}
   groups: IncomeGroup[]; payments?: IncomePayment[]; months: IncomeMonth[]
@@ -36,7 +36,7 @@ const Issues = ({issues}: {issues?: ReviewIssue[]}) => <Space direction="vertica
   {(issues || []).map((issue, index) => <div key={`${issue.code}-${index}`}><Tag color={issue.level === 'error' ? 'error' : issue.level === 'warning' ? 'warning' : 'blue'}>{issue.level === 'error' ? '差异' : issue.level === 'warning' ? '需核实' : '说明'}</Tag>{issue.message}</div>)}
 </Space>
 
-export default function PersonalIncomeReview({revision, onDraft}: {revision: number; onDraft: (draft: PersonalIncomeDraft) => void}) {
+export default function PersonalIncomeReview({revision, onDraft, initialData}: {revision: number; initialData?:ReviewData; onDraft: (draft: PersonalIncomeDraft) => void}) {
   const [year, setYear] = useState(dayjs().year())
   const [data, setData] = useState<ReviewData | null>(null)
   const [loading, setLoading] = useState(false)
@@ -47,6 +47,7 @@ export default function PersonalIncomeReview({revision, onDraft}: {revision: num
   const [incomeType, setIncomeType] = useState<string>()
   useEffect(() => {
     let current = true
+    if(initialData?.year === year && refresh === 0) {setData(initialData);setError('');setLoading(false);return}
     setLoading(true); setError(''); setData(null)
     http.get<ReviewData>('/tax/personal-income', {params: {year}}).then(response => {
       if (current) setData(response.data)
@@ -54,7 +55,7 @@ export default function PersonalIncomeReview({revision, onDraft}: {revision: num
       if (current) setError(e?.response?.data?.detail || '个人所得核对暂未加载成功，请刷新重试。')
     }).finally(() => {if (current) setLoading(false)})
     return () => {current = false}
-  }, [year, revision, refresh])
+  }, [year, revision, refresh, initialData])
   const groups = data?.groups || []
   const periods = useMemo(() => [...new Set([...groups.map(row => row.period), ...(data?.months || []).map(row => row.period)])].sort(), [groups, data?.months])
   const people = useMemo(() => [...new Map(groups.map(row => [row.person_key, row.person_name])).entries()], [groups])

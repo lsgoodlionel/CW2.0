@@ -279,6 +279,7 @@ class TaxFilingAuditOut(BaseModel):
 
 class TaxAuditOut(BaseModel):
     personal_income: dict = {}
+    contract_stamp: dict = {}
     as_of: str
     tax_payable_total: float
     tax_payable_subaccounts: list[TaxPayableSubaccountOut]

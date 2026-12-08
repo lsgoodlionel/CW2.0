@@ -4,11 +4,15 @@ STAMP_ITEMS = ('营业账簿','借款合同','融资租赁合同','买卖合同'
 LEGACY_SERVICE_ITEM = '历史服务合同（税目待核）'
 ALIASES = {'服务合同':LEGACY_SERVICE_ITEM,'资金账簿':'营业账簿','购销合同':'买卖合同',**{name:name for name in STAMP_ITEMS}}
 
-def infer_stamp_item(text: str) -> str:
+def infer_stamp_items(text: str) -> set[str]:
     remaining=text or '';found=set()
     for word,item in sorted(ALIASES.items(),key=lambda pair:len(pair[0]),reverse=True):
         if word in remaining:
             found.add(item);remaining=remaining.replace(word,'')
+    return found
+
+def infer_stamp_item(text: str) -> str:
+    found=infer_stamp_items(text)
     return next(iter(found)) if len(found)==1 else ''
 
 def filing_item(filing) -> str:

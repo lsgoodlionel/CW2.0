@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from .legal_library_context import organize, explain
 
 _PATH = Path(__file__).with_name('legal_library_seed.json')
 
@@ -12,6 +13,8 @@ _PATH = Path(__file__).with_name('legal_library_seed.json')
 def library() -> dict:
     raw = _PATH.read_bytes()
     data = json.loads(raw)
+    organize(data['documents'])
+    explain(data['usages'])
     by_url = {d['url']: d for d in data['documents']}
     for document in data['documents']:
         document['usages'] = []

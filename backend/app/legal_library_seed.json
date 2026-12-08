@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.8-legal-audit-2",
+  "version": "2026.12.8-tax-legal-workflow-3",
   "documents": [
     {
       "id": "accounting_software",
@@ -65,7 +65,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         }
       ],
@@ -465,17 +465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -500,32 +500,32 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -612,7 +612,7 @@
     {
       "id": "law_1298b5a21430",
       "url": "https://m.mof.gov.cn/zcfb/202412/t20241225_3950494.htm",
-      "title": "增值税法第23条",
+      "title": "中华人民共和国增值税法（财政部移动端转载；第二十三条引用入口）",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -628,7 +628,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 487,
+          "line": 499,
           "kind": "history"
         }
       ],
@@ -648,12 +648,13 @@
         "seconds": 0.111
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "增值税法第23条"
     },
     {
       "id": "law_16e6874029b3",
       "url": "https://12366.chinatax.gov.cn/bzds/037/037.html",
-      "title": "A107012填报说明",
+      "title": "A107012研发费用加计扣除优惠明细表填报说明",
       "level": "部委",
       "authority": "国家税务总局",
       "standards": [
@@ -669,7 +670,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -689,12 +690,13 @@
         "seconds": 0.162
       },
       "source_nature": "官方案例/解读（非独立法律）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "A107012填报说明"
     },
     {
       "id": "law_18c52ffa8b2a",
       "url": "https://www.chinatax.gov.cn/chinatax/n810356/n3010387/c5240872/content.html",
-      "title": "业务招待费口径",
+      "title": "业务招待费税前扣除口径（税务总局官方问答）",
       "level": "部委",
       "authority": "国家税务总局",
       "standards": [
@@ -715,7 +717,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 523,
+          "line": 535,
           "kind": "history"
         }
       ],
@@ -741,12 +743,13 @@
         "checked_on": "2026-12-08",
         "clause": "答复正文：实施条例第四十三条、国税函〔2009〕202号第一条",
         "conclusion": "这是官方解释入口，直接规则须对照条例；不从费用名称推定业务招待性质。"
-      }
+      },
+      "previous_catalog_title": "业务招待费口径"
     },
     {
       "id": "law_1958877ce5a0",
       "url": "https://kjs.mof.gov.cn/zt/kuaijixinxihuajianshe/dzpzkjsjbzshsd/sjbz/202505/t20250519_3964020.htm",
-      "title": "财政部推广版",
+      "title": "电子凭证会计数据标准（推广应用版）：标准包与配套指南目录",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -762,7 +765,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 489,
+          "line": 501,
           "kind": "history"
         }
       ],
@@ -782,7 +785,8 @@
         "seconds": 0.079
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "财政部推广版"
     },
     {
       "id": "law_1db96b28590e",
@@ -889,12 +893,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 515,
+          "line": 527,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 595,
+          "line": 607,
           "kind": "history"
         }
       ],
@@ -935,12 +939,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -960,22 +964,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -1031,7 +1035,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 561,
+          "line": 573,
           "kind": "history"
         }
       ],
@@ -1077,7 +1081,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 173,
+          "line": 185,
           "kind": "history"
         }
       ],
@@ -1123,7 +1127,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 564,
+          "line": 576,
           "kind": "history"
         }
       ],
@@ -1148,13 +1152,13 @@
     {
       "id": "law_2efd0269adbf",
       "url": "https://tianjin.chinatax.gov.cn/11200000000/0300/030004/03000418/20251231101843846.shtml",
-      "title": "实施条例",
-      "level": "部委",
-      "authority": "国家税务总局",
+      "title": "中华人民共和国增值税法实施条例（天津税务转载）",
+      "level": "国家",
+      "authority": "国务院",
       "standards": [
         "common"
       ],
-      "category": "税务规范",
+      "category": "行政法规（官方转载）",
       "jurisdiction": "全国（转载及解读不改变原文效力）",
       "industry": "通用",
       "status": "按所属期核验",
@@ -1164,7 +1168,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         }
       ],
@@ -1184,7 +1188,8 @@
         "seconds": 0.16
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "实施条例"
     },
     {
       "id": "law_307e12789961",
@@ -1251,7 +1256,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 481,
+          "line": 493,
           "kind": "history"
         }
       ],
@@ -1297,7 +1302,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 173,
+          "line": 185,
           "kind": "history"
         }
       ],
@@ -1349,7 +1354,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 565,
+          "line": 577,
           "kind": "history"
         }
       ],
@@ -1431,7 +1436,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 465,
+          "line": 477,
           "kind": "history"
         }
       ],
@@ -1472,7 +1477,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
@@ -1482,12 +1487,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         }
       ],
@@ -1528,7 +1533,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 481,
+          "line": 493,
           "kind": "history"
         }
       ],
@@ -1574,7 +1579,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 281,
+          "line": 293,
           "kind": "history"
         }
       ],
@@ -1656,7 +1661,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -1666,12 +1671,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -1824,7 +1829,7 @@
     {
       "id": "law_47d595503d44",
       "url": "https://www.chinatax.gov.cn/chinatax/c102419/c5204657/content.html",
-      "title": "税务总局旧政策",
+      "title": "增值税小规模纳税人免征增值税政策（2023历史指引）",
       "level": "部委",
       "authority": "国家税务总局",
       "standards": [
@@ -1840,7 +1845,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 487,
+          "line": 499,
           "kind": "history"
         }
       ],
@@ -1860,12 +1865,13 @@
         "seconds": 0.171
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "税务总局旧政策"
     },
     {
       "id": "law_47e95968267d",
       "url": "https://kjs.mof.gov.cn/zhengcefabu/201905/t20190510_3254992.htm",
-      "title": "一般企业格式",
+      "title": "2019年度一般企业财务报表格式修订通知及附件目录",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -1886,12 +1892,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 466,
+          "line": 478,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 515,
+          "line": 527,
           "kind": "history"
         }
       ],
@@ -1917,7 +1923,8 @@
         "checked_on": "2026-12-08",
         "clause": "通知正文适用范围、附件1和附件2",
         "conclusion": "通知不证明企业已具备某种资格，也不自动启动历史格式。"
-      }
+      },
+      "previous_catalog_title": "一般企业格式"
     },
     {
       "id": "law_47fde12b08bb",
@@ -1943,7 +1950,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 563,
+          "line": 575,
           "kind": "history"
         }
       ],
@@ -2060,7 +2067,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -2070,12 +2077,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 101,
+          "line": 113,
           "kind": "history"
         },
         {
@@ -2121,7 +2128,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 281,
+          "line": 293,
           "kind": "history"
         }
       ],
@@ -2162,7 +2169,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         }
       ],
@@ -2203,7 +2210,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 195,
+          "line": 207,
           "kind": "history"
         }
       ],
@@ -2244,12 +2251,12 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 394,
+          "line": 406,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 422,
+          "line": 434,
           "kind": "history"
         }
       ],
@@ -2811,7 +2818,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
@@ -2851,12 +2858,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
@@ -3052,12 +3059,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 294,
+          "line": 306,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 657,
+          "line": 669,
           "kind": "history"
         },
         {
@@ -3087,13 +3094,13 @@
     {
       "id": "law_6db5276dc737",
       "url": "https://tianjin.chinatax.gov.cn/11200000000/0300/030004/03000418/20240123165804638.shtml",
-      "title": "企业所得税法第十条",
-      "level": "部委",
-      "authority": "国家税务总局",
+      "title": "中华人民共和国企业所得税法（天津税务转载；第十条用于扣除核验）",
+      "level": "国家",
+      "authority": "全国人大及其常委会",
       "standards": [
         "common"
       ],
-      "category": "税务规范",
+      "category": "法律（官方转载）",
       "jurisdiction": "全国（转载及解读不改变原文效力）",
       "industry": "通用",
       "status": "按所属期核验",
@@ -3108,7 +3115,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 578,
+          "line": 590,
           "kind": "history"
         }
       ],
@@ -3134,7 +3141,8 @@
         "checked_on": "2026-12-08",
         "clause": "企业所得税法第十条第（三）项",
         "conclusion": "正常合同利息/违约金不当然是税收滞纳金；不能见罚款字样一概处理。"
-      }
+      },
+      "previous_catalog_title": "企业所得税法第十条"
     },
     {
       "id": "law_6e7690eee1f4",
@@ -3231,7 +3239,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 422,
+          "line": 434,
           "kind": "history"
         }
       ],
@@ -3272,7 +3280,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -3282,12 +3290,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -3374,7 +3382,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 466,
+          "line": 478,
           "kind": "history"
         }
       ],
@@ -3399,7 +3407,7 @@
     {
       "id": "law_7d2021a828f4",
       "url": "https://www.mof.gov.cn/bd/mhwzzxly/hjs/202302/t20230224_3868179.htm",
-      "title": "财政部说明",
+      "title": "财政部关于企业科目及主要账务处理适用指南的说明",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -3415,7 +3423,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 465,
+          "line": 477,
           "kind": "history"
         }
       ],
@@ -3435,7 +3443,8 @@
         "seconds": 0.129
       },
       "source_nature": "官方案例/解读（非独立法律）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "财政部说明"
     },
     {
       "id": "law_81afc703c49e",
@@ -3456,17 +3465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 50,
+          "line": 62,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 50,
+          "line": 62,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 50,
+          "line": 62,
           "kind": "history"
         }
       ],
@@ -3507,7 +3516,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 207,
+          "line": 219,
           "kind": "history"
         }
       ],
@@ -3553,7 +3562,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 523,
+          "line": 535,
           "kind": "history"
         }
       ],
@@ -3683,7 +3692,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
@@ -3693,12 +3702,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         }
       ],
@@ -3886,7 +3895,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         }
       ],
@@ -3967,12 +3976,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 294,
+          "line": 306,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 657,
+          "line": 669,
           "kind": "history"
         },
         {
@@ -4100,7 +4109,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
@@ -4110,12 +4119,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 37,
+          "line": 49,
           "kind": "history"
         }
       ],
@@ -4156,7 +4165,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 333,
+          "line": 345,
           "kind": "history"
         }
       ],
@@ -4181,13 +4190,13 @@
     {
       "id": "law_ab84fee4b196",
       "url": "https://kjs.mof.gov.cn/zhengcefabu/202408/t20240812_3941615.htm",
-      "title": "会计法及岗位分工",
-      "level": "部委",
-      "authority": "财政部",
+      "title": "中华人民共和国会计法（2024修正，岗位分工引用入口）",
+      "level": "国家",
+      "authority": "全国人大及其常委会",
       "standards": [
         "enterprise"
       ],
-      "category": "财务规范",
+      "category": "法律（官方转载）",
       "jurisdiction": "全国（转载及解读不改变原文效力）",
       "industry": "通用",
       "status": "按所属期核验",
@@ -4197,7 +4206,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -4217,7 +4226,8 @@
         "seconds": 0.157
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "会计法及岗位分工"
     },
     {
       "id": "law_aea28ac868cd",
@@ -4326,7 +4336,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 394,
+          "line": 406,
           "kind": "history"
         }
       ],
@@ -4367,7 +4377,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 133,
+          "line": 145,
           "kind": "history"
         }
       ],
@@ -4408,7 +4418,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -4418,12 +4428,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -4475,12 +4485,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -4495,22 +4505,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -4720,7 +4730,7 @@
     {
       "id": "law_c938e174ff0b",
       "url": "https://www.chinatax.gov.cn/chinatax/n810356/n3010387/c5220435/content.html",
-      "title": "小微优惠",
+      "title": "小型微利企业减免企业所得税政策（2024官方解读）",
       "level": "部委",
       "authority": "国家税务总局",
       "standards": [
@@ -4736,7 +4746,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 515,
+          "line": 527,
           "kind": "history"
         }
       ],
@@ -4756,7 +4766,8 @@
         "seconds": 0.164
       },
       "source_nature": "规范/准则/格式（效力须核原文）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "小微优惠"
     },
     {
       "id": "law_c960136d757c",
@@ -4918,7 +4929,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 562,
+          "line": 574,
           "kind": "history"
         }
       ],
@@ -5047,7 +5058,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         }
       ],
@@ -5134,7 +5145,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 595,
+          "line": 607,
           "kind": "history"
         }
       ],
@@ -5175,7 +5186,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 487,
+          "line": 499,
           "kind": "history"
         }
       ],
@@ -5226,12 +5237,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 281,
+          "line": 293,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 515,
+          "line": 527,
           "kind": "history"
         },
         {
@@ -5267,7 +5278,7 @@
     {
       "id": "law_d81c902b4fa6",
       "url": "https://guangdong.chinatax.gov.cn/gdsw/dgsw_dmtxc/2022-11/02/820f6a021b584c579e9599553215bf39/files/73cf0a9fd91a430ea1a969441e2a1301.pdf",
-      "title": "广东税务图解第 8 页",
+      "title": "广东税务税费图解资料（第8页引用入口）",
       "level": "地方",
       "authority": "广东省税务局",
       "standards": [
@@ -5283,7 +5294,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 507,
+          "line": 519,
           "kind": "history"
         }
       ],
@@ -5303,7 +5314,8 @@
         "seconds": 1.209
       },
       "source_nature": "官方案例/解读（非独立法律）",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "广东税务图解第 8 页"
     },
     {
       "id": "law_d82b41c0b046",
@@ -5329,7 +5341,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 207,
+          "line": 219,
           "kind": "history"
         }
       ],
@@ -5463,7 +5475,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
@@ -5483,12 +5495,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 66,
+          "line": 78,
           "kind": "history"
         },
         {
@@ -5536,7 +5548,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 566,
+          "line": 578,
           "kind": "history"
         }
       ],
@@ -5561,7 +5573,7 @@
     {
       "id": "law_e66bc70a04bd",
       "url": "https://policy.mofcom.gov.cn/claw/clawContent.shtml?id=13655",
-      "title": "商务部法规库的企业会计准则应用指南附录",
+      "title": "企业会计准则应用指南附录：会计科目和主要账务处理（2006基线，商务部转载）",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -5577,7 +5589,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 921,
+          "line": 946,
           "kind": "history"
         },
         {
@@ -5587,7 +5599,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 465,
+          "line": 477,
           "kind": "history"
         }
       ],
@@ -5613,7 +5625,8 @@
         "checked_on": "2026-12-08",
         "clause": "附录：会计科目和主要账务处理；科目表及1001/1002/6602等科目处理",
         "conclusion": "2006基线必须叠加营改增、更名及新金融收入租赁准则；不称为当前全行业完整科目。"
-      }
+      },
+      "previous_catalog_title": "商务部法规库的企业会计准则应用指南附录"
     },
     {
       "id": "law_e72cb18ae498",
@@ -5680,7 +5693,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -5695,12 +5708,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 84,
+          "line": 96,
           "kind": "history"
         },
         {
@@ -6185,7 +6198,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 578,
+          "line": 590,
           "kind": "history"
         }
       ],
@@ -6257,7 +6270,7 @@
     {
       "id": "law_f573a9c902e2",
       "url": "https://kjs.mof.gov.cn/gongzuotongzhi/202509/t20250905_3971696.htm",
-      "title": "征求意见材料",
+      "title": "会计基础工作规范与凭证账簿操作指南征求意见函（财办会〔2025〕34号）",
       "level": "部委",
       "authority": "财政部",
       "standards": [
@@ -6273,7 +6286,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 195,
+          "line": 207,
           "kind": "history"
         }
       ],
@@ -6293,7 +6306,8 @@
         "seconds": 0.109
       },
       "source_nature": "征求意见稿",
-      "verification": "历史代码/文档引用；本次仅归集与文件留存核对"
+      "verification": "历史代码/文档引用；本次仅归集与文件留存核对",
+      "previous_catalog_title": "征求意见材料"
     },
     {
       "id": "law_fa689ebf6bb4",
@@ -6365,7 +6379,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -6410,7 +6424,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -6449,7 +6463,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -6499,22 +6513,22 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 281,
+          "line": 293,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 333,
+          "line": 345,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 527,
+          "line": 539,
           "kind": "history"
         }
       ],
@@ -6573,22 +6587,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 294,
+          "line": 306,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 173,
+          "line": 185,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 283,
+          "line": 295,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 657,
+          "line": 669,
           "kind": "history"
         },
         {
@@ -8902,6 +8916,53 @@
         ],
         "scope": "条文、引用用途及边界核验，不是专业合规签收"
       }
+    },
+    {
+      "title": "合同印花税：税源、账务与申报交叉核验",
+      "source_url": "https://fgk.chinatax.gov.cn/zcfgk/c102416/c5210453/content.html",
+      "paths": [
+        "stamp_contract_review.py",
+        "tax_reconcile.py"
+      ],
+      "clause": "2023年第12号公告第二条及执行期限（2023—2027年）",
+      "method": "按书立日期及明确税目识别合同税源；仅在原合同明确单列增值税时扣除，按书立时适用资格给优惠候选。已过账税费分录只在独占关联下归集，按同税目同期间申报合计交叉核验；缺事实及期间重叠不判一致。",
+      "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
+      "kind": "税务规则与只读交叉核验",
+      "page": null,
+      "reviewed_on": "2026-12-08"
+    },
+    {
+      "title": "合同印花税：税源、账务与申报交叉核验",
+      "source_url": "https://guangdong.chinatax.gov.cn/gdsw/gzsw_gkwj/2023-03/29/content_4713addde2c745758c5f7b449b857880.shtml",
+      "paths": [
+        "stamp_contract_review.py",
+        "tax_reconcile.py"
+      ],
+      "clause": "印花税法第五至九条、第十五条及税目税率表",
+      "method": "按书立日期及明确税目识别合同税源；仅在原合同明确单列增值税时扣除，按书立时适用资格给优惠候选。已过账税费分录只在独占关联下归集，按同税目同期间申报合计交叉核验；缺事实及期间重叠不判一致。",
+      "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
+      "kind": "税务规则与只读交叉核验",
+      "page": null,
+      "reviewed_on": "2026-12-08",
+      "article_anchor": {
+        "label": "第五条",
+        "page": 2,
+        "snippet": "第五条印花税的计税依据如下：（一）应税合同的计税依据，为合同所列的金额，不包括列明的增值税税款；（二）应税产权转移书据的计税依据，为产权转移书据所列的金额，不包括列明的增值税税款；（三）应税营业账簿的计税依据，为账簿记载的实收资本（股本）、资本公积合计金额；（四）证券交易的计税依据，为成交金额。"
+      }
+    },
+    {
+      "title": "合同印花税：税源、账务与申报交叉核验",
+      "source_url": "https://fgk.chinatax.gov.cn/zcfgk/c100012/c5196761/content.html",
+      "paths": [
+        "stamp_contract_review.py",
+        "tax_reconcile.py"
+      ],
+      "clause": "2022年第14号公告第一条第（一）至（五）项",
+      "method": "按书立日期及明确税目识别合同税源；仅在原合同明确单列增值税时扣除，按书立时适用资格给优惠候选。已过账税费分录只在独占关联下归集，按同税目同期间申报合计交叉核验；缺事实及期间重叠不判一致。",
+      "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
+      "kind": "税务规则与只读交叉核验",
+      "page": null,
+      "reviewed_on": "2026-12-08"
     }
   ],
   "modules": [
@@ -10092,7 +10153,7 @@
     },
     {
       "path": "backend/app/financial_rules.py",
-      "sha256": "cdf0ace15007e8ffe1571676ca2a9a093d2fbcd03b73fb4d54ffbe3eba79f66b",
+      "sha256": "92d4e7937d728f0432bea0e80f49e60adb66ef8a29b0c34d62233a083baf5bf7",
       "symbols": [
         {
           "name": "PresetChart",
@@ -10168,103 +10229,103 @@
         },
         {
           "name": "compare_standard_accounts",
-          "line": 291
+          "line": 295
         },
         {
           "name": "account_pack",
-          "line": 344
+          "line": 348
         },
         {
           "name": "_standard",
-          "line": 352
+          "line": 356
         },
         {
           "name": "_industry",
-          "line": 375
+          "line": 379
         },
         {
           "name": "_detail_plan",
-          "line": 420
+          "line": 424
         },
         {
           "name": "detail_preview",
-          "line": 462
+          "line": 466
         },
         {
           "name": "install_details",
-          "line": 467
+          "line": 471
         },
         {
           "name": "match_system_preset",
-          "line": 478
+          "line": 482
         },
         {
           "name": "system_pack_disabled",
-          "line": 518
+          "line": 522
         },
         {
           "name": "list_rule_packs",
-          "line": 539
+          "line": 543
         },
         {
           "name": "account_rule_coverage",
-          "line": 598
+          "line": 602
         },
         {
           "name": "automation_overview",
-          "line": 640
+          "line": 644
         },
         {
           "name": "PackSwitchIn",
-          "line": 645
+          "line": 649
         },
         {
           "name": "switch_rule_pack",
-          "line": 650
+          "line": 654
         },
         {
           "name": "export_model_feedback",
-          "line": 666
+          "line": 670
         },
         {
           "name": "create_rule",
-          "line": 672
+          "line": 676
         },
         {
           "name": "approve_rule",
-          "line": 688
+          "line": 692
         },
         {
           "name": "retire_rule",
-          "line": 717
+          "line": 721
         },
         {
           "name": "match_approved",
-          "line": 729
+          "line": 733
         },
         {
           "name": "preview_rule",
-          "line": 740
+          "line": 744
         },
         {
           "name": "DocumentPreviewIn",
-          "line": 749
+          "line": 753
         },
         {
           "name": "document_preview",
-          "line": 755
+          "line": 759
         },
         {
           "name": "AccountMigrationIn",
-          "line": 791
+          "line": 795
         },
         {
           "name": "account_migration_preview",
-          "line": 798
+          "line": 802
         },
         {
           "name": "account_migration_apply",
-          "line": 804
+          "line": 808
         }
       ],
       "usage_indices": [
@@ -13258,16 +13319,36 @@
       "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
-      "path": "backend/app/stamp_items.py",
-      "sha256": "6e895b5fb4189777d0f76b3307c431b23b6eed0164c999c9abeee7ff4fa384bb",
+      "path": "backend/app/stamp_contract_review.py",
+      "sha256": "22edcb6ea967401f3cb9e424ac37edc2a7cba2e7d4a285673fc528a3ef8b7bfe",
       "symbols": [
         {
-          "name": "infer_stamp_item",
+          "name": "review",
+          "line": 20
+        }
+      ],
+      "usage_indices": [
+        118,
+        119,
+        120
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/stamp_items.py",
+      "sha256": "5c30a19bdc4a123f059053e47ed650bfcdfd7f5798d68b1225c2e36f2b517363",
+      "symbols": [
+        {
+          "name": "infer_stamp_items",
           "line": 7
         },
         {
-          "name": "filing_item",
+          "name": "infer_stamp_item",
           "line": 14
+        },
+        {
+          "name": "filing_item",
+          "line": 18
         }
       ],
       "usage_indices": [
@@ -13377,32 +13458,35 @@
     },
     {
       "path": "backend/app/tax_reconcile.py",
-      "sha256": "ec63304ddb7cdcd515a2c78c149930fcd0835f8858a55ebefa8ccec4e2c3d44a",
+      "sha256": "30084add1c1a05958fef6659805f9a56d70f2edecfc627a7a6468f293152b740",
       "symbols": [
         {
           "name": "audit",
-          "line": 32
+          "line": 33
         },
         {
           "name": "_tax_payable_subaccounts",
-          "line": 103
+          "line": 117
         },
         {
           "name": "_subaccount_issues",
-          "line": 134
+          "line": 148
         },
         {
           "name": "_filing_row",
-          "line": 161
+          "line": 175
         },
         {
           "name": "_period_tax_accrual",
-          "line": 250
+          "line": 264
         }
       ],
       "usage_indices": [
         26,
-        79
+        79,
+        118,
+        119,
+        120
       ],
       "status": "有整理映射，仍须核适用性"
     },

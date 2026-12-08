@@ -11,7 +11,7 @@ import dayjs from 'dayjs'
 import { http, Attachment, formatYuan, withToken } from '../api'
 import AttachmentEditor from '../components/AttachmentEditor'
 import AttachmentPreview from '../components/AttachmentPreview'
-import PersonalIncomeReview, {type PersonalIncomeDraft} from '../components/PersonalIncomeReview'
+import PersonalIncomeReview, {type PersonalIncomeDraft, type ReviewData} from '../components/PersonalIncomeReview'
 
 interface TaxFiling {
   id: number; tax_item: string; tax_type: string; taxpayer_type: string; period: string
@@ -31,7 +31,15 @@ interface TaxFilingAudit {
   income_comparison?: {expected_income?: number | null; expected_tax?: number | null; formula?: string; scope?: string}
   issues: { code: string; level: string; message: string }[]
 }
+interface ContractStampRow {
+  contract_id:number;contract_no:string;name:string;sign_date:string|null;tax_item:string
+  estimated_tax:number|null;book_tax:number|null;calculation_ready:boolean;formula:string;relief:string
+  filing_ids:number[];filing_scope:string;link_method:string;vouchers:{voucher_id:number;voucher_no:string;amount:number}[]
+  issues:{code:string;level:string;message:string}[]
+}
 interface TaxAudit {
+  personal_income: ReviewData
+  contract_stamp: {contracts:ContractStampRow[];filing_comparisons?:{tax_item:string;period_start:string;period_end:string;expected_tax:number;filed_tax:number;status:string;basis:string}[]}
   as_of: string; tax_payable_total: number
   tax_payable_subaccounts: TaxSubBalance[]
   issues: TaxAuditIssue[]
@@ -227,10 +235,18 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
           options={[{ value: 'all', label: '全部申报状态' },
             ...Object.entries(meta.status).map(([value, label]) => ({ value, label }))]} />
       </Space>
-      <PersonalIncomeReview revision={revision + personalRevision} onDraft={bringIncomeDraft}/>
-      {auditError && <Alert showIcon type="warning" message={auditError} style={{marginBottom: 12}}/>}
+      <Collapse style={{marginBottom:12}} items={[{key:'tax-audit', label:<Space wrap>
+        <b>税务联动审查</b>
+        {auditError ? <Tag color="warning">加载失败，尚未核对</Tag> : !audit ? <Tag>正在核对</Tag> : <>
+          <Tag color={audit.issues.some(i=>i.level!=='info')?'warning':'success'}>{audit.issues.filter(i=>i.level!=='info').length} 项需核验</Tag>
+          <span>{audit.issues.filter(i=>i.level==='info').length} 项说明 · 个人支付、合同印花税、账务与申报统一核对</span>
+        </>}
+      </Space>, children:<>
+        {auditError && <Alert showIcon type="warning" message={auditError} action={<Button onClick={load}>重新核对</Button>}/>}
+        {audit && <Tabs items={[
+          {key:'overview',label:'联动结果与税费明细',children:<>
       {audit && (
-        <Card size="small" title="税务凭证 / 报表 / 申报联动审查" style={{ marginBottom: 12 }}>
+        <div>
           {audit.issues.length === 0 ? (
             <Alert type="success" showIcon message="暂未发现应交税费明细串户或申报记录联动异常" />
           ) : (
@@ -250,8 +266,25 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
               { title: '余额(贷方为正)', dataIndex: 'balance', width: 140, align: 'right' as const,
                 render: (v: number) => <span style={{ color: v < 0 ? '#cf1322' : undefined }}>{formatYuan(v)}</span> },
             ]} />
-        </Card>
+        </div>
       )}
+
+          </>},
+          {key:'personal',label:'个人支付与个税',children:<PersonalIncomeReview revision={revision + personalRevision} initialData={audit.personal_income} onDraft={bringIncomeDraft}/>},
+          {key:'contract-stamp',label:'合同印花税交叉核验',children:<>
+            <Alert type="info" showIcon message="按合同书立日期、法定税目及本企业计税金额核税源；收付款日不能代替书立日，合同管理自动计算的增值税不证明原合同已单独列明。"/>
+            {audit.contract_stamp?.filing_comparisons?.map((r,i)=><Tooltip key={i} title={r.basis}><Tag style={{margin:'8px 4px 8px 0'}} color={r.status==='候选合计一致'?'blue':'warning'}>{r.tax_item} {r.period_start} 至 {r.period_end}：合同候选 {formatYuan(r.expected_tax)}／申报 {formatYuan(r.filed_tax)} · {r.status}</Tag></Tooltip>)}
+            <Table rowKey="contract_id" size="small" pagination={{pageSize:8}} dataSource={audit.contract_stamp?.contracts || []} scroll={{x:800}} columns={[
+              {title:'合同／书立日',render:(_,r)=><><a href={`/contracts?focus=${r.contract_id}`}>{r.contract_no} · {r.name}</a><div>{r.sign_date || '日期待补'}</div></>},
+              {title:'税目',dataIndex:'tax_item',render:v=>v||'待核定'},
+              {title:'候选税额',render:(_,r)=><Tooltip title={`${r.formula}。${r.relief}`}><span>{r.estimated_tax==null?'待核实':formatYuan(r.estimated_tax)}{!r.calculation_ready&&'（缺证）'}</span></Tooltip>},
+              {title:'独占关联账内税额',render:(_,r)=>r.book_tax==null?'未确定':formatYuan(r.book_tax)},
+              {title:'申报期间候选',render:(_,r)=><Tooltip title={r.filing_scope}>{r.filing_ids.length?`${r.filing_ids.length} 条，须核税源明细`:'未找到'}</Tooltip>},
+              {title:'结果',render:(_,r)=><Tag color={r.issues.some(i=>i.level!=='info')?'warning':'blue'}>{r.issues.length?`${r.issues.length} 项提示`:'未发现候选差异'}</Tag>},
+            ]} expandable={{expandedRowRender:r=><Space direction="vertical"><div>{r.link_method}；{r.formula}。{r.relief}</div><Space wrap>{r.vouchers.map(v=><a key={`${v.voucher_id}-${v.amount}`} href={`/vouchers/${v.voucher_id}`}>{v.voucher_no}：{formatYuan(v.amount)}</a>)}</Space>{r.issues.map((i,n)=><div key={n}><Tag color={i.level==='info'?'blue':'warning'}>{i.level==='info'?'说明':'需核实'}</Tag>{i.message}</div>)}</Space>}}/>
+          </>},
+        ]}/>}
+      </>}]} />
       <Table rowKey="id" size="small" loading={loading} columns={columns}
         dataSource={statusFilter === 'all' ? rows : rows.filter((r) => r.status === statusFilter)}
         pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }} />

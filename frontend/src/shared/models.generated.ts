@@ -2374,6 +2374,7 @@ export interface TaxAuditIssueOut {
 
 export interface TaxAuditOut {
   personal_income: Record<string, unknown>
+  contract_stamp: Record<string, unknown>
   as_of: string
   tax_payable_total: number
   tax_payable_subaccounts: TaxPayableSubaccountOut[]
