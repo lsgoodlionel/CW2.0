@@ -5,6 +5,7 @@
 # 前端需先构建到 frontend/dist。
 import os
 import sys
+from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 # SPECPATH 由 PyInstaller 注入,为本 .spec 所在目录(packaging/),据此定位仓库根
@@ -12,11 +13,13 @@ ROOT = os.path.dirname(SPECPATH)
 BACKEND = os.path.join(ROOT, "backend")
 FRONTEND_DIST = os.path.join(ROOT, "frontend", "dist")
 RUN_PY = os.path.join(SPECPATH, "run.py")
+VERSION = Path(ROOT, "VERSION").read_text().strip()
 
 if not os.path.isdir(FRONTEND_DIST):
     raise SystemExit("缺少 frontend/dist,请先在 frontend 目录执行 npm ci && npm run build")
 
 datas = [(FRONTEND_DIST, "frontend_dist")]
+datas += [(str(p), "app") for p in Path(BACKEND, "app").glob("*.json")]
 datas += collect_data_files("reportlab")   # 内置中文 CID 字体等
 
 hiddenimports = []
@@ -66,8 +69,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "小企业财务记账系统",
             "CFBundleDisplayName": "小企业财务记账系统",
-            "CFBundleShortVersionString": "1.0.17",
-            "CFBundleVersion": "1.0.17",
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
             "NSHighResolutionCapable": True,
         },
     )

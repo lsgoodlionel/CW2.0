@@ -23,6 +23,8 @@ wallpaper/
 frontend/tsconfig.tsbuildinfo
 *.tsbuildinfo
 .deployed_sha
+backend/app/build_info.json
+frontend/public/build-info.json
 WX/
 /dist/
 /build/

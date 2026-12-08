@@ -25,6 +25,7 @@ class AboutOut(BaseModel):
     """关于本系统:版本、开发、反馈、手册入口。"""
     name: str
     version: str
+    build_commit: str = ""
     released: str
     description: str
     developer: str

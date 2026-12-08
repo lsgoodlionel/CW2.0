@@ -1,7 +1,6 @@
-name: 发布 CW2.0 版本与提交快照
+name: 自动递增并发布 CW2.0 版本
 
-# 只发布 main 上通过完整 CI 的提交。版本首次出现时发布 vX.Y.Z 预发布；
-# 同版本的后续修改各自保留不可变 build-<sha> 快照，避免重写既有标签。
+# 成功CI后准备未用过的版本；版本文件提交后显式重跑CI/镜像，只有该提交通过才发布。
 on:
   workflow_call:
     inputs:
@@ -27,7 +26,7 @@ concurrency:
 jobs:
   publish:
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.source_sha == github.sha) ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && inputs.source_sha != '') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -38,6 +37,9 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: 校验并发布
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,17 +63,31 @@ jobs:
             echo "main 已前进，跳过旧提交 $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          version="$(tr -d '[:space:]' < VERSION)"
-          release_tag="v${version}"
-          kind="build"
-          if ! git ls-remote --exit-code origin "refs/tags/${release_tag}" >/dev/null; then
-            tag="$release_tag"
-            kind="version"
-          else
-            tag="build-${SOURCE_SHA:0:12}"
+          git diff --quiet && git diff --cached --quiet
+          python scripts/release-version.py prepare --github-output "$RUNNER_TEMP/version-output"
+          if grep -qx 'needs_commit=true' "$RUNNER_TEMP/version-output"; then
+            version="$(sed -n 's/^version=//p' "$RUNNER_TEMP/version-output")"
+            bash scripts/check-version.sh
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add VERSION backend/app/version.py frontend/package.json frontend/package-lock.json \
+              frontend/public/version.json frontend/public/manual.html packaging/version_win.txt
+            git commit -m "chore(release): v${version}"
+            # 普通快进推送；并发提交或保护分支拒绝时停止，绝不强推/变基。
+            git push origin HEAD:main
+            prepared_sha="$(git rev-parse HEAD)"
+            # GITHUB_TOKEN的push不触发后续工作流，必须显式dispatch；固定SHA防main前进串版。
+            gh workflow run docker-images.yml -R "$REPO" --ref main -f "source_sha=$prepared_sha"
+            gh workflow run ci.yml -R "$REPO" --ref main -f "source_sha=$prepared_sha"
+            echo "已准备 v${version}：${prepared_sha}；等待该版本提交重新通过完整CI与镜像构建，尚未发布。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="v${version}"
           if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
-            echo "Release $tag 已存在，保持原标签不变" >> "$GITHUB_STEP_SUMMARY"
+            actual="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)"
+            [ "$actual" = "$SOURCE_SHA" ] || { echo '现有版本标签与提交冲突，停止' >&2; exit 1; }
+            echo "Release $tag 已存在于本提交，重试保持幂等。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if git ls-remote --exit-code origin "refs/tags/${tag}" >/dev/null; then
@@ -87,9 +103,7 @@ jobs:
           - 当前仍有需要财务口径和真实票样验收的功能；此标签为预发布，不能代替生产验收。
           EOF
           gh release create "$tag" -R "$REPO" --target "$SOURCE_SHA" \
-            --title "$tag · CW2.0 预发布" --prerelease --notes-file release-notes.md
+            --title "$tag · CW2.0 预发布" --prerelease --generate-notes --notes-file release-notes.md
           echo "已发布 [$tag](https://github.com/$REPO/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$kind" = version ]; then
-            gh workflow run native-build.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"
-            gh workflow run docker-images.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"
-          fi
+          gh workflow run native-build.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"
+          gh workflow run docker-images.yml -R "$REPO" --ref "$tag" -f "release_tag=$tag"

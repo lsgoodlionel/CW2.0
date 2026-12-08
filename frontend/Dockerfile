@@ -4,6 +4,8 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install
 COPY . .
+ARG BUILD_COMMIT=""
+ENV CW_BUILD_COMMIT=${BUILD_COMMIT}
 RUN npm run build
 
 # ---- 运行阶段:Nginx 托管静态文件 + 反代 /api ----

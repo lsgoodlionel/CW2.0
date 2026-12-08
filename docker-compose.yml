@@ -21,6 +21,7 @@ services:
       context: ./backend
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        BUILD_COMMIT: ${CW_BUILD_COMMIT:-}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-finance}:${POSTGRES_PASSWORD:-finance}@db:5432/${POSTGRES_DB:-finance}
@@ -48,7 +49,10 @@ services:
 
   frontend:
     image: ${FRONTEND_IMAGE:-ghcr.io/lsgoodlionel/cw2-frontend:latest}
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        BUILD_COMMIT: ${CW_BUILD_COMMIT:-}
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-8080}:80"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Card, Descriptions, Tag, Button, Space, Spin, Typography } from 'antd'
+import { Alert, Card, Descriptions, Tag, Button, Space, Spin, Typography } from 'antd'
 import {
   BookOutlined, DownloadOutlined, GithubOutlined, BugOutlined, MailOutlined,
 } from '@ant-design/icons'
@@ -10,6 +10,7 @@ const { Paragraph, Text } = Typography
 interface AboutInfo {
   name: string
   version: string
+  build_commit: string
   released: string
   description: string
   developer: string
@@ -23,15 +24,18 @@ interface AboutInfo {
 
 export default function About() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
+  const [frontend, setFrontend] = useState<{version:string;released:string;build_commit:string}|null>(null)
 
   useEffect(() => {
     http.get<AboutInfo>('/about').then((r) => setInfo(r.data)).catch(() => setInfo(null))
+    fetch('/build-info.json',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject()).then(setFrontend).catch(()=>setFrontend(null))
   }, [])
 
   if (!info) return <Spin style={{ display: 'block', marginTop: 80 }} />
 
   return (
     <Space direction="vertical" size={16} style={{ display: 'flex', maxWidth: 820 }}>
+      {frontend && (frontend.version!==info.version || frontend.released!==info.released || frontend.build_commit && info.build_commit && frontend.build_commit!==info.build_commit) && <Alert type="warning" showIcon message="前后端构建信息不一致" description="可能仍在切换版本或浏览器缓存了旧页面，请核对部署的前后端镜像并刷新。当前不视为完整升级通过。"/>}
       <Card>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 40 }}>💰</div>
@@ -63,7 +67,9 @@ export default function About() {
         <Descriptions column={1} size="small" bordered>
           <Descriptions.Item label="系统名称">{info.name}</Descriptions.Item>
           <Descriptions.Item label="当前版本">v{info.version}</Descriptions.Item>
+          <Descriptions.Item label="构建提交">{info.build_commit?<Text copyable style={{wordBreak:'break-all'}}>{info.build_commit}</Text>:'未登记（本地源码或未注入构建身份）'}</Descriptions.Item>
           <Descriptions.Item label="发布日期">{info.released}</Descriptions.Item>
+          <Descriptions.Item label="前端构建">{frontend?<Space direction="vertical" size={2}><span>v{frontend.version} · {frontend.released}</span><Text style={{wordBreak:'break-all'}}>{frontend.build_commit||'构建提交未登记'}</Text></Space>:'构建信息未登记'}</Descriptions.Item>
           <Descriptions.Item label="技术栈">
             <Space wrap>{info.tech_stack.map((t) => <Tag key={t}>{t}</Tag>)}</Space>
           </Descriptions.Item>

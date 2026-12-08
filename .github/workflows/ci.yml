@@ -7,13 +7,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 自动版本提交的完整SHA（空则使用本次分支提交）
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   version-check:
@@ -21,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - name: 版本与部署安全检查
         run: |
           bash scripts/check-version.sh
@@ -34,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
@@ -90,6 +99,8 @@ jobs:
       AUTH_SECRET: ci-smoke-secret
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
@@ -105,6 +116,7 @@ jobs:
         env:
           UPLOAD_DIR: ${{ runner.temp }}/uploads
         run: |
+          python ../scripts/release-version.py stamp --commit "$(git rev-parse HEAD)"
           python -m uvicorn app.main:app --port 8000 > "$RUNNER_TEMP/server.log" 2>&1 &
           python ../scripts/smoke-api.py http://127.0.0.1:8000 admin "$ADMIN_PASSWORD"
 
@@ -117,6 +129,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - uses: actions/setup-node@v7
         with:
@@ -143,6 +157,8 @@ jobs:
             context: ./frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - uses: docker/setup-buildx-action@v4
 
@@ -152,15 +168,16 @@ jobs:
           context: ${{ matrix.context }}
           push: false
           cache-from: type=gha
+          build-args: BUILD_COMMIT=${{ inputs.source_sha || github.sha }}
 
   publish-release:
     name: 验证成功后自动发布
     needs: [version-check, backend-tests, api-smoke, frontend-build, docker-build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
       contents: write
       actions: write
     uses: ./.github/workflows/releases.yml
     with:
-      source_sha: ${{ github.sha }}
+      source_sha: ${{ inputs.source_sha || github.sha }}
       ci_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

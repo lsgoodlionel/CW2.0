@@ -9,6 +9,11 @@ cd "$(dirname "$0")/.."
 field() { tr -d '\r' < "$1" | sed -n "$2" | head -1; }
 
 want=$(tr -d '[:space:]' < VERSION)
+if command -v python >/dev/null 2>&1; then
+  python scripts/release-version.py check
+else
+  python3 scripts/release-version.py check
+fi
 fail=0
 check() {  # 名称 实际值
   if [ "$2" = "$want" ]; then

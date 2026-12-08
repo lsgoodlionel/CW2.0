@@ -101,6 +101,17 @@ def create_app():
 
 
 def main() -> None:
+    # 安装包验收入口不建用户目录、不启动服务或打开浏览器。
+    if len(sys.argv) == 3 and sys.argv[1] == '--build-info-json':
+        import json
+        from .version import about
+        info = about()
+        Path(sys.argv[2]).write_text(json.dumps({key:info[key] for key in ('version','released','build_commit')}), encoding='utf-8')
+        return
+    if sys.argv[1:] == ['--version']:
+        from .version import APP_VERSION
+        print(APP_VERSION)
+        return
     data = _data_dir()
     app = create_app()
     port = _free_port(int(os.environ.get("CW_PORT", "8080")))

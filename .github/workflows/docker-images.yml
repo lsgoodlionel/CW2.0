@@ -10,6 +10,10 @@ on:
     # 因此所有 main 提交都必须发布双镜像，不能按路径跳过。
   workflow_dispatch:
     inputs:
+      source_sha:
+        description: 自动版本提交的完整SHA
+        required: false
+        type: string
       release_tag:
         description: 需要补齐镜像标签的现有版本标签
         required: false
@@ -32,6 +36,13 @@ jobs:
             context: ./frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || inputs.release_tag || github.sha }}
+      - name: 固定构建身份
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: 校验标签与版本号一致(仅打标签时)
         if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
@@ -54,7 +65,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
-            type=sha,format=short
+            type=raw,value=sha-${{ steps.source.outputs.short }}
             type=raw,value=${{ inputs.release_tag || 'none' }},enable=${{ inputs.release_tag != '' }}
 
       - name: 构建并推送
@@ -65,6 +76,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+          build-args: BUILD_COMMIT=${{ steps.source.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

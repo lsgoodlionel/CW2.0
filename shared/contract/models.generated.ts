@@ -13,6 +13,7 @@
 export interface AboutOut {
   name: string
   version: string
+  build_commit: string
   released: string
   description: string
   developer: string

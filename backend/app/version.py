@@ -1,4 +1,8 @@
 """应用版本与关于信息(单一来源,供 main、关于页、用户手册引用)。"""
+import json
+import os
+from pathlib import Path
+import re
 
 APP_NAME = "CW2.0 财务记账系统"
 APP_VERSION = "2.0.0"
@@ -17,10 +21,25 @@ MANUAL_URL = "/manual.html"          # 静态托管的用户手册(在线查看)
 MANUAL_DOWNLOAD = "/manual.html"     # 同一文件可另存为下载
 
 
+def build_commit() -> str:
+    """镜像构建参数或原生包构建文件；无身份的本地运行不编造提交。"""
+    value = os.environ.get('CW_BUILD_COMMIT', '')
+    path = Path(__file__).with_name('build_info.json')
+    if path.exists():
+        try:
+            meta = json.loads(path.read_text())
+            if meta.get('version') == APP_VERSION and meta.get('released') == RELEASE_DATE:
+                value = meta.get('build_commit', '')
+        except (ValueError, OSError):
+            pass
+    return value if isinstance(value,str) and re.fullmatch('[0-9a-f]{40}',value) else ''
+
+
 def about() -> dict:
     return {
         "name": APP_NAME,
         "version": APP_VERSION,
+        "build_commit": build_commit(),
         "released": RELEASE_DATE,
         "description": DESCRIPTION,
         "developer": DEVELOPER,

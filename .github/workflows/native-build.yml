@@ -32,6 +32,10 @@ jobs:
         with:
           ref: ${{ inputs.release_tag || github.ref }}
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
       - name: 校验标签与版本号一致(仅打标签时)
         if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         shell: bash
@@ -46,16 +50,21 @@ jobs:
           npm ci
           npm run build
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
       - name: 安装依赖
         run: |
           python -m pip install -U pip wheel
           python -m pip install -r backend/requirements.txt pyinstaller
 
+      - name: 写入本次安装包的构建提交和日期
+        shell: bash
+        run: python scripts/release-version.py stamp --commit "$(git rev-parse HEAD)"
+
       - name: PyInstaller 打包
         run: pyinstaller --clean -y packaging/cw.spec
+
+      - name: 运行安装包并核验实际嵌入的版本与构建提交
+        shell: bash
+        run: python scripts/check-native-version.py --commit "$(git rev-parse HEAD)"
 
       - name: 整理产物(各平台)
         shell: bash

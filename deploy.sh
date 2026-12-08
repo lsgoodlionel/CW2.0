@@ -62,12 +62,25 @@ if [ -z "$HEAD_SHA" ]; then
   err "无法确定仓库提交，不能安全固定镜像；请在 CW2.0 Git 仓库中部署。"
   exit 1
 fi
+export CW_BUILD_COMMIT="$HEAD_SHA"
 if [ -n "$HEAD_SHA" ]; then
   IMAGE_TAG="sha-${HEAD_SHA:0:7}"
   if [ -f VERSION ]; then
     RELEASE_TAG="v$(cat VERSION)"
     TAG_SHA="$(git -c "safe.directory=$(pwd)" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
-    [ "$TAG_SHA" != "$HEAD_SHA" ] || IMAGE_TAG="$RELEASE_TAG"
+    if [ -z "$TAG_SHA" ] && [ "${ALLOW_UNRELEASED_BUILD:-0}" != "1" ]; then
+      # 版本提交可能早于标签被本机取到；只补取该不可变标签，不改变工作分支。
+      timeout 30 git -c "safe.directory=$(pwd)" fetch --quiet --no-tags origin \
+        "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}" >/dev/null 2>&1 || true
+      TAG_SHA="$(git -c "safe.directory=$(pwd)" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
+    fi
+    if [ "$TAG_SHA" = "$HEAD_SHA" ]; then
+      IMAGE_TAG="$RELEASE_TAG"
+    elif [ "${ALLOW_UNRELEASED_BUILD:-0}" != "1" ]; then
+      err "当前提交尚无匹配的 ${RELEASE_TAG} 发布标签；请等待自动版本提交/CI/镜像/Release完成后同步仓库。"
+      err "隔离开发测试才可显式使用 ALLOW_UNRELEASED_BUILD=1，正式升级不应部署中间源码提交。"
+      exit 1
+    fi
   fi
   for service in BACKEND FRONTEND; do
     variable="${service}_IMAGE"
@@ -163,10 +176,19 @@ if [ "$BACKEND_RUNNING" != "$BACKEND_EXPECTED" ] || [ "$FRONTEND_RUNNING" != "$F
   exit 1
 fi
 EXPECTED_VERSION="$(cat VERSION)"
+EXPECTED_RELEASED="$(python3 -c 'import json; print(json.load(open("frontend/public/version.json"))["released"])')"
 if [ "$(docker exec "$BACKEND_CID" python -c 'from app.version import APP_VERSION; print(APP_VERSION)' 2>/dev/null)" != "$EXPECTED_VERSION" ] || \
    ! docker exec "$FRONTEND_CID" grep -q "适用系统版本 v${EXPECTED_VERSION}" /usr/share/nginx/html/manual.html; then
   rollback
   err "容器版本与仓库 VERSION 不一致,部署记录未更新。"
+  exit 1
+fi
+if [ "$(docker exec "$BACKEND_CID" python -c 'from app.version import build_commit; print(build_commit())')" != "$HEAD_SHA" ] || \
+   [ "$(docker exec "$BACKEND_CID" python -c 'from app.version import RELEASE_DATE; print(RELEASE_DATE)')" != "$EXPECTED_RELEASED" ] || \
+   ! docker exec "$FRONTEND_CID" sh -c 'cat /usr/share/nginx/html/build-info.json' | \
+      python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("build_commit")==sys.argv[1] and d.get("version")==sys.argv[2] and d.get("released")==sys.argv[3] else 1)' "$HEAD_SHA" "$EXPECTED_VERSION" "$EXPECTED_RELEASED"; then
+  rollback
+  err "前后端构建提交与仓库不一致,部署记录未更新。"
   exit 1
 fi
 # 仅在健康、镜像 ID 和版本均验证通过后写入固定标签。之后单独运行

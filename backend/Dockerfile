@@ -21,6 +21,8 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
     fi
 
 COPY app ./app
+ARG BUILD_COMMIT=""
+ENV CW_BUILD_COMMIT=${BUILD_COMMIT}
 
 # 附件存储目录
 RUN mkdir -p /data/uploads
