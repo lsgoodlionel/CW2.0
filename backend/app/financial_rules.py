@@ -236,6 +236,53 @@ def list_references():
     return references()
 
 
+@router.get("/legal-library", dependencies=[Depends(_admin)])
+def legal_library():
+    from .legal_library import library
+    return library()
+
+
+@router.get("/legal-library/export", dependencies=[Depends(_admin)])
+def export_legal_library(format: Literal['json', 'csv'] = 'json'):
+    import json
+    from fastapi.responses import Response
+    from .legal_library import library
+    data = library()
+    if format == 'csv':
+        import csv
+        from io import StringIO
+        output = StringIO()
+        writer = csv.writer(output)
+        standard_labels = {'small': '小企业会计准则', 'enterprise': '企业会计准则', 'common': '通用（含税务）'}
+        writer.writerow(['目录版本', '层级', '机关', '文件', '准则范围', '地域', '文件状态', '官方地址',
+                         '算法/规则', '具体条文', '系统使用方法', '边界及待核事项', '实现模块', '原文留存', 'PDF SHA-256'])
+        for doc in data['documents']:
+            for usage in doc['usages'] or [{}]:
+                row = [data['version'], doc['level'], doc['authority'], doc['title'],
+                       '/'.join(standard_labels[s] for s in doc['standards']), doc['jurisdiction'], doc['status'], doc['url'],
+                       usage.get('title', doc['trace_status']), usage.get('clause', '待逐条核验'),
+                       usage.get('method', ''), usage.get('boundary', doc['verification']),
+                       '/'.join(usage.get('paths', [])), (doc['archive'] or {}).get('kind', '待留存'),
+                       (doc['archive'] or {}).get('sha256', '')]
+                writer.writerow(["'"+str(v) if str(v).startswith(('=', '+', '-', '@')) else v for v in row])
+        by_id = {d['id']: d for d in data['documents']}
+        for preset in data.get('presets', []):
+            for ref in preset['references']:
+                doc = by_id[ref['document_id']]
+                row = [data['version'], doc['level'], doc['authority'], doc['title'],
+                       standard_labels[preset['standard']], doc['jurisdiction'], doc['status'], doc['url'],
+                       preset['name']+' ('+preset['code']+')', ref['label']+(f" 第{ref['page']}页" if ref['page'] else ''),
+                       preset['rationale'], preset['required_evidence']+' '+preset['boundary'],
+                       'seed_financial_rules.py', (doc['archive'] or {}).get('kind', '待留存'),
+                       (doc['archive'] or {}).get('sha256', '')]
+                writer.writerow(["'"+str(v) if str(v).startswith(('=', '+', '-', '@')) else v for v in row])
+        return Response(('\ufeff'+output.getvalue()).encode('utf-8'), media_type='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': 'attachment; filename="cw-legal-audit.csv"'})
+    return Response(json.dumps(data, ensure_ascii=False, indent=2),
+                    media_type='application/json',
+                    headers={'Content-Disposition': 'attachment; filename="cw-legal-audit.json"'})
+
+
 @router.get("/standard-accounts", dependencies=[Depends(_admin)])
 def compare_standard_accounts(standard: Literal["small", "enterprise"] | None = None,
                               db: Session = Depends(get_db)):

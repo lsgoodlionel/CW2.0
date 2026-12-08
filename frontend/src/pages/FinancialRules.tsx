@@ -1,3 +1,4 @@
+import LegalLibrary from '../components/LegalLibrary'
 import { FillDetails } from './IndustryPackControl'
 import AccountMigrationReview, { MigrationPlan } from '../components/AccountMigrationReview'
 import FinancialAutomationOverview, { AutomationProfile, AccountPolicy, AccountPolicyDetails } from '../components/FinancialAutomationOverview'
@@ -34,7 +35,7 @@ export default function FinancialRules() {
   const tabs = ['auto','catalog','coverage','editor','versions','feedback','references','migration','reader']
   const activeTab = tabs.includes(param('tab')) ? param('tab') :
     param('preset') || param('signal') ? 'editor' : 'auto'
-  const advanced = param('advanced') === '1' || ['editor','feedback','references','migration','reader'].includes(activeTab)
+  const advanced = param('advanced') === '1' || ['editor','feedback','migration','reader'].includes(activeTab)
   const setActiveTab = (tab:string) => update({tab})
   const pagination = (name:string, pageSize:number, count=Infinity) => ({pageSize, showSizeChanger:false,
     current:Math.min(Math.max(1,Math.ceil(count/pageSize)),Math.max(1, Math.floor(Number(param(name))) || 1)), onChange:(n:number) => update({[name]:String(n)},true)})
@@ -70,7 +71,6 @@ export default function FinancialRules() {
   const packIndustry = param('industry') || pack?.industry || 'general'
   const [migrationError, setMigrationError] = useState(false)
   const [accountPack, setAccountPack] = useState<AccountPack | null>(null)
-  const referenceFilter = param('refs') || '全部'
   const openReference = (link: ReferenceLink) =>
     update({tab:'reader', from:activeTab, doc:link.document_id, page:String(link.page)})
   const [form] = Form.useForm()
@@ -196,23 +196,12 @@ export default function FinancialRules() {
     </Space>
     <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
       { key: 'auto', label: '企业自动方案' }, { key: 'catalog', label: '适用规则包' }, { key: 'coverage', label: '科目覆盖' },
-      { key: 'versions', label: '默认与例外版本' },
-      ...(advanced ? [{ key: 'editor', label: '例外规则调整' }, { key: 'feedback', label: '模型反馈' }, { key: 'migration', label: '科目迁移对照' }, { key: 'references', label: '法规目录' }] : []),
+      { key: 'versions', label: '默认与例外版本' }, { key: 'references', label: '法规目录' },
+      ...(advanced ? [{ key: 'editor', label: '例外规则调整' }, { key: 'feedback', label: '模型反馈' }, { key: 'migration', label: '科目迁移对照' }] : []),
       ...(activeTab === 'reader' ? [{key:'reader',label:'原文预览'}] : []),
     ]} />
-    {activeTab === 'references' ? <>
-      <Alert type="info" showIcon message="财税法规与执行指引库" description="PDF 随当前版本保存，支持在线预览和下载。条文须结合生效时间、企业执行准则及真实业务核对；目录链接只提示参考位置，不等于自动批准分录。" />
-      <Card title="分类查看">
-        <Select value={referenceFilter} onChange={v => update({refs:v},true)} style={{ width: 210, marginBottom: 16 }} options={['全部', '小企业会计准则', '企业会计准则', '通用'].map((value) => ({ value, label: value }))} />
-        <Table rowKey="id" size="small" pagination={false} dataSource={references.filter((item) => referenceFilter === '全部' || item.standard === referenceFilter)} columns={[
-          { title: '层级', render: (_: unknown, item: ReferenceDocument) => `${item.standard} / ${item.category}` },
-          { title: '文件', dataIndex: 'title' }, { title: '发布机关', dataIndex: 'authority' },
-          { title: '页数', dataIndex: 'pages' },
-          { title: '操作', render: (_: unknown, item: ReferenceDocument) => <Space><Button size="small" onClick={() => openReference({document_id:item.id,page:1,label:item.title})}>预览</Button><a href={item.pdf_url} download>下载 PDF</a><a href={item.official_url} target="_blank" rel="noreferrer">官方原文</a></Space> },
-        ]} />
-      </Card>
-    </> : activeTab === 'reader' ? <>
-      <Space wrap><Button onClick={() => setActiveTab(tabs.includes(param('from')) ? param('from') : 'references')}>返回来源页</Button>
+    {activeTab === 'references' ? <LegalLibrary selected={param('law')} select={id=>update({law:id},true)} companyStandard={pack?.standard}/> : activeTab === 'reader' ? <>
+      <Space wrap><Button onClick={() => setActiveTab(tabs.includes(param('from')) ? param('from') : 'references')}>返回来源页</Button><Button onClick={()=>update({tab:'references',law:param('doc')})}>查看该法规的条文与算法映射</Button>
         {currentReference && <a href={currentReference.pdf_url} download>下载 PDF</a>}</Space>
       {!currentReference && references.length > 0 && <Alert type="warning" message="目录中没有这份文件，请返回重新选择" />}
       {currentReference && <Card title={`${currentReference.title} · 第 ${page} 页`} extra={<a href={currentReference.official_url} target="_blank" rel="noreferrer">核对财政部原文</a>}>
