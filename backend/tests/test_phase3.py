@@ -12,6 +12,7 @@ from app.database import Base
 from app import models
 from app.tenant import install_tenant_isolation, set_current_tenant
 from app.tenant_provision import provision_tenant
+from app.config import settings
 
 
 def _new_db():
@@ -89,27 +90,29 @@ def run():
     src.add(models.TenantMembership(user_id=u.id, tenant_id=1, is_tenant_admin=False))
     src.commit()
     # 租户1 作用域导出
+    settings.deploy_mode='saas'
     set_current_tenant(1)
     zip_bytes = data_io.build_backup_zip(src)
     set_current_tenant(None); src.close()
 
     payload = _read_payload(zip_bytes)
-    check("导出版本39", payload["version"] == 39)
+    check("导出版本40", payload["version"] == 40)
     check("导出含租户1", [t["ref"] for t in payload["tenants"]] == [1])
-    check("导出含成员2", len(payload["tenant_memberships"]) == 2)
+    check("企业导出仅含普通成员", len(payload["tenant_memberships"]) == 1 and payload["tenant_memberships"][0]["username"] == "clerk")
 
     # 恢复到全新库(context=租户1)
     dst = _new_db()
+    _seed_base(dst)  # SaaS企业ZIP只能恢复到已有账套，保留现有管理员身份。
     set_current_tenant(1)
     zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
     counts = data_io._restore(dst, zf, payload)
     set_current_tenant(None)
     check("恢复科目81", counts["accounts"] == 81)
     check("恢复后租户存在", dst.scalar(select(func.count()).select_from(models.Tenant)) == 1)
-    check("恢复后成员2", dst.scalar(select(func.count()).select_from(models.TenantMembership)) == 2)
+    check("恢复后保留现有管理员并增加不可登录历史成员", dst.scalar(select(func.count()).select_from(models.TenantMembership)) == 2)
     check("恢复后用户存在admin", dst.scalar(select(models.User.id)
                                      .where(models.User.username == "admin")) is not None)
-    set_current_tenant(None); dst.close()
+    set_current_tenant(None); dst.close();settings.deploy_mode='private'
 
     print("\n结果:" + ("全部通过" if not failures else f"{len(failures)} 项失败: {failures}"))
     if failures:

@@ -117,7 +117,7 @@ function UserTab() {
     {
       title: '操作', width: 180, render: (_: unknown, r: UserRow) => (
         <Space>
-          <a onClick={() => openEdit(r)}>编辑</a>
+          {saas && r.profile_locked ? <Tag>管理员身份</Tag> : <a onClick={() => openEdit(r)}>编辑</a>}
           {saas ? <Tag>本人邮箱重设密码</Tag> : r.profile_locked ? <Tag>资料受保护</Tag> : <a onClick={() => { setPwOpen(r); pwForm.resetFields() }}>重置密码</a>}
           {!r.profile_locked && r.username !== 'admin' && (
             <Popconfirm title="删除该用户?" onConfirm={() => remove(r.id)}>
@@ -146,7 +146,7 @@ function UserTab() {
             <Select disabled={editing?.profile_locked} allowClear showSearch optionFilterProp="label"
               options={employees.map((e) => ({ value: e.id, label: e.name }))} />
           </Form.Item>
-          {editing?.profile_locked && <p>管理员或共享账号的资料、状态与密码由平台维护。</p>}
+          {editing?.profile_locked && <p>企业管理员不能作为下级成员编辑；本人可维护登录邮箱和口令，特殊恢复由平台审计办理。</p>}
           {admin ? <p>管理员已拥有全部权限。</p> : <>
           <Form.Item name="job_name" label="快捷岗位" extra={job?.note ?? '保存时创建或复用当前账套角色，权限与下方角色叠加。'}>
             <Select allowClear placeholder="可选岗位" options={jobs.map(j => ({ value: j.name, label: j.name }))} />

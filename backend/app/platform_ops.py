@@ -29,7 +29,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
 @router.get('/audit')
 def audit(db=Depends(get_db),_=Depends(require_super_admin)):
     from .identity_models import PlatformAudit
-    return [{key:getattr(row,key) for key in ('id','actor','action','method','path','status_code','created_at')} for row in db.scalars(select(PlatformAudit).order_by(PlatformAudit.id.desc()).limit(100))]
+    return [{key:getattr(row,key) for key in ('id','actor','action','reason','target_user_id','tenant_id','method','path','status_code','created_at')} for row in db.scalars(select(PlatformAudit).order_by(PlatformAudit.id.desc()).limit(100))]
 
 @router.get('/overview')
 def overview(db=Depends(get_db),_=Depends(require_super_admin)):

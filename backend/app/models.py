@@ -34,6 +34,7 @@ class Tenant(Base):
     owner_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
     notification_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
     notification_email_verified_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    notification_confirmed_by_user_id: Mapped[int | None] = mapped_column(Integer,nullable=True)
 
 
 class PlatformPlan(Base):
@@ -59,6 +60,9 @@ class TenantMembership(Base):
     tenant_id: Mapped[int] = mapped_column(
         ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     is_tenant_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
+    display_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    employee_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base
 from app import financial_rules, models, subscription  # 新账套初始化需要财务规则表
 from app.config import settings
+from fastapi import HTTPException
 from app.tenant import install_tenant_isolation, set_current_tenant
 
 
@@ -66,16 +67,14 @@ def run():
     settings.allow_self_registration = True
     try:
         db = _new_db()
-        res = auth_router.register(auth_router.RegisterIn(
-            tenant_name="新客户公司", username="owner", password="pass12", display_name="业主"), db)
-        check("注册返回令牌", bool(res["token"]) and res["user"]["username"] == "owner")
-        check("注册用户为租户管理员", res["user"]["is_tenant_admin"] is True)
-        set_current_tenant(None)
-        tenant = db.scalar(select(models.Tenant).where(models.Tenant.name == "新客户公司"))
-        check("注册租户为试用且有到期日",
-              tenant is not None and tenant.status == "trial" and tenant.expires_at >= today)
-        check("注册已预置科目", db.scalar(select(func.count()).select_from(models.Account)
-                                    .where(models.Account.tenant_id == tenant.id)) == 81)
+        try:
+            auth_router.register(auth_router.RegisterIn(
+                tenant_name="新客户公司", username="owner", password="pass12", display_name="业主"), db)
+            rejected=False
+        except HTTPException as exc:
+            rejected=exc.status_code==409
+        check("旧无邮箱注册被拒，须验证邮箱", rejected)
+        check("拒绝后未建租户", db.scalar(select(models.Tenant.id).where(models.Tenant.name == "新客户公司")) is None)
         set_current_tenant(None); db.close()
     finally:
         settings.deploy_mode, settings.allow_self_registration = prev_mode, prev_reg

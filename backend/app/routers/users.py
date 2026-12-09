@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, delete
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from types import SimpleNamespace
 
 from ..database import get_db
 from ..auth_mw import current_user
@@ -98,6 +99,14 @@ def _tenant_user_get(db: Session, user_id: int) -> models.User | None:
             return None
     return user
 
+def _managed_member(db, actor, user):
+    if not actor or actor.is_super_admin or not getattr(actor,'_is_tenant_admin',False):
+        raise HTTPException(403,'仅本企业管理员可维护下级成员')
+    member=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==get_current_tenant()).with_for_update())
+    if not member or member.is_tenant_admin or user.id==actor.id:
+        raise HTTPException(403,'只能维护本企业普通下级成员，管理员身份须走特殊恢复流程')
+    return member
+
 
 router = APIRouter(tags=["users"], dependencies=[Depends(require_workspace)])
 
@@ -118,14 +127,22 @@ def _user_rows(db, users):
     tid = get_current_tenant()
     members = db.scalars(select(models.TenantMembership).where(
         models.TenantMembership.user_id.in_([u.id for u in users]))).all()
+    own={m.user_id:m for m in members if m.tenant_id==tid}
     admins = {m.user_id for m in members if m.tenant_id == tid and m.is_tenant_admin}
     shared = {m.user_id for m in members if m.tenant_id != tid}
+    employee_ids={u.employee_id for u in users if u.employee_id}
+    employee_ids.update(m.employee_id for m in own.values() if m.employee_id)
     employees = set(db.scalars(select(models.Employee.id).where(
-        models.Employee.id.in_([u.employee_id for u in users if u.employee_id]))))
+        models.Employee.id.in_(employee_ids))))
     rows = []
     for u in users:
         row = _user_out(u, u.id in admins)
-        row["profile_locked"] = is_saas() and (u.is_super_admin or u.id in admins or u.id in shared)
+        row["profile_locked"] = is_saas() and (u.is_super_admin or u.id in admins)
+        if is_saas() and u.id in own:
+            m=own[u.id]
+            row['display_name']=m.display_name if m.display_name is not None else u.display_name
+            row['employee_id']=m.employee_id if m.employee_id is not None else u.employee_id
+            row['is_active']=m.is_active and u.is_active
         if row["employee_id"] not in employees:
             row["employee_id"] = None
         rows.append(row)
@@ -169,6 +186,25 @@ def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     data = payload.model_dump(exclude_unset=True)
+    if is_saas():
+        member=_managed_member(db,actor,user)
+        if 'display_name' in data and data['display_name'] is not None:
+            name=data['display_name'].strip()
+            if len(name)>60:raise HTTPException(422,'本企业成员姓名不得超过60字')
+            member.display_name=name
+        if 'employee_id' in data:
+            _check_employee(db,data['employee_id']);member.employee_id=data['employee_id']
+        if 'is_active' in data and data['is_active'] is not None:
+            member.is_active=data['is_active']  # JWT每请求重查本租户成员状态，不撤其他租户会话。
+        if payload.role_ids is not None or payload.job_name or payload.preset_role_ids:
+            ids=payload.role_ids if payload.role_ids is not None else [r.id for r in user.roles]
+            employee_id = member.employee_id
+            if employee_id is None and 'employee_id' not in data:
+                legacy_employee = tenant_get(db, models.Employee, user.employee_id) if user.employee_id else None
+                employee_id = legacy_employee.id if legacy_employee else None
+            _set_roles(db,user,ids+_suggested_roles(db,SimpleNamespace(employee_id=employee_id),payload))
+        db.commit();db.refresh(user)
+        return _user_rows(db,[user])[0]
     # 超管身份不在此页管理(仅「平台管理」可设),此处仅改本租户用户资料/角色
     changes = {k: v for k, v in data.items() if k not in ("role_ids", "job_name", "preset_role_ids") and
                (v is not None or k == "employee_id") and getattr(user, k) != v}
@@ -206,7 +242,7 @@ def delete_user(user_id: int, db: Session = Depends(get_db), actor=Depends(curre
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     if is_saas():
-        membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==get_current_tenant()))
+        membership=_managed_member(db,actor,user)
         from ..membership_svc import remove
         remove(db,membership);db.commit();return
     if user.username == "admin":

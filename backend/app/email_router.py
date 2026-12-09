@@ -86,20 +86,21 @@ def complete_bind(payload:CompleteIn,request:Request,db=Depends(get_db),actor=De
 @router.get('/api/company/notifications')
 def company_notifications(db=Depends(get_db),actor=Depends(tenant_admin)):
  t=db.get(models.Tenant,get_current_tenant());u=db.get(models.User,actor.id)
- return dict(email=t.notification_email,verified=bool(t.notification_email_verified_at),suggested=u.email if u.email_verified_at else None,mail_available=mail.ready(mail.get(db)),fallback='未另设地址时发送给本企业已验证邮箱的管理员，不使用其他企业或平台账号邮箱')
+ valid=mail.contact_valid(db,t)
+ return dict(email=t.notification_email if valid else None,verified=valid,suggested=u.email if u.email_verified_at else None,mail_available=mail.ready(mail.get(db)),fallback='未另设地址时发送给本企业已验证邮箱的管理员，不使用其他企业或平台账号邮箱')
 
 @router.post('/api/company/notifications')
 def set_contact(payload:EmailIn,request:Request,db=Depends(get_db),actor=Depends(tenant_admin)):
  address=mail.email(payload.email);u=db.get(models.User,actor.id);t=db.get(models.Tenant,get_current_tenant())
  if u.email_verified_at and u.email==address:
-  t.notification_email=address;t.notification_email_verified_at=mail.now();db.commit();return dict(success=True,confirmed=True)
+  t.notification_email=address;t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=u.id;db.commit();return dict(success=True,confirmed=True)
  row=identity.issue(db,address,'contact',ip(request),dict(actor_id=u.id,tenant_id=t.id));db.commit();return identity.public_challenge(row)
 
 @router.post('/api/company/notifications/confirm')
 def confirm_contact(payload:CompleteIn,db=Depends(get_db),actor=Depends(tenant_admin)):
  row=identity.checked(db,payload.challenge_id,payload.code,payload.token,{'contact'},actor.id)
  if row.context['tenant_id']!=get_current_tenant():raise HTTPException(403,'通知地址验证不属于当前企业')
- t=db.get(models.Tenant,get_current_tenant());t.notification_email=row.email;t.notification_email_verified_at=mail.now();row.used_at=mail.now();db.commit();return dict(success=True,confirmed=True)
+ t=db.get(models.Tenant,get_current_tenant());t.notification_email=row.email;t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=actor.id;row.used_at=mail.now();db.commit();return dict(success=True,confirmed=True)
 
 @router.post('/api/company/members/invite',status_code=201)
 def invite_member(payload:InviteIn,request:Request,db=Depends(get_db),actor=Depends(tenant_admin)):

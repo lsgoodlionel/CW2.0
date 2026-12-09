@@ -47,6 +47,8 @@ def tick():
     challenge=db.get(EmailChallenge,row.event_key.removeprefix('verify:'))
     if not challenge or challenge.used_at or challenge.expires_at<=mail.now():
      row.state='canceled';row.last_error='验证已完成或过时，不再发送，请按需要重新申请';db.commit();continue
+   if row.tenant_id and row.event_type not in {'verify','activated','password_changed','email_changed','account_recovery','test'} and row.recipient not in mail.recipients(db,row.tenant_id):
+    row.state='canceled';row.last_error='收件身份或本企业通知地址已变化，取消旧队列投递';db.commit();continue
    row.state='sending';row.lease_until=mail.now()+timedelta(seconds=60);row.attempts+=1;number=row.id;db.commit()
    try:
     content=mail.unseal(row.encrypted_message);message=EmailMessage()

@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 39
+EXPORT_VERSION = 40
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -95,7 +95,8 @@ def build_backup_zip(db: Session) -> bytes:
     # 多租户作用域:租户上下文下(scope_tid 非空)仅导出该租户及其成员;
     # 无上下文(命令行/平台全量)导出全部。Tenant/TenantMembership/User 非租户隔离表,直查全量后按作用域筛选。
     from ..tenant import get_current_tenant
-    scope_tid = get_current_tenant()
+    from ..config import is_saas
+    scope_tid = get_current_tenant() if is_saas() else None
     from .. import payment_backup,identity_backup
     all_tenants = db.scalars(select(models.Tenant).order_by(models.Tenant.id)).all()
     tenants = [t for t in all_tenants if scope_tid is None or t.id == scope_tid]
@@ -110,6 +111,7 @@ def build_backup_zip(db: Session) -> bytes:
     # 恢复端 _ensure_super_admin 会在缺少超管时兜底重建,无需在导出中夹带。
     export_users = [u for u in all_users
                     if scope_tid is None or u.id in scope_user_ids and not u.is_super_admin]
+    export_user_ids={u.id for u in export_users}
     scope_tenant_name = next((t.name for t in tenants if t.id == scope_tid), None)
 
     payload = {
@@ -347,13 +349,13 @@ def build_backup_zip(db: Session) -> bytes:
              "is_active": t.is_active, "note": t.note or "",
              "plan": t.plan, "status": t.status,
              "expires_at": t.expires_at or "", "max_users": t.max_users,
-             **({"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at)} if scope_tid is None else {})}
+             **({"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
             for t in tenants
         ],
         "tenant_memberships": [
             {"tenant_ref": m.tenant_id, "username": uid_to_username.get(m.user_id, ""),
-             "is_tenant_admin": m.is_tenant_admin}
-            for m in memberships if uid_to_username.get(m.user_id)
+             "is_tenant_admin": m.is_tenant_admin,"is_active":m.is_active,"display_name":m.display_name,"employee_ref":m.employee_id}
+            for m in memberships if m.user_id in export_user_ids and uid_to_username.get(m.user_id)
         ],
         "auth_presets": [
             {"org_unit_ref": p.org_unit_id, "emp_role_type": p.emp_role_type,
@@ -1028,17 +1030,27 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
 
     # 租户级恢复:成员关系只增不删(保留导入者等现有成员),已有成员的管理员标记不变
     existing_members: set[int] = set()
+    existing_member_rows:dict[int,models.TenantMembership]={}
     if scope_tid is not None:
-        existing_members = set(db.scalars(select(models.TenantMembership.user_id).where(
-            models.TenantMembership.tenant_id == scope_tid)).all())
+        existing_member_rows={m.user_id:m for m in db.scalars(select(models.TenantMembership).where(models.TenantMembership.tenant_id==scope_tid))}
+        existing_members=set(existing_member_rows)
 
-    def _add_member(user_id: int, tenant_id: int, is_admin: bool) -> None:
+    def _add_member(user_id: int, tenant_id: int, is_admin: bool, source:dict|None=None) -> None:
         if tenant_id == scope_tid:
             if user_id in existing_members:
+                if source:
+                    employee=ref_to_emp.get(source.get('employee_ref'))
+                    if source.get('employee_ref') is not None and not employee:raise ValueError('成员员工引用在当前企业恢复后无效')
+                    existing_member_rows[user_id].employee_id=employee.id if employee else None
                 return
             existing_members.add(user_id)
+        source=source or {}
+        employee=ref_to_emp.get(source.get('employee_ref'))
+        if source.get('employee_ref') is not None and not employee:raise ValueError('成员员工引用在当前企业恢复后无效')
         db.add(models.TenantMembership(
-            user_id=user_id, tenant_id=tenant_id, is_tenant_admin=is_admin))
+            user_id=user_id, tenant_id=tenant_id, is_tenant_admin=is_admin if scope_tid is None else False,
+            is_active=source.get('is_active',True) if scope_tid is None else False,
+            display_name=source.get('display_name'),employee_id=employee.id if employee else None))
 
     # 3e-2. 租户成员关系(用户名 → 用户,tenant_ref → 已重建租户 id)
     if payload.get("tenant_memberships"):
@@ -1047,7 +1059,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             tid_new = ref_to_tenant_id.get(m.get("tenant_ref"))
             if user is None or tid_new is None:
                 continue
-            _add_member(user.id, tid_new, m.get("is_tenant_admin", False))
+            _add_member(user.id, tid_new, m.get("is_tenant_admin", False),m)
     else:
         # 旧备份(<21)无成员数据:所有用户并入(2b 兜底建的)默认租户,超管为管理员
         default_tid = next(iter(ref_to_tenant_id.values()), None)
@@ -1055,6 +1067,13 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             for usr in username_to_user.values():
                 _add_member(usr.id, default_tid, bool(usr.is_super_admin))
     db.flush()
+    if scope_tid is None:
+        for source in payload.get('tenants',[]):
+            tenant=db.get(models.Tenant,source.get('ref'))
+            username=source.get('notification_confirmed_by_username')
+            if tenant and username:
+                confirmer=username_to_user.get(username)
+                tenant.notification_confirmed_by_user_id=confirmer.id if confirmer else None
 
     for pr in payload.get("auth_presets", []):
         role = name_to_role.get(pr.get("role_name"))

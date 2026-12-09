@@ -11,7 +11,8 @@ from sqlalchemy import create_engine, select, delete, func, update
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app import models
+from app import models,identity_models
+from app.config import settings
 from app.tenant import install_tenant_isolation, set_current_tenant
 
 
@@ -69,6 +70,7 @@ def run():
     src.add(u); src.flush()
     src.add(models.TenantMembership(user_id=u.id, tenant_id=5, is_tenant_admin=True))
     src.commit()
+    settings.deploy_mode='saas'
     set_current_tenant(5)
     src.add(models.Account(code="1001", name="现金5", category="asset", direction="debit"))
     src.commit()
@@ -80,14 +82,19 @@ def run():
     check("导出用户仅本租户成员", [u["username"] for u in payload["users"]] == ["boss5"])
 
     dst = _new_db()
+    set_current_tenant(None)
+    dst.add(models.Tenant(id=5,name='目标租户五',code='target5'))
+    owner=models.User(username='existing-owner5',password_hash='h',is_active=True)
+    dst.add(owner);dst.flush();dst.add(models.TenantMembership(user_id=owner.id,tenant_id=5,is_tenant_admin=True));dst.commit()
     set_current_tenant(5)
     data_io._restore(dst, zipfile.ZipFile(io.BytesIO(zip_bytes)), payload)
     set_current_tenant(None)
     tenant_ids = sorted(t.id for t in dst.scalars(select(models.Tenant)).all())
     check("恢复后无幽灵租户1", tenant_ids == [5])
     m_tids = sorted(m.tenant_id for m in dst.scalars(select(models.TenantMembership)).all())
-    check("成员仅属租户5", m_tids == [5])
+    check("成员仅属租户5且现有管理员不被覆盖", m_tids == [5,5] and owner.is_active)
     dst.close()
+    settings.deploy_mode='private'
 
     print("\n结果:" + ("全部通过" if not failures else f"{len(failures)} 项失败: {failures}"))
     if failures:

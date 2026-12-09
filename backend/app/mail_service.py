@@ -18,6 +18,7 @@ PROVIDERS={
  'other':dict(label='其他邮箱（预设）',host='',port=465,tls='ssl',auth_mode='password'),
 }
 TEMPLATES={
+ 'account_recovery':dict(label='特殊账号维护',subject='【{platform_name}】账号维护通知',body='账套：{tenant_name}。平台维护了账号设置：{result}。旧登录会话已撤销；如非本人知悉，请及时联系运营人员。{link}',enabled=True),
  'verify':dict(label='邮箱验证/邀请',subject='【{platform_name}】邮箱验证',body='本次操作：{result}\n账套/身份：{tenant_name}\n请在{minutes}分钟内使用验证码：{code}\n或打开：{link}\n如非本人申请，请忽略，不要把验证码交给他人。',enabled=True),
  'activated':dict(label='注册与激活成功',subject='【{platform_name}】账号已激活',body='您的邮箱已验证，可使用邮箱登录。账套：{tenant_name}。\n登录：{link}',enabled=True),
  'payment_paid':dict(label='订阅支付确认',subject='【{platform_name}】订阅付款已确认',body='账套：{tenant_name}\n订单：{order_no}\n金额：{amount}元\n套餐：{plan_name}\n权益处理：{result}\n请在系统查看，邮件不代替发票或会计凭证。\n{link}',enabled=True),
@@ -181,11 +182,18 @@ def enqueue(db,event,key,recipient,values,tenant_id=None,required=False):
  except IntegrityError:return db.scalar(select(MailOutbox).where(MailOutbox.event_key==key))
  return row
 
+def contact_valid(db,tenant):
+ if not tenant.notification_email or not tenant.notification_email_verified_at:return False
+ admin=db.scalar(select(models.User).join(models.TenantMembership,models.TenantMembership.user_id==models.User.id).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.is_tenant_admin.is_(True),models.TenantMembership.is_active.is_(True),models.User.is_super_admin.is_(False),models.User.is_active.is_(True),models.User.id==tenant.notification_confirmed_by_user_id)) if tenant.notification_confirmed_by_user_id else None
+ if admin and admin.email_verified_at:return True
+ # 旧版本没有确认人记录时，仅接受仍属本企业的已验证管理员本人邮箱。
+ return bool(db.scalar(select(models.User.id).join(models.TenantMembership,models.TenantMembership.user_id==models.User.id).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.is_tenant_admin.is_(True),models.TenantMembership.is_active.is_(True),models.User.is_super_admin.is_(False),models.User.is_active.is_(True),models.User.email==tenant.notification_email,models.User.email_verified_at.is_not(None))))
+
 def recipients(db,tenant_id):
  tenant=db.get(models.Tenant,tenant_id)
  if not tenant:return []
- if tenant.notification_email and tenant.notification_email_verified_at:return [tenant.notification_email]
- return list(db.scalars(select(models.User.email).join(models.TenantMembership,models.TenantMembership.user_id==models.User.id).where(models.TenantMembership.tenant_id==tenant_id,models.TenantMembership.is_tenant_admin.is_(True),models.User.is_super_admin.is_(False),models.User.is_active.is_(True),models.User.email_verified_at.is_not(None),models.User.email.is_not(None))).unique())
+ if contact_valid(db,tenant):return [tenant.notification_email]
+ return list(db.scalars(select(models.User.email).join(models.TenantMembership,models.TenantMembership.user_id==models.User.id).where(models.TenantMembership.tenant_id==tenant_id,models.TenantMembership.is_tenant_admin.is_(True),models.TenantMembership.is_active.is_(True),models.User.is_super_admin.is_(False),models.User.is_active.is_(True),models.User.email_verified_at.is_not(None),models.User.email.is_not(None))).unique())
 def notify(db,event,key,tenant_id,values):
  c=get(db)
  if not ready(c):return

@@ -1,12 +1,14 @@
 """鉴权中间件:全站强制登录 + 按路径的权限校验。超管放行一切。"""
 from sqlalchemy import select
 from sqlalchemy.orm import noload
+from sqlalchemy.orm.attributes import set_committed_value
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import auth_svc, models
-from .config import settings
+from .config import settings, is_saas
+from . import tenant as tenant_ctx
 from .database import SessionLocal
 import re
 
@@ -36,6 +38,13 @@ def _load_user(uid: int):
         if not auth_svc.platform_operator(user):
             db.refresh(user,['roles'])
             _ = [(r.id, [p.perm for p in r.permissions]) for r in user.roles]
+            if is_saas() and (tid:=tenant_ctx.get_current_tenant()) is not None:
+                member=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==uid,models.TenantMembership.tenant_id==tid,models.TenantMembership.is_active.is_(True)))
+                if member:
+                    employee_id=member.employee_id if member.employee_id is not None else user.employee_id
+                    employee=db.get(models.Employee,employee_id) if employee_id else None
+                    set_committed_value(user,'employee_id',employee_id if employee and employee.tenant_id==tid else None)
+                    if member.display_name is not None:set_committed_value(user,'display_name',member.display_name)
         db.expunge(user)
         return user
     finally:
@@ -48,7 +57,8 @@ def _membership_role(uid: int, tid: int) -> bool | None:
     try:
         return db.scalar(select(models.TenantMembership.is_tenant_admin).where(
             models.TenantMembership.user_id == uid,
-            models.TenantMembership.tenant_id == tid))
+            models.TenantMembership.tenant_id == tid,
+            models.TenantMembership.is_active.is_(True)))
     finally:
         db.close()
 

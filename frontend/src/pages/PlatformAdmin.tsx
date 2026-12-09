@@ -49,6 +49,7 @@ interface PlatformMember {
   username: string
   display_name: string
   is_tenant_admin: boolean
+  is_active: boolean
 }
 
 // 超级管理员列表项(后端 /platform/users 契约,本地 interface)
@@ -278,14 +279,24 @@ interface MemberTabProps {
 
 function MemberTab({focusTenantId,tenants,reload}:MemberTabProps){
  const [selected,setSelected]=useState<number|null>(null),[members,setMembers]=useState<PlatformMember[]>([]),[email,setEmail]=useState(''),[busy,setBusy]=useState(false)
+ const [recovery,setRecovery]=useState<PlatformMember|null>(null),[recoveryForm]=Form.useForm()
  useEffect(()=>{if(focusTenantId!=null)setSelected(focusTenantId)},[focusTenantId])
  useEffect(()=>{let active=true;setMembers([]);if(selected!=null)http.get(`/platform/tenants/${selected}/members`).then(r=>{if(active)setMembers(r.data)});return()=>{active=false}},[selected])
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台只核对账号隶属，不直接授予企业账务权限" description="空租户可邀请首位负责人，须由本人验证邮箱；已有企业的新增成员及岗位授权由该企业管理员办理。平台仍可撤销异常成员关系，但不得移除最后一位有效管理员。"/>
   <Select style={{width:300}} placeholder="选择租户" value={tenants.some(t=>t.id===selected)?selected:undefined} onChange={setSelected} options={tenants.map(t=>({value:t.id,label:t.name}))}/>
-  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_tenant_admin?'企业管理员':'成员'},{title:'异常处理',render:(_,m)=><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm>}]}/>
+  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_tenant_admin?'企业管理员':'成员'},{title:'状态',render:(_,m)=>m.is_active?'启用':'停用'},{title:'异常处理',render:(_,m)=><Space><Button size="small" onClick={()=>{setRecovery(m);recoveryForm.setFieldsValue({reason:'',display_name:m.display_name,member_active:m.is_active,is_tenant_admin:m.is_tenant_admin,send_reset:false})}}>特殊维护</Button><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm></Space>}]}/>
    {!members.length && <Space><Input placeholder="负责人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/><Button loading={busy} disabled={!email} onClick={async()=>{setBusy(true);try{await http.post(`/platform/tenants/${selected}/owner-invite`,{email});message.success('邀请已排队，负责人验证后才生效');setEmail('')}finally{setBusy(false)}}}>邀请企业负责人</Button></Space>}
   </>}
+  <Modal title={recovery?`特殊账号维护：${recovery.username} · ${tenants.find(t=>t.id===selected)?.name||''}`:''} open={!!recovery} onCancel={()=>setRecovery(null)} onOk={async()=>{const v=await recoveryForm.validateFields();await http.post(`/platform/users/${recovery!.user_id}/recovery`,{...v,tenant_id:selected});setRecovery(null);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);message.success('已记录原因并撤销旧会话；本人可查收安全通知')}}>
+   <Form form={recoveryForm} layout="vertical"><Alert type="warning" showIcon message="仅用于异常恢复；不接管企业账务或代设密码" description="目标必须是本企业既有成员。姓名、成员启停和管理员标志只影响本企业；重设链接只发本人已验证邮箱。"/>
+    <Form.Item name="reason" label="异常原因与授权依据（进入平台审计）" rules={[{required:true,min:15}]}><Input.TextArea rows={3}/></Form.Item>
+    <Form.Item name="display_name" label="本企业显示姓名"><Input maxLength={60}/></Form.Item>
+    <Form.Item name="member_active" label="本企业成员启用" valuePropName="checked"><Switch/></Form.Item>
+    <Form.Item name="is_tenant_admin" label="本企业管理员" valuePropName="checked"><Switch/></Form.Item>
+    <Form.Item name="send_reset" label="向本人验证邮箱发送密码重设链接" valuePropName="checked"><Switch/></Form.Item>
+   </Form>
+  </Modal>
  </Space>
 }
 
@@ -332,7 +343,7 @@ function SuperAdminTab() {
     },
     {
       title: '操作', width: 140, render: (_: unknown, user: PlatformUser) => (
-        <Space><a onClick={() => { setEditingUser(user); editUserForm.resetFields(); editUserForm.setFieldsValue(user) }}>维护账号</a><Popconfirm
+        <Space>{user.is_super_admin?<a onClick={() => { setEditingUser(user); editUserForm.resetFields(); editUserForm.setFieldsValue(user) }}>维护平台账号</a>:<Tag>企业特殊维护见成员管理</Tag>}<Popconfirm
           title={user.is_super_admin ? '取消该用户的超级管理员?' : '设为超级管理员?'}
           onConfirm={() => toggleSuperAdmin(user)}
         >

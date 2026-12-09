@@ -173,7 +173,7 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 snapshot = data_io.build_backup_zip(db)
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
-                    assert payload["version"] == 39
+                    assert payload["version"] == 40
                     assert payload["intake_documents"][0]["claim_ref"] == claim.id
                     assert payload["intake_batch_groups"][0]["document_refs"] == [document.id]
                     assert payload["intake_batches"][0]["grouping_status"] == "completed"

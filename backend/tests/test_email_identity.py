@@ -115,12 +115,13 @@ def test_private_backup_preserves_email_but_revokes_sessions_and_sends_nothing(c
  import io,json,zipfile
  from app.routers import data_io
  db,t,u,_,c,_=configured
- monkeypatch.setattr(settings,'deploy_mode','private');monkeypatch.setattr(settings,'upload_dir',str(tmp_path));set_current_tenant(None)
+ monkeypatch.setattr(settings,'deploy_mode','private');monkeypatch.setattr(settings,'upload_dir',str(tmp_path));set_current_tenant(t.id)
  u.email='operator@example.com';u.email_verified_at=mail.now();db.commit()
  proof=identity.issue(db,'restore@example.com','reset','synthetic');db.commit();old_token=auth_svc.make_token(u.id,t.id);proof_id=proof.id
  blob=data_io.build_backup_zip(db)
  with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-  payload=json.loads(archive.read('data.json'));assert payload['version']==39
+  payload=json.loads(archive.read('data.json'));assert payload['version']==40
+  assert payload['platform_identity'] and any(row['email']=='operator@example.com' for row in payload['users'])
   data_io._restore(db,archive,payload)
  user=db.scalar(select(models.User).where(models.User.email=='operator@example.com'))
  assert user.email_verified_at and user.auth_version!=auth_svc.parse_token_payload(old_token)['av']
@@ -190,7 +191,9 @@ def test_monthly_platform_receipt_summary_is_tenant_scoped_and_deduplicated(conf
  from app import payment_service
  from app.payment_models import PaymentOrder
  db,t,u,engine,c,sent=configured
- t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();db.commit()
+ u.is_super_admin=False;u.email='owner@example.test';u.email_verified_at=mail.now()
+ db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True))
+ t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=u.id;db.commit()
  ledger=(db,t,u,engine);o=order(ledger);payment_service.accept(db,o,paid(o),'notify','synthetic-monthly')
  o.paid_at=datetime(2026,11,15,4,0,0);db.commit()
  monkeypatch.setattr(mail,'now',lambda:datetime(2026,12,1,1,0,0))
@@ -200,3 +203,53 @@ def test_monthly_platform_receipt_summary_is_tenant_scoped_and_deduplicated(conf
  body=mail.unseal(rows[0].encrypted_message)['body']
  assert '2026-11' in body and '100.00' in body and '1' in body
  assert 'PRIVATE KEY' not in body and 'SYNTHETIC_MAIL_CODE' not in body
+
+def test_tenant_member_profile_and_status_do_not_change_shared_email_identity(configured):
+ from app.routers import users,auth
+ db,t,admin,_,_,_=configured
+ admin.is_super_admin=False;admin._is_tenant_admin=True
+ t2=models.Tenant(name='第二企业',code='second',is_active=True,plan='trial',status='active')
+ shared=models.User(username='shared-identity',password_hash=auth_svc.hash_password('shared-password'),email='shared@example.test',email_verified_at=mail.now(),display_name='本人姓名',is_active=True)
+ db.add_all([t2,shared]);db.flush()
+ first=models.TenantMembership(user_id=shared.id,tenant_id=t.id)
+ second=models.TenantMembership(user_id=shared.id,tenant_id=t2.id)
+ db.add_all([models.TenantMembership(user_id=admin.id,tenant_id=t.id,is_tenant_admin=True),first,second]);db.commit()
+ set_current_tenant(t.id)
+ employee=models.Employee(name='本企业员工',tenant_id=t.id);db.add(employee);db.commit()
+ result=users.update_user(shared.id,users.UserUpdate(display_name='本企业岗位姓名',employee_id=employee.id,is_active=False),db,admin)
+ assert result['display_name']=='本企业岗位姓名' and result['employee_id']==employee.id and not result['is_active']
+ assert shared.display_name=='本人姓名' and shared.is_active and shared.email=='shared@example.test'
+ assert [tenant.id for tenant,_ in auth._memberships(db,shared)]==[t2.id]
+ set_current_tenant(t2.id)
+ other=users.list_users(db)
+ assert next(row for row in other if row['id']==shared.id)['display_name']=='本人姓名'
+ set_current_tenant(None)
+
+def test_custom_contact_and_queued_billing_mail_stop_after_admin_leaves(configured,monkeypatch):
+ db,t,_,engine,_,sent=configured
+ owner=models.User(username='mail-owner',password_hash='x',email='owner@example.test',email_verified_at=mail.now(),is_active=True)
+ db.add(owner);db.flush();membership=models.TenantMembership(user_id=owner.id,tenant_id=t.id,is_tenant_admin=True);db.add(membership)
+ t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=owner.id;db.commit()
+ assert mail.recipients(db,t.id)==['billing@example.test']
+ mail.notify(db,'expiry_1','queued-expiry',t.id,{'expires_at':'2026-12-10'});db.commit()
+ row=db.scalar(select(MailOutbox).where(MailOutbox.event_type=='expiry_1'))
+ membership.is_active=False;db.commit()
+ assert mail.recipients(db,t.id)==[]
+ monkeypatch.setattr(mail_worker,'SessionLocal',sessionmaker(bind=engine,expire_on_commit=False))
+ mail_worker.tick();db.expire_all()
+ assert db.get(MailOutbox,row.id).state=='canceled' and not sent
+
+def test_special_platform_recovery_checks_other_tenant_last_admin_and_audits(configured):
+ from app.platform_account_recovery import recover,RecoveryIn
+ from app.identity_models import PlatformAudit
+ db,t,operator,_,_,_=configured
+ other=models.Tenant(name='共享身份的另一企业',code='other',is_active=True)
+ user=models.User(username='recovery-target',password_hash='x',email='target@example.test',email_verified_at=mail.now(),is_active=True)
+ db.add_all([other,user]);db.flush()
+ db.add_all([models.TenantMembership(user_id=user.id,tenant_id=t.id),models.TenantMembership(user_id=user.id,tenant_id=other.id,is_tenant_admin=True)]);db.commit()
+ base=dict(tenant_id=t.id,reason='已取得企业授权，纠正原成员状态并保留审计')
+ with pytest.raises(HTTPException):recover(user.id,RecoveryIn(**base,global_active=False,acknowledge_all_tenants=True),db,operator)
+ db.rollback()
+ result=recover(user.id,RecoveryIn(**base,display_name='本企业恢复姓名',member_active=True),db,operator)
+ assert result['old_sessions_revoked'] and user.is_active
+ assert db.scalar(select(PlatformAudit).where(PlatformAudit.target_user_id==user.id,PlatformAudit.tenant_id==t.id)).reason==base['reason']

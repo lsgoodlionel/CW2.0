@@ -75,7 +75,7 @@ def invite(db,actor,tenant,address,is_admin,role_ids,ip,owner=False):
  if existing and existing.is_super_admin:raise HTTPException(409,'平台账号不能兼任企业身份，请使用独立企业邮箱账号')
  if not owner:
   membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==actor.id))
-  if not membership or not membership.is_tenant_admin or actor.is_super_admin:raise HTTPException(403,'仅本企业管理员可邀请成员')
+  if not membership or not membership.is_active or not membership.is_tenant_admin or actor.is_super_admin:raise HTTPException(403,'仅本企业管理员可邀请成员')
  else:
   if not auth_svc.platform_operator(actor):raise HTTPException(403,'仅平台运营可开通首位负责人')
   has_owner=db.scalar(select(models.TenantMembership.id).join(models.User,models.User.id==models.TenantMembership.user_id).where(models.TenantMembership.tenant_id==tenant.id,models.User.is_super_admin.is_(False)).limit(1))
@@ -109,6 +109,7 @@ def complete_public(db,number,code,token,pw):
   from .tenant_codes import assign
   assign(db,tenant)
   db.add(models.TenantMembership(user_id=user.id,tenant_id=tenant.id,is_tenant_admin=True));db.flush()
+  tenant.notification_confirmed_by_user_id=user.id
   from .tenant_provision import provision_tenant
   provision_tenant(db,tenant.id,commit=False)
  elif row.purpose=='reset':
@@ -135,7 +136,7 @@ def complete_public(db,number,code,token,pw):
   if row.purpose=='owner_invite':
    if not auth_svc.platform_operator(creator):raise HTTPException(403,'邀请人的平台身份已失效')
   else:
-   permission=db.scalar(select(models.TenantMembership.is_tenant_admin).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==creator.id))
+   permission=db.scalar(select(models.TenantMembership.is_tenant_admin).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==creator.id,models.TenantMembership.is_active.is_(True)))
    if not permission or creator.is_super_admin:raise HTTPException(403,'邀请人的企业管理员身份已失效')
   if user and (user.is_super_admin or not user.is_active):raise HTTPException(409,'该邮箱身份不能加入企业，请使用独立启用的企业账号')
   if user:
@@ -146,10 +147,13 @@ def complete_public(db,number,code,token,pw):
   if not membership:
    if subscription.quota_exceeded(db,tenant):raise HTTPException(409,'账套人数已达上限，请联系管理员后重试')
    membership=models.TenantMembership(user_id=user.id,tenant_id=tenant.id,is_tenant_admin=row.context['is_admin']);db.add(membership)
-  elif row.context['is_admin']:membership.is_tenant_admin=True
+  else:
+   if not membership.is_active and subscription.quota_exceeded(db,tenant):raise HTTPException(409,'账套人数已达上限，请联系管理员后重试')
+   membership.is_active=True
+   if row.context['is_admin']:membership.is_tenant_admin=True
   if row.purpose=='owner_invite':
    if tenant.owner_email!=row.email:raise HTTPException(409,'负责人邀请已变更，请使用最新邀请')
-   tenant.notification_email=row.email;tenant.notification_email_verified_at=mail.now()
+   tenant.notification_email=row.email;tenant.notification_email_verified_at=mail.now();tenant.notification_confirmed_by_user_id=user.id
   for rid in row.context.get('role_ids',[]):
    role=db.scalar(select(models.Role).where(models.Role.id==rid,models.Role.tenant_id==tenant.id).execution_options(skip_tenant=True))
    if not role:raise HTTPException(409,'邀请角色已变化，请重新邀请')
@@ -163,6 +167,12 @@ def complete_bind(db,actor,number,code,token):
  unused_address(db,row.email,user.id)
  old=user.email if user.email_verified_at else None
  user.email=row.email;user.email_verified_at=mail.now();user.auth_version=(user.auth_version or 0)+1;row.used_at=mail.now()
+ if old and old!=row.email:
+  for tenant in db.scalars(select(models.Tenant).where(models.Tenant.notification_confirmed_by_user_id==user.id)):
+   if tenant.notification_email==old:
+    tenant.notification_email=row.email;tenant.notification_email_verified_at=mail.now()
+   else:tenant.notification_email_verified_at=None
+   if tenant.owner_email==old:tenant.owner_email=row.email
  for pending in db.scalars(select(EmailChallenge).where(EmailChallenge.purpose=='bind',EmailChallenge.used_at.is_(None))):
   if pending.context.get('actor_id')==actor.id:pending.used_at=mail.now()
  cfg=mail.get(db)

@@ -3,7 +3,8 @@ import {Alert,Button,Card,Descriptions,Space,Statistic,Table,Tag} from 'antd'
 import {http} from '../api'
 export default function PlatformOverview(){
  const [data,setData]=useState<any>(null)
- async function load(){setData((await http.get('/platform/overview')).data)}
+ const [audit,setAudit]=useState<any[]>([])
+ async function load(){const [overview,records]=await Promise.all([http.get('/platform/overview'),http.get('/platform/audit')]);setData(overview.data);setAudit(records.data)}
  useEffect(()=>{void load()},[])
  if(!data)return <Card loading/>
  const s=data.summary,h=data.server
@@ -27,6 +28,9 @@ export default function PlatformOverview(){
    {title:'凭证数量',dataIndex:'voucher_count'},{title:'附件数量',dataIndex:'attachment_count'},
    {title:'收集原件数',dataIndex:'original_count'},
   ]}/>
+  <Card title="平台账号特殊维护记录"><Table<any> rowKey="id" size="small" dataSource={audit.filter(row=>row.target_user_id).slice(0,20)} pagination={{pageSize:5}} columns={[
+   {title:'时间',dataIndex:'created_at'},{title:'操作人',dataIndex:'actor'},{title:'目标账号ID',dataIndex:'target_user_id'},{title:'企业ID',dataIndex:'tenant_id'},{title:'操作',dataIndex:'action'},{title:'异常原因',dataIndex:'reason'},
+  ]}/></Card>
   <Alert type="warning" message="数量统计不代表财务审核结论；平台账号不能下载企业原件、查看凭证、访问企业交易密钥或切换成租户业务身份。需要记本运营企业账务时使用独立企业账号。"/>
  </Space>
 }

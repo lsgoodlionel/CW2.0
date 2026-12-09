@@ -60,6 +60,8 @@ app.add_middleware(AuthMiddleware)
 from . import platform_ops
 app.add_middleware(platform_ops.MetricsMiddleware)
 app.include_router(platform_ops.router)
+from . import platform_account_recovery
+app.include_router(platform_account_recovery.router)
 
 
 @app.exception_handler(Exception)

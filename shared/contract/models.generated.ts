@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 299 个类型。
+ * 共 300 个类型。
  */
 /* eslint-disable */
 
@@ -2046,6 +2046,17 @@ export interface ReconcileApply {
   claim_id?: number | null
 }
 
+export interface RecoveryIn {
+  tenant_id: number
+  reason: string
+  display_name?: string | null
+  member_active?: boolean | null
+  is_tenant_admin?: boolean | null
+  global_active?: boolean | null
+  acknowledge_all_tenants?: boolean
+  send_reset?: boolean
+}
+
 export interface RegisterIn {
   tenant_name: string
   username: string
@@ -2635,6 +2646,7 @@ export interface TenantMemberOut {
   username: string
   display_name: string
   is_tenant_admin: boolean
+  is_active: boolean
 }
 
 /** 平台管理:租户条目(含订阅)。 */

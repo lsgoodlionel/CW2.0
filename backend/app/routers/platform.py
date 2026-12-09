@@ -84,7 +84,8 @@ def _tenant_out(db: Session, t: models.Tenant) -> dict:
 def _member_out(m: models.TenantMembership, u: models.User) -> dict:
     return {
         "id": m.id, "user_id": u.id, "username": u.username,
-        "display_name": u.display_name, "is_tenant_admin": m.is_tenant_admin,
+        "display_name": m.display_name if m.display_name is not None else u.display_name, "is_tenant_admin": m.is_tenant_admin,
+        "is_active":m.is_active and u.is_active,
     }
 
 
@@ -410,8 +411,8 @@ def update_platform_user(user_id: int, payload: PlatformUserUpdateIn, db: Sessio
     row = db.get(models.User, user_id)
     if row is None:
         raise HTTPException(404, "用户不存在")
-    if is_saas() and not row.is_super_admin and (payload.password is not None or payload.display_name is not None):
-        raise HTTPException(403,'平台不能更改企业账号口令或冒充身份；账号所有人通过验证邮箱管理凭据')
+    if is_saas() and not row.is_super_admin:
+        raise HTTPException(403,'企业账号特殊维护须指定目标企业、异常原因并走审计恢复入口；不直接代设登录口令')
     if row.is_super_admin and row.is_active and payload.is_active is False:
         others = db.scalar(select(func.count()).select_from(models.User).where(
             models.User.is_super_admin.is_(True), models.User.is_active.is_(True), models.User.id != row.id))

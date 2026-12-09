@@ -197,7 +197,7 @@ def test_full_tenant_zip_preserves_raw_bill_proofs_and_maps_accounts(connected):
     raw_hash=db.scalar(select(TransactionStatement.sha256));secret=cfg.unseal(conn)['private_key']
     payload_bytes=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(payload_bytes)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==39
+        payload=json.loads(archive.read('data.json'));assert payload['version']==40
         assert len(payload['tenant_transactions']['transactions'])==1
         data_io._restore(db,archive,payload)
     db.expire_all()

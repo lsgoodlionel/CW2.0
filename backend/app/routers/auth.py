@@ -34,6 +34,7 @@ def _memberships(db: Session, user: models.User) -> list[tuple[models.Tenant, bo
         .join(models.TenantMembership,
               models.TenantMembership.tenant_id == models.Tenant.id)
         .where(models.TenantMembership.user_id == user.id,
+               models.TenantMembership.is_active.is_(True),
                models.Tenant.is_active.is_(True))
         .order_by(models.Tenant.id)
     ).all()
@@ -48,11 +49,16 @@ def _user_info(db: Session, user: models.User, tenant_id: int | None,
     if platform:tenant_id=None;is_tenant_admin=False
     perms = ['platform:*'] if platform else ["*"] if (user.is_super_admin or is_tenant_admin) else sorted(auth_svc.user_perms(user))
     tenant = db.get(models.Tenant, tenant_id) if tenant_id else None
+    membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.tenant_id==tenant_id,models.TenantMembership.user_id==user.id)) if tenant_id and is_saas() else None
+    employee_id=membership.employee_id if membership and membership.employee_id is not None else user.employee_id
+    if tenant_id and employee_id:
+        employee=db.get(models.Employee,employee_id)
+        if not employee or employee.tenant_id!=tenant_id:employee_id=None
     return {
-        "id": user.id, "username": user.username, "display_name": user.display_name,
+        "id": user.id, "username": user.username, "display_name": membership.display_name if membership and membership.display_name is not None else user.display_name,
         'email':user.email,'email_verified':bool(user.email_verified_at),
         "is_super_admin": user.is_super_admin,
-        "employee_id": None if platform else user.employee_id,
+        "employee_id": None if platform else employee_id,
         "roles": ['平台超级管理员'] if platform else [r.name for r in user.roles],
         "permissions": perms,
         "tenant_id": tenant_id,
@@ -236,7 +242,7 @@ def me(request: Request, db: Session = Depends(get_db)):
     if tid is not None and not fresh.is_super_admin:
         m = db.scalar(select(models.TenantMembership.is_tenant_admin).where(
             models.TenantMembership.user_id == fresh.id,
-            models.TenantMembership.tenant_id == tid))
+            models.TenantMembership.tenant_id == tid,models.TenantMembership.is_active.is_(True)))
         is_admin = bool(m)
     elif fresh.is_super_admin:
         is_admin = True
@@ -299,7 +305,7 @@ def switch_tenant(payload: SwitchTenantIn, request: Request, db: Session = Depen
         raise HTTPException(404, "租户不存在")
     admin = db.scalar(select(models.TenantMembership.is_tenant_admin).where(
         models.TenantMembership.user_id == user.id,
-        models.TenantMembership.tenant_id == tenant.id))
+        models.TenantMembership.tenant_id == tenant.id,models.TenantMembership.is_active.is_(True)))
     if not user.is_super_admin and admin is None:
         raise HTTPException(403, "不是目标租户成员")
     return _issue(db, user, tenant.id, bool(user.is_super_admin or admin))

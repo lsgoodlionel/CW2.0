@@ -19,6 +19,13 @@ def create_fixture_user(payload,db):
     return users._user_rows(db,[user])[0]
 
 
+def update_fixture_user(user_id, payload, db):
+    # 直调路由函数时显式提供已认证的本企业管理员；HTTP 中由 Depends 注入。
+    admin = db.scalar(select(models.User).where(models.User.username == 'job-admin'))
+    admin._is_tenant_admin = True
+    return users.update_user(user_id, payload, db, actor=admin)
+
+
 @pytest.fixture
 def db(monkeypatch):
     install_tenant_isolation()
@@ -30,6 +37,12 @@ def db(monkeypatch):
     Base.metadata.create_all(engine)
     try:
         with Session(engine) as session:
+            admin = models.User(username='job-admin', password_hash=auth_svc.hash_password('fixture-only'), is_active=True, is_super_admin=False)
+            session.add(admin)
+            session.flush()
+            for tid in (1, 2):
+                session.add(models.TenantMembership(user_id=admin.id, tenant_id=tid, is_tenant_admin=True))
+            session.commit()
             yield session
     finally:
         engine.dispose()
@@ -49,13 +62,13 @@ def test_jobs_require_selection_use_known_permissions_and_handle_conflict(db):
     row = create_fixture_user(users.UserCreate(username="jobtester", password="testing1", display_name=name), db)
     assert not row["role_ids"]
     uid = row["id"]
-    first = users.update_user(uid, users.UserUpdate(job_name=name), db)
-    second = users.update_user(uid, users.UserUpdate(job_name=name), db)
+    first = update_fixture_user(uid, users.UserUpdate(job_name=name), db)
+    second = update_fixture_user(uid, users.UserUpdate(job_name=name), db)
     assert first["role_names"] == second["role_names"] == [name]
     rid = first["role_ids"][0]
     users.update_role(rid, users.RoleIn(name=name, perms=["voucher:view"]), db)
     with pytest.raises(HTTPException) as exc:
-        users.update_user(uid, users.UserUpdate(job_name=name), db)
+        update_fixture_user(uid, users.UserUpdate(job_name=name), db)
     assert exc.value.status_code == 409
     assert [p.perm for p in db.get(models.Role, rid).permissions] == ["voucher:view"]
 
@@ -68,19 +81,23 @@ def test_shared_member_can_only_change_local_roles(db):
     db.commit()
     db.expunge_all()
     set_current_tenant(2)
-    other = users.update_user(uid, users.UserUpdate(role_ids=[], job_name=job), db)
-    assert other["role_names"] == [job] and other["role_ids"] != [rid] and other["profile_locked"]
+    other = update_fixture_user(uid, users.UserUpdate(role_ids=[], job_name=job), db)
+    assert other["role_names"] == [job] and other["role_ids"] != [rid] and not other["profile_locked"]
     for fn in [
-        lambda: users.update_user(uid, users.UserUpdate(is_active=False), db),
         lambda: users.reset_password(uid, users.ResetPwIn(new_password="testing3"), db),
-        lambda: users.update_user(uid, users.UserUpdate(role_ids=[rid]), db),
+        lambda: update_fixture_user(uid, users.UserUpdate(role_ids=[rid]), db),
         lambda: presets.create_preset(presets.PresetIn(role_id=rid), db),
     ]:
         with pytest.raises(HTTPException):
             fn()
+    update_fixture_user(uid, users.UserUpdate(is_active=False, display_name='企业二姓名'), db)
+    assert not db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==uid, models.TenantMembership.tenant_id==2)).is_active
+    assert db.get(models.User, uid).is_active
     db.expunge_all()
     set_current_tenant(1)
-    assert users.list_users(db)[0]["role_ids"] == [rid]
+    local = next(r for r in users.list_users(db) if r['id']==uid)
+    assert local['is_active'] and local['display_name'] != '企业二姓名'
+    assert local["role_ids"] == [rid]
     set_current_tenant(None)
     with pytest.raises(HTTPException):
         users.require_workspace()
@@ -94,7 +111,7 @@ def test_department_presets_reject_foreign_references_and_nonmembers(db):
     set_current_tenant(2)
     foreign = users.create_role(users.RoleIn(name="外部角色"), db)["id"]
     with pytest.raises(HTTPException) as exc:
-        users.update_user(row["id"], users.UserUpdate(role_ids=[foreign]), db)
+        update_fixture_user(row["id"], users.UserUpdate(role_ids=[foreign]), db)
     assert exc.value.status_code == 404
     db.expunge_all()
     set_current_tenant(1)
@@ -102,7 +119,7 @@ def test_department_presets_reject_foreign_references_and_nonmembers(db):
         presets.update_preset(preset, presets.PresetIn(role_id=foreign), db)
     assert presets.list_presets(db)[0]["role_id"] == row["role_ids"][0]
     with pytest.raises(HTTPException):
-        users.update_user(row["id"], users.UserUpdate(employee_id=999), db)
+        update_fixture_user(row["id"], users.UserUpdate(employee_id=999), db)
     with pytest.raises(HTTPException):
         users.create_role(users.RoleIn(name="未知权限", perms=["report:edit"]), db)
 
@@ -118,11 +135,11 @@ def test_original_roles_unchanged_until_explicit_edit_and_delete(db):
     create_fixture_user(users.UserCreate(username="added", password="testing6", job_name="合同查看"), db)
     _seed_roles(db)
     assert users.list_roles(db)[:3] == original
-    assert users.list_users(db)[0]["role_ids"] == [rid]
+    assert next(r for r in users.list_users(db) if r["id"]==member["id"])["role_ids"] == [rid]
     with pytest.raises(HTTPException) as ex:
         users.delete_role(rid, db)
     assert ex.value.status_code == 409
-    users.update_user(member["id"], users.UserUpdate(role_ids=[]), db)
+    update_fixture_user(member["id"], users.UserUpdate(role_ids=[]), db)
     preset = presets.create_preset(presets.PresetIn(role_id=rid), db)
     with pytest.raises(HTTPException) as ex:
         users.delete_role(rid, db)
@@ -147,11 +164,11 @@ def test_suggested_roles_are_additive_and_stale_matches_rejected(db):
     ids = presets.resolve(employee.id, db)["role_ids"]
     assert ids == [job_id]
     uid = row["id"]
-    result = users.update_user(uid, users.UserUpdate(preset_role_ids=ids), db)
+    result = update_fixture_user(uid, users.UserUpdate(preset_role_ids=ids), db)
     assert sorted(result["role_ids"]) == sorted(ids + row["role_ids"])
     presets.delete_preset(preset["id"], db)
     with pytest.raises(HTTPException) as exc:
-        users.update_user(uid, users.UserUpdate(preset_role_ids=ids), db)
+        update_fixture_user(uid, users.UserUpdate(preset_role_ids=ids), db)
     assert exc.value.status_code == 409
 
 
@@ -195,7 +212,7 @@ def test_enterprise_plan_uses_industry_explicit_apply_position_and_preserves_edi
     assert not presets.resolve(employee.id, db)["role_ids"]
     with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as backup:
         snapshot = json.loads(backup.read("data.json"))
-        assert snapshot["version"] == 39
+        assert snapshot["version"] == 40
         assert {r["position"] for r in snapshot["auth_presets"]} == {"地域专岗", "报销经办"}
         data_io._restore(db, backup, snapshot)
     assert set(position_options(db)) == {"地域专岗", "报销经办"}

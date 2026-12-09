@@ -92,6 +92,8 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    'platform_audit':[('reason',"VARCHAR(500) NOT NULL DEFAULT ''"),('target_user_id','INTEGER'),('tenant_id','INTEGER')],
+    'tenant_memberships':[('is_active','BOOLEAN NOT NULL DEFAULT TRUE'),('display_name','VARCHAR(60)'),('employee_id','INTEGER')],
     'payment_orders':[('tenant_hidden','BOOLEAN NOT NULL DEFAULT FALSE'),('replaces_order_no','VARCHAR(64)')],
     "auth_presets": [
         ("position", "VARCHAR(60) NOT NULL DEFAULT ''"),
@@ -160,6 +162,7 @@ _ADDED_COLUMNS = {
         ('owner_email','VARCHAR(254)'),
         ('notification_email','VARCHAR(254)'),
         ('notification_email_verified_at','TIMESTAMP'),
+        ('notification_confirmed_by_user_id','INTEGER'),
         ("plan", "VARCHAR(20) DEFAULT 'trial'"),
         ("status", "VARCHAR(20) DEFAULT 'trial'"),
         ("expires_at", "VARCHAR(20) DEFAULT ''"),

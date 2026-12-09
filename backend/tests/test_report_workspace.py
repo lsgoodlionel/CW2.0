@@ -145,7 +145,7 @@ def test_v32_backup_roundtrip_keeps_evidence_history_but_requires_revalidation(w
     monkeypatch.setattr(settings,'admin_password','')
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==39
+        payload=json.loads(archive.read('data.json'));assert payload['version']==40
         assert len(payload['reporting_workspaces'])==1
         data_io._restore(db,archive,payload)
     set_current_tenant(1);restored=db.scalar(select(ReportingWorkspace))
