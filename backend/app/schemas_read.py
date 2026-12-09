@@ -71,6 +71,8 @@ class PermissionModuleOut(BaseModel):
 
 
 class AuthUserOut(BaseModel):
+    email:str|None=None
+    email_verified:bool=False
     id: int
     username: str
     display_name: str
@@ -141,6 +143,8 @@ class LoginOut(BaseModel):
 
 # ---------- 用户 / 角色 / 授权预设 ----------
 class UserOut(BaseModel):
+    email:str|None=None
+    email_verified:bool=False
     profile_locked: bool = False
     id: int
     username: str

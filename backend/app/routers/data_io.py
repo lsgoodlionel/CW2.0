@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 38
+EXPORT_VERSION = 39
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -96,7 +96,7 @@ def build_backup_zip(db: Session) -> bytes:
     # 无上下文(命令行/平台全量)导出全部。Tenant/TenantMembership/User 非租户隔离表,直查全量后按作用域筛选。
     from ..tenant import get_current_tenant
     scope_tid = get_current_tenant()
-    from .. import payment_backup
+    from .. import payment_backup,identity_backup
     all_tenants = db.scalars(select(models.Tenant).order_by(models.Tenant.id)).all()
     tenants = [t for t in all_tenants if scope_tid is None or t.id == scope_tid]
     scope_tenant_ids = {t.id for t in tenants}
@@ -109,12 +109,13 @@ def build_backup_zip(db: Session) -> bytes:
     # 租户作用域下仅导出该租户成员用户;不带出平台超管账号(避免其用户名/密码哈希跨租户泄露)。
     # 恢复端 _ensure_super_admin 会在缺少超管时兜底重建,无需在导出中夹带。
     export_users = [u for u in all_users
-                    if scope_tid is None or u.id in scope_user_ids]
+                    if scope_tid is None or u.id in scope_user_ids and not u.is_super_admin]
     scope_tenant_name = next((t.name for t in tenants if t.id == scope_tid), None)
 
     payload = {
         "version": EXPORT_VERSION,
         "platform_payments": payment_backup.export(db) if scope_tid is None else None,
+        "platform_identity": identity_backup.export(db) if scope_tid is None else None,
         "tenant_transactions": transaction_backup.export(db),
         "exported_at": datetime.now().isoformat(),
         "tenant_id": scope_tid,
@@ -333,7 +334,7 @@ def build_backup_zip(db: Session) -> bytes:
                                 .options(selectinload(models.Role.permissions))).all()
         ],
         "users": [
-            {"username": u.username, "password_hash": u.password_hash,
+            {"username": u.username, **({"password_hash": u.password_hash,"email":u.email,"email_verified_at":_json_safe(u.email_verified_at)} if scope_tid is None else {}),
              "display_name": u.display_name, "employee_ref": u.employee_id,
              "is_super_admin": u.is_super_admin, "is_active": u.is_active,
              "role_names": [r.name for r in u.roles]}
@@ -345,7 +346,8 @@ def build_backup_zip(db: Session) -> bytes:
             {"ref": t.id, "name": t.name, "code": t.code,
              "is_active": t.is_active, "note": t.note or "",
              "plan": t.plan, "status": t.status,
-             "expires_at": t.expires_at or "", "max_users": t.max_users}
+             "expires_at": t.expires_at or "", "max_users": t.max_users,
+             **({"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at)} if scope_tid is None else {})}
             for t in tenants
         ],
         "tenant_memberships": [
@@ -619,6 +621,8 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     from ..config import is_saas
     if scope_tid is None and is_saas() and isinstance(payload.get('platform_payments'),dict) and payload['platform_payments'].get('orders'):
         raise ValueError('SaaS平台含支付台账的全量恢复须使用停机PostgreSQL一致性备份；账套内ZIP恢复不覆盖平台支付及订阅')
+    if scope_tid is None and is_saas():raise ValueError('SaaS全站恢复须使用停机PostgreSQL一致性备份；应用ZIP仅支持企业账套恢复')
+    if scope_tid is not None and payload.get('platform_identity'):raise ValueError('企业备份不得包含平台身份与邮件配置')
     from .. import payment_backup
     payment_rows=payment_backup.prepare_restore(db,payload,scope_tid)
     transaction_rows=transaction_backup.prepare(db,payload,scope_tid)
@@ -749,9 +753,10 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             id=tid_ref, name=t.get("name", "默认企业"), code=t.get("code", ""),
             is_active=t.get("is_active", True), note=t.get("note", ""))
         # v22 起备份含订阅信息;旧备份缺失时沿用模型默认值
-        for key in ("plan", "status", "expires_at", "max_users"):
+        for key in ("plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
             if key in t:
                 setattr(tenant, key, t[key])
+        if t.get('notification_email_verified_at'):tenant.notification_email_verified_at=datetime.fromisoformat(t['notification_email_verified_at'])
         db.add(tenant)
         ref_to_tenant_id[tid_ref] = tid_ref
     # 旧备份(<21)无租户表:重建默认租户,保证业务数据 tenant_id 有对应租户
@@ -997,20 +1002,25 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             # 租户级恢复:同名账号已存在则沿用,不改其密码、启用状态与超管身份;
             # 仅当它原先未关联员工或关联的是本租户(已被清空的)员工时,重新绑定员工
             user = db.scalar(select(models.User).where(models.User.username == u["username"]))
+            if user is not None and (user.is_super_admin or not db.scalar(select(models.TenantMembership.id).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==scope_tid))):
+                user = None  # 不凭备份关联其他企业或平台账号，下面仅建不可登录的历史占位。
             if user is not None and (user.employee_id is None
                                      or user.employee_id in tenant_emp_ids):
                 user.employee_id = emp.id if emp else None
         if user is None:
             user = models.User(
-                username=u["username"], password_hash=u.get("password_hash", ""),
+                username=u["username"] if scope_tid is None or not db.scalar(select(models.User.id).where(models.User.username==u["username"])) else "restored_"+uuid.uuid4().hex, password_hash=u.get("password_hash", "") if scope_tid is None else "",
                 display_name=u.get("display_name", ""),
                 employee_id=emp.id if emp else None,
                 # 租户级恢复绝不创建超管,防止伪造备份提权
                 is_super_admin=u.get("is_super_admin", False) if scope_tid is None else False,
-                is_active=u.get("is_active", True))
+                is_active=u.get("is_active", True) if scope_tid is None else False,
+                email=u.get('email') if scope_tid is None else None,
+                email_verified_at=datetime.fromisoformat(u['email_verified_at']) if scope_tid is None and u.get('email_verified_at') else None,
+                auth_version=__import__('secrets').randbelow(2**31-1)+1)
             db.add(user)
         db.flush()
-        username_to_user[user.username] = user
+        username_to_user[u["username"]] = user
         for rn in dict.fromkeys(u.get("role_names", [])):
             role = name_to_role.get(rn)
             if role:
@@ -1499,6 +1509,8 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             manifest_json=entry["manifest_json"], stored_path=str(stored),
             sha256=entry["sha256"], size_bytes=len(content)))
 
+    from .. import identity_backup
+    identity_backup.restore(db,payload.get("platform_identity"),scope_tid)
     payment_backup.restore(db,payment_rows)
     transaction_backup.restore(db,transaction_rows,scope_tid,ref_to_tenant_id,code_to_account,ref_to_voucher)
     # 显式 id 插入 Tenant 后同步 Postgres 自增序列,避免后续新建租户主键冲突

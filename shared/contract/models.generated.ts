@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 293 个类型。
+ * 共 299 个类型。
  */
 /* eslint-disable */
 
@@ -158,6 +158,10 @@ export interface ArchiveFileRequest {
   path: string
 }
 
+export interface ArchiveIn {
+  hidden: boolean
+}
+
 export interface ArchiveRequest {
   ledger_type?: string
   report_type?: string
@@ -208,6 +212,8 @@ export interface AuthPresetOut {
 }
 
 export interface AuthUserOut {
+  email: string | null
+  email_verified: boolean
   id: number
   username: string
   display_name: string
@@ -286,6 +292,11 @@ export interface BankPeriod {
 
 export interface BatchCreate {
   idempotency_key?: string | null
+}
+
+export interface BindIn {
+  email: string
+  current_password: string
 }
 
 export interface BundleProfitSegment {
@@ -539,6 +550,14 @@ export interface CompanyUpdate {
   small_micro_auto?: boolean
   restricted_industry?: boolean
   large_voucher_threshold?: number | string
+}
+
+export interface CompleteIn {
+  challenge_id: string
+  code?: string | null
+  token?: string | null
+  password?: string | null
+  consent?: boolean
 }
 
 export interface ComplexCashPeriod {
@@ -989,6 +1008,10 @@ export interface EliminationLine {
   category: 'asset' | 'liability' | 'equity' | 'profit' | 'cost'
   debit?: number | string
   credit?: number | string
+}
+
+export interface EmailIn {
+  email: string
 }
 
 export interface EmployeeCreate {
@@ -1465,6 +1488,13 @@ export interface InsuranceSource {
   lines?: Record<string, string[]>
 }
 
+export interface InviteIn {
+  email: string
+  is_tenant_admin?: boolean
+  role_ids?: number[]
+  job_name?: string | null
+}
+
 export interface LedgerGroupOut {
   title: string
   code: string
@@ -1704,6 +1734,7 @@ export interface OpsSummaryOut {
 
 export interface OrderIn {
   plan_code: string
+  replacement_for?: string | null
   provider: 'alipay' | 'wechat'
   idempotency_key: string
   accept_replace_period?: boolean
@@ -2074,6 +2105,13 @@ export interface ReportPeriodOut {
   report_type: string
   start: string
   end: string
+}
+
+export interface RequestIn {
+  email: string
+  purpose: string
+  tenant_name?: string
+  display_name?: string
 }
 
 export interface ResetPwIn {
@@ -2684,6 +2722,8 @@ export interface UserCreate {
 }
 
 export interface UserOut {
+  email: string | null
+  email_verified: boolean
   profile_locked: boolean
   id: number
   username: string

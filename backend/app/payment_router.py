@@ -32,6 +32,7 @@ async def bounded_body(request,limit):
 def tenant_admin(request:Request,db:Session=Depends(get_db),user=Depends(current_user)):
     if not is_saas():raise HTTPException(409,'套餐在线支付用于SaaS平台，私有化部署无需自行购买平台套餐')
     if not user:raise HTTPException(401,'请先登录')
+    if user.is_super_admin:raise HTTPException(403,'平台运营不能进入企业订阅页面，请使用独立企业账号')
     tid=getattr(request.state,'tenant_id',None)
     tenant=db.get(models.Tenant,tid) if tid else None
     if not tenant:raise HTTPException(403,'请先切换到要续费的租户')
@@ -138,7 +139,7 @@ def manual_resolution(number:str,payload:ManualResolution,db:Session=Depends(get
     db.commit();return service.order_out(order)
 
 @router.get('/api/billing')
-def billing(db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
+def billing(include_archived:bool=False,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
     channels=[]
     for provider in ('alipay','wechat'):
         c=configs.get_current(db,provider)
@@ -146,12 +147,13 @@ def billing(db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
             p=configs.public(c)
             if c.enabled and p['validation']['ready']:channels.append(dict(provider=provider,label=configs.PROVIDERS[provider],environment=c.environment))
     return dict(current=service.snapshot(tenant),plans=[p for p in plan_catalog(db) if p['is_active']],channels=channels,
-        orders=[service.order_out(o) for o in db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id).order_by(PaymentOrder.created_at.desc()).limit(100))])
+        orders=[service.order_out(o) for o in db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,*([] if include_archived else [PaymentOrder.tenant_hidden.is_(False)])).order_by(PaymentOrder.created_at.desc()).limit(100))])
 
 class QuoteIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     plan_code:str=Field(max_length=20)
 class OrderIn(QuoteIn):
+    replacement_for:str|None=Field(default=None,max_length=64)
     provider:Literal['alipay','wechat']
     idempotency_key:str=Field(min_length=8,max_length=64,pattern=r'^[A-Za-z0-9_-]+$')
     accept_replace_period:bool=Field(default=False,strict=True)
@@ -163,13 +165,24 @@ def price_quote(payload:QuoteIn,db:Session=Depends(get_db),tenant=Depends(tenant
 
 @router.post('/api/billing/orders',status_code=201)
 def order_create(payload:OrderIn,db:Session=Depends(get_db),tenant=Depends(tenant_admin),user=Depends(current_user)):
-    try:return service.order_out(service.create_order(db,tenant,user,payload.provider,payload.plan_code,payload.idempotency_key,payload.accept_replace_period,payload.quote_token))
+    try:return service.order_out(service.create_order(db,tenant,user,payload.provider,payload.plan_code,payload.idempotency_key,payload.accept_replace_period,payload.quote_token,payload.replacement_for))
     except IntegrityError:
         db.rollback();raise HTTPException(409,'订单创建存在并发请求，请刷新现有订单，使用原请求标识重试') from None
 
 @router.get('/api/billing/orders/{number}')
 def order_read(number:str,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
     return service.order_out(order_for(db,number,tenant))
+
+class ArchiveIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    hidden:bool=Field(strict=True)
+
+@router.post('/api/billing/orders/{number}/archive')
+def archive_order(number:str,payload:ArchiveIn,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
+    service.lock(db)
+    order=order_for(db,number,tenant)
+    if payload.hidden and (order.state=='paid' or order.state=='pending' and order.expires_at>service.now()):raise HTTPException(409,'只能隐藏过期未支付/已关闭订单；不能删除收款台账')
+    order.tenant_hidden=payload.hidden;db.commit();return service.order_out(order)
 
 @router.post('/api/billing/orders/{number}/checkout')
 def order_checkout(number:str,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):

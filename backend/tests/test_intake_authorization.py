@@ -28,7 +28,7 @@ LETTER = """报销款代领委托书
 授权期限：2026年10月1日至2026年10月31日
 代理人收款账号：0000000000000001
 委托人签字或盖章：示例"""
-ADMIN = SimpleNamespace(id=2, is_super_admin=True)
+ADMIN = SimpleNamespace(id=2, is_super_admin=False, _is_tenant_admin=True)
 
 
 @pytest.fixture()

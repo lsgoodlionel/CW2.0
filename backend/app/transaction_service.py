@@ -133,7 +133,12 @@ def proposal(db,row):
     if conn.company_fingerprint!=cfg.company_stamp(cfg.company(db)):issues.append('企业身份已变化，请重新验证连接')
     funds=account(db,conn.settings_json.get('funds_account_id'))
     if not funds:issues.append('缺少本企业支付宝余额会计科目或科目已停用')
+    from .transaction_scenarios import scenario,refund_proposal
+    predicted=scenario(row);refund=refund_proposal(db,row,conn)
     rules=[r for r in conn.rules if r.get('enabled') and r['direction']==row.direction and r['kind']==row.kind]
+    if refund is not None:
+        issues.extend(refund['issues'])
+        if not refund['issues']:rules=[refund['rule']]
     if len(rules)!=1:issues.append('账务类型没有唯一适用规则；请在企业交易设置补充精确类型规则，交易收款不直接等同收入')
     other=account(db,rules[0].get('account_id')) if len(rules)==1 else None
     if len(rules)==1 and not other:issues.append('规则对应科目缺失、停用或不属于本企业')
@@ -148,7 +153,8 @@ def proposal(db,row):
         for a,sub,debit in [(funds,conn.settings_json.get('funds_sub_account',''),row.direction=='in'),(other,r.get('sub_account',''),row.direction!='in')]:
             entries.append(dict(account_id=a.id,account_name=a.name,account_code=a.code,sub_account=sub,summary=summary,debit=n if debit else '0.00',credit='0.00' if debit else n))
     return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,
-        voucher_date=row.occurred_at[:10],basis='已验签资金方向与账务唯一编号＋本企业确认的精确账务类型规则；不推断增值税、收入确认、个人报销或跨期')
+        scenario=predicted,
+        voucher_date=row.occurred_at[:10],basis=(refund or {}).get('basis') or '已验签资金方向与账务唯一编号＋本企业确认的精确账务类型规则；不推断增值税、收入确认、个人报销或跨期')
 
 def row_out(row):return {k:getattr(row,k) for k in ('id','connection_id','transaction_no','order_no','occurred_at','direction','amount_fen','currency','kind','description','counterparty','issues','state','voucher_id','reviewed_at','reviewer_id')}
 

@@ -44,13 +44,16 @@ def _user_info(db: Session, user: models.User, tenant_id: int | None,
                is_tenant_admin: bool = False) -> dict:
     # 权限依赖 user.roles,后者按当前租户过滤——调用前须已 set_current_tenant(tenant_id)
     # 超管与账套(租户)管理员均为全权 ["*"],与后端 user_has 豁免保持一致
-    perms = ["*"] if (user.is_super_admin or is_tenant_admin) else sorted(auth_svc.user_perms(user))
+    platform=auth_svc.platform_operator(user)
+    if platform:tenant_id=None;is_tenant_admin=False
+    perms = ['platform:*'] if platform else ["*"] if (user.is_super_admin or is_tenant_admin) else sorted(auth_svc.user_perms(user))
     tenant = db.get(models.Tenant, tenant_id) if tenant_id else None
     return {
         "id": user.id, "username": user.username, "display_name": user.display_name,
+        'email':user.email,'email_verified':bool(user.email_verified_at),
         "is_super_admin": user.is_super_admin,
-        "employee_id": user.employee_id,
-        "roles": [r.name for r in user.roles],
+        "employee_id": None if platform else user.employee_id,
+        "roles": ['平台超级管理员'] if platform else [r.name for r in user.roles],
         "permissions": perms,
         "tenant_id": tenant_id,
         "tenant_name": tenant.name if tenant else None,
@@ -60,9 +63,10 @@ def _user_info(db: Session, user: models.User, tenant_id: int | None,
     }
 
 
-def _issue(db: Session, user: models.User, tenant_id: int, is_tenant_admin: bool) -> dict:
+def _issue(db: Session, user: models.User, tenant_id: int | None, is_tenant_admin: bool) -> dict:
     """在指定租户上下文内签发令牌并返回用户信息。"""
-    # SaaS 订阅管控:非超管登录到期/停用租户直接拒绝(超管豁免,可进后台处理)
+    if auth_svc.platform_operator(user):tenant_id=None;is_tenant_admin=False
+    # SaaS 订阅管控:非超管登录到期/停用租户直接拒绝(超管仅平台后台)
     if is_saas() and not user.is_super_admin:
         reason = subscription.usable_reason(db.get(models.Tenant, tenant_id))
         tenant=db.get(models.Tenant,tenant_id)
@@ -71,14 +75,22 @@ def _issue(db: Session, user: models.User, tenant_id: int, is_tenant_admin: bool
             raise HTTPException(status_code=403, detail=reason)
     set_current_tenant(tenant_id)        # 使 user.roles/权限按该租户过滤
     db.refresh(user)                     # 重新加载 roles(应用租户过滤)
-    token = auth_svc.make_token(user.id, tenant_id)
+    token = auth_svc.make_token(user.id, tenant_id,user.auth_version or 0)
     return {"token": token, "user": _user_info(db, user, tenant_id, is_tenant_admin),
             "need_tenant": False, "tenants": []}
 
 
 @router.post("/login", response_model=LoginOut)
 def login(payload: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalar(select(models.User).where(models.User.username == payload.username))
+    user=None
+    if '@' in payload.username:
+        from ..mail_service import email
+        try:address=email(payload.username)
+        except HTTPException:address=None
+        if address:user=db.scalar(select(models.User).where(models.User.email==address,models.User.email_verified_at.is_not(None)))
+    if user is None:
+        user = db.scalar(select(models.User).where(models.User.username == payload.username))
+        if user and is_saas() and user.email_verified_at:user=None
     if user is None or not user.is_active or not auth_svc.verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
 
@@ -90,12 +102,9 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     members = _memberships(db, user)
     admin_map = {t.id: adm for t, adm in members}
 
-    # 平台超管:无成员关系时允许进入(可指定租户,否则默认租户)——跨租户管理属阶段三
+    # 平台超管不签发任何租户业务身份，即便保留历史成员记录。
     if user.is_super_admin:
-        tid = payload.tenant_id or DEFAULT_TENANT_ID
-        if db.get(models.Tenant, tid) is None:
-            raise HTTPException(status_code=400, detail="指定租户不存在")
-        return _issue(db, user, tid, True)
+        return _issue(db, user, None, False)
 
     if not members:
         raise HTTPException(status_code=403, detail="该账号未分配任何租户,请联系管理员")
@@ -125,9 +134,10 @@ class RegisterIn(BaseModel):
 
 
 @router.get("/register-open", response_model=SuccessOut)
-def register_open():
+def register_open(db:Session=Depends(get_db)):
     """前端探测:当前是否开放自助注册(saas 且开关开启)。"""
-    return {"success": is_saas() and settings.allow_self_registration}
+    from ..mail_service import registration_open
+    return {'success':registration_open(db)}
 
 
 @router.post("/register", response_model=LoginOut)
@@ -137,6 +147,7 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     from ..tenant_provision import provision_tenant
     if not (is_saas() and settings.allow_self_registration):
         raise HTTPException(status_code=403, detail="当前未开放自助注册")
+    raise HTTPException(409,'新注册必须先验证邮箱，请使用邮箱注册入口')
     tenant_name = payload.tenant_name.strip()
     uname = payload.username.strip()
     if not tenant_name:
@@ -154,6 +165,8 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
                            plan="trial", status="trial", expires_at=expires, max_users=0)
     db.add(tenant)
     db.flush()
+    from ..tenant_codes import assign
+    assign(db,tenant)
     admin = models.User(
         username=uname, display_name=(payload.display_name or uname).strip(),
         password_hash=auth_svc.hash_password(payload.password),
@@ -204,7 +217,7 @@ def setup(payload: SetupIn, db: Session = Depends(get_db)):
     db.flush()
     # 关联默认租户(便于超管直接进入使用;平台管理不依赖成员关系)
     default = db.get(models.Tenant, DEFAULT_TENANT_ID)
-    if default is not None:
+    if default is not None and not is_saas():
         db.add(models.TenantMembership(
             user_id=admin.id, tenant_id=DEFAULT_TENANT_ID, is_tenant_admin=True))
     db.commit()
@@ -241,6 +254,7 @@ def change_password(payload: ChangePwIn, request: Request, db: Session = Depends
     if len(payload.new_password) < 6:
         raise HTTPException(status_code=400, detail="新密码至少 6 位")
     fresh.password_hash = auth_svc.hash_password(payload.new_password)
+    fresh.auth_version=(fresh.auth_version or 0)+1
     db.commit()
     return {"success": True}
 
@@ -260,6 +274,7 @@ def available_tenants(request: Request, db: Session = Depends(get_db)):
     if actor is None:
         raise HTTPException(401, "未登录")
     user = db.get(models.User, actor.id)
+    if auth_svc.platform_operator(user):return []
     if user.is_super_admin:
         rows = [(t, True) for t in db.scalars(select(models.Tenant).order_by(models.Tenant.id))]
     else:
@@ -278,6 +293,7 @@ def switch_tenant(payload: SwitchTenantIn, request: Request, db: Session = Depen
     if actor is None:
         raise HTTPException(401, "未登录")
     user = db.get(models.User, actor.id)
+    if auth_svc.platform_operator(user):raise HTTPException(403,'平台管理员不能切换为租户业务身份，请使用独立企业账号')
     tenant = db.get(models.Tenant, payload.tenant_id)
     if tenant is None:
         raise HTTPException(404, "租户不存在")

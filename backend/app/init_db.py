@@ -5,6 +5,7 @@ from .database import Base, engine, SessionLocal
 from . import models
 from . import intake_models, intake_group_models, intake_guard, intake_feedback, llm_settings, financial_rules  # Register CW2.0 tables before create_all.
 from .seed_accounts import ACCOUNTS
+from . import identity_models
 from .seed_subaccounts import SUB_ACCOUNTS
 from .seed_financial_rules import seed_financial_rule_presets
 from .seed_financial_accounts import seed_financial_account_presets
@@ -55,6 +56,8 @@ def _seed_tenant(db) -> None:
             id=1, name=name, code="default", is_active=True,
             plan="enterprise", status="active", expires_at="", max_users=0))
         db.commit()
+    from .tenant_codes import backfill
+    backfill(db);db.commit()
     # 已存在的试用/停用/到期及套餐、期限属于平台配置，重启不得重置。
     if db.get_bind().dialect.name == 'postgresql':
         # 显式插入默认id=1不会推进PostgreSQL序列；仅落后时推进，绝不回退已用序列。
@@ -89,6 +92,7 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    'payment_orders':[('tenant_hidden','BOOLEAN NOT NULL DEFAULT FALSE'),('replaces_order_no','VARCHAR(64)')],
     "auth_presets": [
         ("position", "VARCHAR(60) NOT NULL DEFAULT ''"),
         ("starter_key", "VARCHAR(50) NOT NULL DEFAULT ''"),
@@ -153,11 +157,15 @@ _ADDED_COLUMNS = {
         ("workflow_instance_id", "INTEGER"),
     ],
     "tenants": [
+        ('owner_email','VARCHAR(254)'),
+        ('notification_email','VARCHAR(254)'),
+        ('notification_email_verified_at','TIMESTAMP'),
         ("plan", "VARCHAR(20) DEFAULT 'trial'"),
         ("status", "VARCHAR(20) DEFAULT 'trial'"),
         ("expires_at", "VARCHAR(20) DEFAULT ''"),
         ("max_users", "INTEGER DEFAULT 0"),
     ],
+    "users": [('email','VARCHAR(254)'),('email_verified_at','TIMESTAMP'),('auth_version','INTEGER NOT NULL DEFAULT 0')],
     "operation_logs": [
         ("detail", "TEXT DEFAULT ''"),
         ("operator", "VARCHAR(50) DEFAULT ''"),
@@ -203,6 +211,9 @@ def _migrate(bind) -> None:
     _migrate_tenant_id(bind, inspector, existing_tables)
     _relax_attachment_voucher(bind, inspector)
     _migrate_unique_constraints(bind, inspector)
+    if 'users' in existing_tables:
+        with bind.begin() as conn:
+            conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)'))
 
 
 def _migrate_tenant_id(bind, inspector, existing_tables) -> None:

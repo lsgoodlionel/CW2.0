@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Card, Tabs, Table, Tag, Button, Space, Modal, Form, Input, Select, Popconfirm,
-  message, Switch, Empty, DatePicker, InputNumber, Alert, Collapse,
+  message, Switch, DatePicker, InputNumber, Alert, Collapse,
 } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http } from '../api'
 import PlatformPayments from './PlatformPayments'
+import PlatformOverview from './PlatformOverview'
+import PlatformNotifications from './PlatformNotifications'
 import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
@@ -65,9 +67,7 @@ interface TenantFormValues {
   code?: string
   note?: string
   plan?: string
-  admin_username?: string
-  admin_password?: string
-  admin_display_name?: string
+  owner_email?: string
 }
 
 interface TenantEditFormValues {
@@ -79,17 +79,10 @@ interface TenantEditFormValues {
   max_users?: number
 }
 
-interface MemberFormValues {
-  username: string
-  display_name?: string
-  password?: string
-  is_tenant_admin?: boolean
-}
-
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
   const [query,setQuery]=useSearchParams()
-  const activeTab=['tenants','members','super-admins','plans','payments'].includes(query.get('tab') || '') ? query.get('tab')! : 'tenants'
+  const activeTab=['overview','tenants','members','super-admins','plans','payments','notifications'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
   const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>([])
@@ -107,17 +100,19 @@ export default function PlatformAdmin() {
 
   return (
     <Card>
-      <Alert type="info" showIcon message="平台超级管理员是最高管理者；当前业务数据始终属于右上角所选租户。" description="平台管理跨租户维护开通、成员及套餐；租户管理员只管理本企业；普通成员按本租户角色授权。切换业务租户请使用右上角“切换租户”。" style={{ marginBottom: 12 }} />
+      <Alert type="info" showIcon message="平台超级管理员只管理运营平台，不拥有企业账务权限" description="运营方维护租户开通、账号状态、套餐、平台收款与通知；企业管理员独立维护本企业资料、交易授权与账务。运营企业自身记账也须使用独立企业账号。" style={{ marginBottom: 12 }} />
       <Collapse style={{ marginBottom: 12 }} items={[{ key: 'guide', label: '身份、隶属及数据权限说明', children: <>
-        <p>平台超级管理员：全局账号身份，管理全部租户、套餐和超管授权；可显式切换至任意租户处理业务，业务列表不混合多个租户。</p>
+        <p>平台超级管理员：全局运营身份，仅管理开通、订阅及平台账号；不能查看企业业务内容，也不能切换租户取得账务权限。私有化单机模式才兼任本地账套管理员。</p>
         <p>租户管理员：成员关系上的身份，仅在该租户全权；无权进入平台或授予平台超管。普通成员：由该租户“用户与权限”配置岗位角色。</p>
-        <p>一个账号可关联多个租户，在每个租户可有不同身份和角色；身份随租户切换重新计算。平台超管无需隶属租户即可管理平台，参与企业任职时可另加成员关系。</p>
+        <p>普通企业账号可关联多个租户，各自权限独立；平台账号与企业账号分开，历史平台成员关系不赋予账务权。运营方与本企业可以是同一组织，但支付密钥和交易连接仍各自设置，不继承共用。</p>
         <p>开通顺序：新建租户 → 创建或关联管理员 → 设置套餐与支付通道 → 租户管理员在“套餐与支付”购买/续费。仅已启用、有月/年周期及正数价格的套餐可在线付款；不开通自动续扣，不自动开票。</p>
       </> }]} />
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
         items={[
+          {key:'overview',label:'运营总览',children:<PlatformOverview/>},
+          {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
           { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },
           { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
           { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
@@ -146,8 +141,11 @@ function TenantTab({ onManageMembers, tenants, plans, reload: load }: TenantTabP
   const openCreate = () => { form.resetFields(); form.setFieldValue("plan", "standard"); setOpen(true) }
   const create = async () => {
     const values = await form.validateFields()
-    await http.post<PlatformTenant>('/platform/tenants', values)
-    message.success('租户已创建')
+    const {owner_email,...payload}=values
+    const result=await http.post<PlatformTenant>('/platform/tenants', payload)
+    setOpen(false); await load()
+    if(owner_email) {await http.post(`/platform/tenants/${result.data.id}/owner-invite`,{email:owner_email});message.success('租户已创建，负责人验证邀请已进入邮件队列')}
+    else message.success('租户已创建，请在成员管理邀请负责人')
     setOpen(false); load()
   }
 
@@ -247,13 +245,10 @@ function TenantTab({ onManageMembers, tenants, plans, reload: load }: TenantTabP
       <Modal title="新建租户" open={open} onOk={create} onCancel={() => setOpen(false)} okText="创建">
         <Form form={form} layout="vertical">
           <Form.Item name="name" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}><Input /></Form.Item>
-          <Form.Item name="code" label="编码"><Input /></Form.Item>
+          <Form.Item name="code" label="编码（留空自动生成）"><Input /></Form.Item>
           <Form.Item name="note" label="备注"><Input.TextArea rows={2} /></Form.Item>
           <Form.Item name="plan" label="初始套餐" rules={[{required: true}]}><Select options={plans.filter(p => p.is_active).map(p => ({value: p.code, label: p.name}))} /></Form.Item>
-          <div style={{ fontWeight: 600, margin: '4px 0 8px' }}>同时创建租户管理员(可选)</div>
-          <Form.Item name="admin_username" label="管理员用户名"><Input /></Form.Item>
-          <Form.Item name="admin_password" label="管理员密码"><Input.Password /></Form.Item>
-          <Form.Item name="admin_display_name" label="管理员姓名"><Input /></Form.Item>
+          <Form.Item name="owner_email" label="企业负责人的验证邮箱（可选）" rules={[{type:'email'}]} extra="负责人自行验证邮箱并设置密码；运营人员不代设企业密码。邮件发送失败时租户仍保留，可从成员管理重新邀请。"><Input /></Form.Item>
         </Form>
       </Modal>
 
@@ -281,105 +276,17 @@ interface MemberTabProps {
   focusTenantId: number | null
 }
 
-function MemberTab({ focusTenantId, tenants, reload }: MemberTabProps) {
-  const [selectedTenantId, setSelectedTenantId] = useState<number | null>(null)
-  const [members, setMembers] = useState<PlatformMember[]>([])
-  const selectedRef = useRef(selectedTenantId)
-  selectedRef.current = selectedTenantId
-  const [open, setOpen] = useState(false)
-  const [form] = Form.useForm<MemberFormValues>()
-
-
-  // 从租户页签「管理成员」跳转过来时,预选对应租户
-  useEffect(() => {
-    if (focusTenantId != null) setSelectedTenantId(focusTenantId)
-  }, [focusTenantId])
-
-  const loadMembers = useCallback((tenantId: number) => {
-    http.get<PlatformMember[]>(`/platform/tenants/${tenantId}/members`).then((r) => { if (selectedRef.current === tenantId) setMembers(r.data) })
-  }, [])
-  useEffect(() => {
-    let active = true
-    setMembers([])
-    setOpen(false)
-    if (selectedTenantId != null) http.get<PlatformMember[]>(`/platform/tenants/${selectedTenantId}/members`).then(r => { if (active) setMembers(r.data) })
-    return () => { active = false }
-  }, [selectedTenantId])
-
-  const openCreate = () => { form.resetFields(); form.setFieldsValue({ is_tenant_admin: false }); setOpen(true) }
-  const create = async () => {
-    const values = await form.validateFields()
-    await http.post<PlatformMember>(`/platform/tenants/${selectedTenantId}/members`, values)
-    message.success('成员已添加'); setOpen(false); loadMembers(selectedTenantId!); void reload()
-  }
-
-  const toggleAdmin = async (member: PlatformMember) => {
-    await http.put<PlatformMember>(`/platform/members/${member.id}`, { is_tenant_admin: !member.is_tenant_admin })
-    message.success('已更新'); loadMembers(selectedTenantId!)
-  }
-
-  const remove = async (member: PlatformMember) => {
-    await http.delete(`/platform/members/${member.id}`)
-    message.success('已移除'); loadMembers(selectedTenantId!); void reload()
-  }
-
-  const columns = [
-    { title: '用户名', dataIndex: 'username', width: 150 },
-    { title: '显示名', dataIndex: 'display_name', width: 150, render: (v: string) => v || '-' },
-    {
-      title: '租户管理员', dataIndex: 'is_tenant_admin', width: 120,
-      render: (isAdmin: boolean) => isAdmin ? <Tag color="gold">租户管理员</Tag> : <Tag>成员</Tag>,
-    },
-    {
-      title: '操作', width: 200, render: (_: unknown, member: PlatformMember) => (
-        <Space>
-          <a onClick={() => toggleAdmin(member)}>
-            {member.is_tenant_admin ? '取消管理员' : '设为管理员'}
-          </a>
-          <Popconfirm title="从该租户移除此成员?" onConfirm={() => remove(member)}>
-            <a style={{ color: '#cf1322' }}>移除</a>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ]
-
-  return (
-    <>
-      <Space style={{ marginBottom: 12 }}>
-        <span>选择租户:</span>
-        <Select
-          style={{ width: 260 }}
-          placeholder="请选择租户"
-          value={tenants.some(t => t.id === selectedTenantId) ? selectedTenantId : undefined}
-          onChange={(value) => setSelectedTenantId(value)}
-          showSearch
-          optionFilterProp="label"
-          options={tenants.map((t) => ({ value: t.id, label: t.name }))}
-        />
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          disabled={selectedTenantId == null}
-          onClick={openCreate}
-        >添加成员</Button>
-      </Space>
-
-      {selectedTenantId == null
-        ? <Empty description="请先选择一个租户" />
-        : <Table rowKey="id" size="small" columns={columns} dataSource={members} pagination={false} />}
-
-      <Modal title="添加成员" open={open} onOk={create} onCancel={() => setOpen(false)} okText="添加">
-        <Form form={form} layout="vertical">
-          <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}><Input /></Form.Item>
-          <p style={{ color: '#888', marginTop: -8 }}>用户名已存在则关联该全局用户;不存在则以下方密码新建全局用户。</p>
-          <Form.Item name="display_name" label="显示名(新建用户时使用)"><Input /></Form.Item>
-          <Form.Item name="password" label="密码(新建用户时使用)"><Input.Password /></Form.Item>
-          <Form.Item name="is_tenant_admin" label="设为租户管理员" valuePropName="checked"><Switch /></Form.Item>
-        </Form>
-      </Modal>
-    </>
-  )
+function MemberTab({focusTenantId,tenants,reload}:MemberTabProps){
+ const [selected,setSelected]=useState<number|null>(null),[members,setMembers]=useState<PlatformMember[]>([]),[email,setEmail]=useState(''),[busy,setBusy]=useState(false)
+ useEffect(()=>{if(focusTenantId!=null)setSelected(focusTenantId)},[focusTenantId])
+ useEffect(()=>{let active=true;setMembers([]);if(selected!=null)http.get(`/platform/tenants/${selected}/members`).then(r=>{if(active)setMembers(r.data)});return()=>{active=false}},[selected])
+ return <Space direction="vertical" style={{width:'100%'}}>
+  <Alert type="info" showIcon message="平台只核对账号隶属，不直接授予企业账务权限" description="空租户可邀请首位负责人，须由本人验证邮箱；已有企业的新增成员及岗位授权由该企业管理员办理。平台仍可撤销异常成员关系，但不得移除最后一位有效管理员。"/>
+  <Select style={{width:300}} placeholder="选择租户" value={tenants.some(t=>t.id===selected)?selected:undefined} onChange={setSelected} options={tenants.map(t=>({value:t.id,label:t.name}))}/>
+  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_tenant_admin?'企业管理员':'成员'},{title:'异常处理',render:(_,m)=><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm>}]}/>
+   {!members.length && <Space><Input placeholder="负责人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/><Button loading={busy} disabled={!email} onClick={async()=>{setBusy(true);try{await http.post(`/platform/tenants/${selected}/owner-invite`,{email});message.success('邀请已排队，负责人验证后才生效');setEmail('')}finally{setBusy(false)}}}>邀请企业负责人</Button></Space>}
+  </>}
+ </Space>
 }
 
 function SuperAdminTab() {
@@ -429,7 +336,7 @@ function SuperAdminTab() {
           title={user.is_super_admin ? '取消该用户的超级管理员?' : '设为超级管理员?'}
           onConfirm={() => toggleSuperAdmin(user)}
         >
-          <Switch checked={user.is_super_admin} checkedChildren="超级" unCheckedChildren="普通" />
+          <Switch disabled={!user.is_super_admin} checked={user.is_super_admin} checkedChildren="超级" unCheckedChildren="普通" />
         </Popconfirm></Space>
       ),
     },
@@ -440,29 +347,27 @@ function SuperAdminTab() {
       <Alert type="warning" showIcon message="平台超管拥有全平台最高权限，仅授予可信平台维护人员。企业负责人请设为租户管理员。至少保留一个启用的平台超管。" style={{ marginBottom: 12 }} />
       <Modal title="维护全局账号（影响所有租户）" open={!!editingUser} onCancel={() => setEditingUser(null)} onOk={async () => {
         const v = await editUserForm.validateFields()
-        await http.put(`/platform/users/${editingUser!.id}`, { ...v, password: v.password || undefined })
+        await http.put(`/platform/users/${editingUser!.id}`, editingUser!.is_super_admin ? {...v,password:v.password||undefined} : {is_active:v.is_active})
         setEditingUser(null); load(keyword); message.success('账号已更新')
       }}>
         <Form form={editUserForm} layout="vertical">
-          <Form.Item name="display_name" label="姓名"><Input /></Form.Item>
+          {editingUser?.is_super_admin && <Form.Item name="display_name" label="姓名"><Input /></Form.Item>}
           <Form.Item name="is_active" label="启用账号（停用影响全部所属租户）" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="password" label="重置密码（留空保留原密码）" rules={[{min:6}]}><Input.Password /></Form.Item>
+          {editingUser?.is_super_admin && <Form.Item name="password" label="重置平台账号密码（不影响企业账号）" rules={[{min:8}]}><Input.Password /></Form.Item>}
         </Form>
       </Modal>
-      <Modal title="新建全局用户 / 平台超级管理员" open={open} onCancel={() => setOpen(false)} onOk={async () => {
+      <Modal title="邀请平台维护人员（独立运营身份）" open={open} onCancel={() => setOpen(false)} onOk={async () => {
         const values = await form.validateFields()
-        await http.post('/platform/users', values)
-        setOpen(false); load(keyword); message.success('已创建；如需企业任职，请到成员管理关联租户')
+        await http.post('/platform/operator-invites', {email:values.email})
+        setOpen(false); load(keyword); message.success('邀请已排队；本人验证邮箱及密码后授予平台身份，不关联企业')
       }}>
         <Form form={form} layout="vertical">
-          <Form.Item name="username" label="用户名" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="password" label="密码" rules={[{ required: true, min: 6 }]}><Input.Password /></Form.Item>
-          <Form.Item name="display_name" label="姓名"><Input /></Form.Item>
-          <Form.Item name="is_super_admin" label="授予平台超级管理员（全平台最高权限）" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="email" label="平台维护人员邮箱" rules={[{required:true,type:'email'}]}><Input /></Form.Item>
+          <Alert type="warning" message="仅邀请可信平台人员；已有企业成员必须使用独立邮箱，不转换企业账号。"/>
         </Form>
       </Modal>
       <Space style={{ marginBottom: 12 }}>
-        <Button type="primary" onClick={() => { form.resetFields(); setOpen(true) }}>新建全局用户</Button>
+        <Button type="primary" onClick={() => { form.resetFields(); setOpen(true) }}>邀请平台维护人员</Button>
         <Input.Search
           style={{ width: 280 }}
           placeholder="按用户名/显示名搜索"

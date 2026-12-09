@@ -14,6 +14,8 @@ async function downloadStatement(number:string){
 
 export function TransactionConnections(){
  const [form]=Form.useForm(),[rows,setRows]=useState<any[]>([]),[provider,setProvider]=useState('alipay'),[accounts,setAccounts]=useState<any[]>([]),[rules,setRules]=useState<any[]>([]),[busy,setBusy]=useState(false),[day,setDay]=useState(dayjs().subtract(1,'day'))
+ const [scenarios,setScenarios]=useState<any[]>([])
+ useEffect(()=>{http.get('/company/transaction-scenarios').then(r=>setScenarios(r.data))},[])
  const current=rows.find(r=>r.provider===provider)?.settings
  const navigate=useNavigate()
  async function load(){
@@ -70,8 +72,9 @@ export function TransactionConnections(){
    <Alert style={{marginTop:12}} type="info" message="交易通知只触发权威资金查询，账单不主动推送全部流水。资金账单通常次日生成；无数据、失败、重复和草稿分别显示。通知URL不可当作OAuth回调或其他平台消息网关。"/>
    <Upload showUploadList={false} beforeUpload={async file=>{if(file.size>8*1024*1024){message.error('原账单限8MB');return false}const data=new FormData();data.append('file',file);const r=await http.post('/company/transaction-connections/'+current.id+'/statements',data,{timeout:60000});let note='';Modal.confirm({title:'人工来源：请先下载核对本企业原始资金账单',content:<Space direction="vertical"><span>未作为接口验签来源。哈希：{r.data.sha256}</span><Button onClick={()=>void downloadStatement(r.data.statement_id)}>下载原账单核对</Button><Input.TextArea placeholder="填写账户归属、原件来源及核验依据（至少8字）" onChange={e=>{note=e.target.value}}/></Space>,onOk:async()=>{if(note.trim().length<8){message.warning('请填写实际核验依据');throw new Error('需要核验依据')}await http.post('/company/transaction-statements/'+r.data.statement_id+'/confirm',{sha256:r.data.sha256,note:note.trim()});message.success('已记录人工来源核验；仍须按规则生成草稿并复核')}});return false}}><Button style={{marginTop:12}}>补充上传支付宝原始资金账单（需人工核来源）</Button></Upload>
   </Card>}
+  <Card title="内置日常交易预判（自动使用，无需逐项启用）"><Table<any> size="small" rowKey="key" dataSource={scenarios} pagination={false} columns={[{title:'场景',dataIndex:'name'},{title:'预判线索',dataIndex:'signals'},{title:'自动核验条件 / 例外',dataIndex:'require'},{title:'处理依据',dataIndex:'basis'}]}/></Card>
   {current && <Card title="精确账务类型→对方科目规则">
-   <Alert type="info" message="先按本企业准则预设手续费/利息；规则按账务类型与方向精确匹配，不把所有收款当收入。退款、充值提现、代付、税务及跨期须有明确依据后补专用规则。"/>
+   <Alert type="info" message="先按本企业准则预设手续费/利息；规则按账务类型与方向精确匹配，不把所有收款当收入。系统预判订阅、退订、退款、充值提现等场景；可核销的单一预收/预付退款自动关联原交易，收入/税额和跨期例外继续复用智能收集证据。"/>
    <Table<any> rowKey="key" pagination={false} dataSource={rules} columns={[
     {title:'名称',render:(_,r)=><Input value={r.name} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,name:e.target.value}:v))}/>},
     {title:'账务类型（精确）',render:(_,r)=><Input value={r.kind} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,kind:e.target.value}:v))}/>},
@@ -104,7 +107,7 @@ export function TransactionFeed(){
   ]}/>
   <Card title="任务与接收通知进度"><Table<any> rowKey="id" dataSource={data.runs} pagination={{pageSize:5}} columns={[{title:'日期',dataIndex:'period'},{title:'来源',dataIndex:'source',render:v=>({api:'接口拉取',request:'用户同步请求',file:'原账单文件',notify:'验签通知',platform_signal:'平台收款后资金查询'} as any)[v]||v},{title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果/原因',dataIndex:'message'}]}/></Card>
   <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
-   <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
+   <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
    <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始账单（企业管理员）</Button>
    {(detail.proposal.issues||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
    <Table<any> rowKey="account_id" size="small" dataSource={detail.proposal.entries} pagination={false} columns={[{title:'科目',render:(_,e)=>e.account_code+' '+e.account_name},{title:'明细',dataIndex:'sub_account'},{title:'摘要',dataIndex:'summary'},{title:'借方',dataIndex:'debit'},{title:'贷方',dataIndex:'credit'}]}/>

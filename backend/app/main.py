@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 
 from .config import settings
 from .schemas_read import HealthOut
@@ -28,11 +29,19 @@ async def lifespan(app: FastAPI):
     init_db()
     from .transaction_worker import start
     stop,worker=start()
+    from .mail_worker import start as start_mail
+    mail_stop,mail_thread=start_mail()
     try:yield
-    finally:stop.set();worker.join(timeout=2)
+    finally:
+        stop.set();mail_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2)
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request:Request,exc:RequestValidationError):
+    # 验证失败不把密码、授权码、一次性验证码或用户原始输入复制回响应。
+    return JSONResponse(status_code=422,content={'detail':[{key:value for key,value in error.items() if key in ('loc','msg','type')} for error in exc.errors()]})
 
 origins = ["*"] if settings.cors_origins.strip() == "*" else [
     o.strip() for o in settings.cors_origins.split(",") if o.strip()
@@ -48,6 +57,9 @@ app.add_middleware(
 app.add_middleware(OperationLogMiddleware)
 # 鉴权中间件(全站强制登录 + 权限校验)——最后添加使其最外层,先于日志运行
 app.add_middleware(AuthMiddleware)
+from . import platform_ops
+app.add_middleware(platform_ops.MetricsMiddleware)
+app.include_router(platform_ops.router)
 
 
 @app.exception_handler(Exception)
@@ -108,6 +120,8 @@ app.include_router(workflow.router)
 app.include_router(expense.router)
 app.include_router(expense_apply.router)
 app.include_router(auth.router)
+from . import email_router
+app.include_router(email_router.router)
 app.include_router(users.router)
 app.include_router(presets.router)
 app.include_router(about.router)

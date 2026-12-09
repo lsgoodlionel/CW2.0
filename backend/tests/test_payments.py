@@ -206,7 +206,9 @@ def http_app(ledger,monkeypatch):
     return TestClient(app)
 
 def test_real_http_callback_idempotency_and_cross_tenant_permissions(ledger,keys,monkeypatch):
-    db,t,u,_=ledger;client=http_app(ledger,monkeypatch)
+    db,t,u,_=ledger
+    u.is_super_admin=False;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
+    client=http_app(ledger,monkeypatch)
     headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
     assert client.get('/api/platform/payments').status_code==401
     quote=client.post('/api/billing/quote',headers=headers,json={'plan_code':'standard'}).json()
@@ -220,7 +222,7 @@ def test_real_http_callback_idempotency_and_cross_tenant_permissions(ledger,keys
     bad={**data,'total_amount':'0.01'}
     assert client.post('/api/payments/alipay/notify',content=urlencode(bad)).status_code==400
     assert client.post('/api/payments/alipay/notify',content=urlencode(data)+'&total_amount=100.00').status_code==400
-    other=models.Tenant(name='合成另一企业',code='other',plan='trial',status='trial');db.add(other);db.commit()
+    other=models.Tenant(name='合成另一企业',code='other',plan='trial',status='trial');db.add(other);db.flush();db.add(models.TenantMembership(user_id=u.id,tenant_id=other.id,is_tenant_admin=True));db.commit()
     foreign={'Authorization':'Bearer '+auth_svc.make_token(u.id,other.id)}
     assert client.get('/api/billing/orders/'+o.order_no,headers=foreign).status_code==404
     assert client.post('/api/billing/orders',headers=headers,json=dict(provider='alipay',plan_code='standard',idempotency_key='tamper-001',amount_fen=1)).status_code==422
@@ -343,7 +345,7 @@ def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(
     snapshot=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
         payload=json.loads(archive.read('data.json'))
-        assert payload['version']==38 and len(payload['platform_payments']['grants'])==1
+        assert payload['version']==data_io.EXPORT_VERSION and len(payload['platform_payments']['grants'])==1
         data_io._restore(db,archive,payload)
     db.expire_all();assert db.query(SubscriptionGrant).count()==1 and db.get(PaymentOrder,o.order_no).state=='paid'
     from app import payment_backup
@@ -360,3 +362,47 @@ def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(
     assert not recovered['connection_test'] and recovered['material_status']=={'private_key':True}
     assert db.query(PaymentConfig).count()==old_count+2
     assert db.query(SubscriptionGrant).count()==1 and db.get(PaymentOrder,o.order_no).state=='paid'
+
+def test_restart_chain_late_payments_grants_once_and_unhides(ledger):
+    db,t,u,_=ledger
+    first=order(ledger);first.expires_at=svc.now()-timedelta(seconds=1);db.commit()
+    second=svc.create_order(db,t,u,'alipay','standard','replacement-2',False,replacement_for=first.order_no)
+    second.expires_at=svc.now()-timedelta(seconds=1);db.commit()
+    third=svc.create_order(db,t,u,'alipay','standard','replacement-3',False,replacement_for=second.order_no)
+    first.tenant_hidden=True;db.commit()
+    svc.accept(db,first,paid(first),'notify','first-paid');expiry=t.expires_at
+    svc.accept(db,third,paid(third),'notify','third-paid')
+    assert not first.tenant_hidden and third.fulfillment=='needs_review'
+    assert db.query(SubscriptionGrant).count()==1 and t.expires_at==expiry
+
+def test_postgres_parallel_replacement_payments_grant_once(ledger):
+    from concurrent.futures import ThreadPoolExecutor
+    db,t,u,engine=ledger
+    if engine.dialect.name!='postgresql':pytest.skip('PostgreSQL parallel replacement test')
+    first=order(ledger);first.expires_at=svc.now()-timedelta(seconds=1);db.commit()
+    second=svc.create_order(db,t,u,'alipay','standard','parallel-replacement',False,replacement_for=first.order_no)
+    numbers=(first.order_no,second.order_no)
+    def run(number):
+        with Session(engine) as worker:
+            item=worker.get(PaymentOrder,number)
+            svc.accept(worker,item,paid(item),'notify','parallel-'+number)
+    with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(run,numbers))
+    db.expire_all()
+    results=[db.get(PaymentOrder,n) for n in numbers]
+    assert all(o.state=='paid' for o in results)
+    assert {o.fulfillment for o in results}=={'applied','needs_review'}
+    assert db.query(SubscriptionGrant).count()==1
+
+def test_http_order_archive_is_reversible_not_destructive(ledger,monkeypatch):
+    db,t,u,_=ledger
+    u.is_super_admin=False;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
+    o=order(ledger);client=http_app(ledger,monkeypatch);headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    path='/api/billing/orders/'+o.order_no+'/archive'
+    assert client.post(path,headers=headers,json={'hidden':True}).status_code==409
+    o.expires_at=svc.now()-timedelta(seconds=1);db.commit()
+    assert client.post(path,headers=headers,json={'hidden':True}).status_code==200
+    assert not client.get('/api/billing',headers=headers).json()['orders']
+    assert len(client.get('/api/billing?include_archived=true',headers=headers).json()['orders'])==1
+    assert client.post(path,headers=headers,json={'hidden':False}).status_code==200
+    assert client.get('/api/billing',headers=headers).json()['orders'][0]['order_no']==o.order_no
+    assert db.query(PaymentOrder).count()==1

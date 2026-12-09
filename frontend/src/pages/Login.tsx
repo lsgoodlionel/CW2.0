@@ -261,13 +261,14 @@ export default function Login({ onSuccess }: LoginProps) {
           <>
             <Form onFinish={submitCredentials} size="large">
               <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
-                <Input prefix={<UserOutlined />} placeholder="用户名" autoFocus />
+                <Input prefix={<UserOutlined />} placeholder="验证邮箱 / 未绑定的既有账号" autoFocus />
               </Form.Item>
               <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
                 <Input.Password prefix={<LockOutlined />} placeholder="密码" />
               </Form.Item>
               <Button type="primary" htmlType="submit" block loading={loading}>登录</Button>
             </Form>
+            <Button type="link" onClick={()=>navigate('/reset-password')}>通过本人验证邮箱重设密码</Button>
             {registerOpen && (
               <div style={{ textAlign: 'center', marginTop: 12 }}>
                 <Text type="secondary">没有账号?</Text>

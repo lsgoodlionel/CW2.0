@@ -37,6 +37,8 @@ export default function Users() {
 }
 
 function UserTab() {
+  const [saas,setSaas]=useState(false)
+  useEffect(()=>{http.get('/auth/me').then(r=>setSaas(!!r.data.is_saas))},[])
   const [users, setUsers] = useState<UserRow[]>([])
   const [roles, setRoles] = useState<Role[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -95,6 +97,7 @@ function UserTab() {
     v.preset_role_ids = suggestion?.employee === v.employee_id ? adopted : []
     if (editing) await http.put(`/users/${editing.id}`, editing.profile_locked
       ? { role_ids: v.role_ids, preset_role_ids: v.preset_role_ids, job_name: v.job_name } : { ...v, employee_id: v.employee_id ?? null })
+    else if(saas){await http.post('/company/members/invite',{email:v.email,is_tenant_admin:!!v.is_tenant_admin,job_name:v.job_name,role_ids:[...new Set([...v.role_ids,...v.preset_role_ids])]});message.info('邀请已进入邮件队列；本人验证后生效，任职姓名可在入职后关联')}
     else await http.post('/users', v)
     message.success('已保存'); setOpen(false); load()
   }
@@ -115,7 +118,7 @@ function UserTab() {
       title: '操作', width: 180, render: (_: unknown, r: UserRow) => (
         <Space>
           <a onClick={() => openEdit(r)}>编辑</a>
-          {r.profile_locked ? <Tag>资料受保护</Tag> : <a onClick={() => { setPwOpen(r); pwForm.resetFields() }}>重置密码</a>}
+          {saas ? <Tag>本人邮箱重设密码</Tag> : r.profile_locked ? <Tag>资料受保护</Tag> : <a onClick={() => { setPwOpen(r); pwForm.resetFields() }}>重置密码</a>}
           {!r.profile_locked && r.username !== 'admin' && (
             <Popconfirm title="删除该用户?" onConfirm={() => remove(r.id)}>
               <a style={{ color: '#cf1322' }}>删除</a>
@@ -128,16 +131,17 @@ function UserTab() {
 
   return (
     <>
-      <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => openEdit(null)}>新建用户</Button>
+      <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => openEdit(null)}>{saas?'邀请成员':'新建用户'}</Button>
       <Table rowKey="id" size="small" columns={columns} dataSource={users} pagination={false} />
 
-      <Modal title={editing ? '编辑用户' : '新建用户'} open={open} onOk={save} onCancel={() => setOpen(false)} okText="保存">
+      <Modal title={editing ? '编辑用户' : saas?'邮箱邀请成员':'新建用户'} open={open} onOk={save} onCancel={() => setOpen(false)} okText="保存">
         <Form form={form} layout="vertical">
-          {!editing && <>
+          {!editing && saas && <><Form.Item name="email" label="成员邮箱" rules={[{required:true,type:'email'}]}><Input /></Form.Item><Form.Item name="is_tenant_admin" label="授予本企业管理员" valuePropName="checked"><Switch /></Form.Item></>}
+          {!editing && !saas && <>
             <Form.Item name="username" label="用户名" rules={[{ required: true, min: 2 }]}><Input /></Form.Item>
             <Form.Item name="password" label="初始密码" rules={[{ required: true, min: 6 }]}><Input.Password /></Form.Item>
           </>}
-          <Form.Item name="display_name" label="姓名"><Input disabled={editing?.profile_locked} /></Form.Item>
+          {(!saas || editing) && <Form.Item name="display_name" label="姓名"><Input disabled={editing?.profile_locked} /></Form.Item>}
           <Form.Item name="employee_id" label="关联员工">
             <Select disabled={editing?.profile_locked} allowClear showSearch optionFilterProp="label"
               options={employees.map((e) => ({ value: e.id, label: e.name }))} />

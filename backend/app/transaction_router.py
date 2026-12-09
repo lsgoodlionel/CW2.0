@@ -78,6 +78,11 @@ def synchronize(number:str,payload:DayIn,db:Session=Depends(get_db),_=Depends(ad
 
 def run_out(run):return {k:getattr(run,k) for k in ('id','connection_id','source','period','status','imported','duplicate','exceptions','message','created_at','finished_at')}
 
+@router.get('/api/company/transaction-scenarios')
+def scenarios(_=Depends(admin)):
+    from .transaction_scenarios import CATALOG
+    return CATALOG
+
 @router.get('/api/transaction-feed')
 def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=None,db:Session=Depends(get_db),_=Depends(finance)):
     if not 1<=page or not 1<=page_size<=100:raise HTTPException(422,'分页参数无效')
@@ -90,7 +95,7 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
     for row in rows:
         item=svc.row_out(row)
         if not row.voucher_id:
-            p=svc.proposal(db,row);item['issues']=p['issues'];item['ready']=p['ready']
+            p=svc.proposal(db,row);item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
         items.append(item)
     return dict(total=total,items=items,runs=[run_out(r) for r in db.scalars(select(TransactionRun).where(TransactionRun.tenant_id==get_current_tenant()).order_by(TransactionRun.created_at.desc()).limit(30))])
 

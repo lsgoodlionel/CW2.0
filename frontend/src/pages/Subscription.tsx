@@ -1,14 +1,15 @@
 import {useEffect,useRef,useState} from 'react'
-import {Alert,Button,Card,Checkbox,Descriptions,message,Modal,QRCode,Select,Space,Table,Tag,Typography} from 'antd'
+import {Alert,Button,Card,Checkbox,Descriptions,message,Modal,QRCode,Select,Space,Switch,Table,Tag,Typography} from 'antd'
 import {useSearchParams} from 'react-router-dom'
 import {http} from '../api'
 import {paymentStates,fulfillmentStates} from './PlatformPayments'
 
 export default function Subscription(){
  const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
+ const [archived,setArchived]=useState(false),[parent,setParent]=useState<string>()
  const retry=useRef(crypto.randomUUID()),[params]=useSearchParams()
- async function load(){const r=await http.get('/billing');setData(r.data);return r.data}
- useEffect(()=>{void load()},[])
+ async function load(){const r=await http.get('/billing',{params:{include_archived:archived}});setData(r.data);return r.data}
+ useEffect(()=>{void load()},[archived])
  useEffect(()=>{let ignore=false;setQuote(null);setReplace(false);retry.current=crypto.randomUUID();if(plan)http.post('/billing/quote',{plan_code:plan}).then(r=>{if(!ignore)setQuote(r.data)}).catch(()=>undefined);return()=>{ignore=true}},[plan])
  useEffect(()=>{const number=params.get('order');if(number && /^CW[a-z0-9]{32}$/.test(number))http.post('/billing/orders/'+number+'/refresh',{}, {timeout:15000}).then(r=>{setSelected(r.data);void load()}).catch(()=>undefined)},[params])
  useEffect(()=>{
@@ -18,7 +19,9 @@ export default function Subscription(){
    return()=>{active=false;clearInterval(timer)}
  },[selected?.order_no,selected?.state,selected?.checkout_expired])
  async function pay(order:any){setBusy(true);try{const r=await http.post('/billing/orders/'+order.order_no+'/checkout');setSelected(order);setCheckout(r.data)}finally{setBusy(false)}}
- async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token});await load();await pay(r.data)}finally{setBusy(false)}}
+ async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token,replacement_for:parent});setParent(undefined);await load();await pay(r.data)}finally{setBusy(false)}}
+ async function restart(o:any){setParent(o.order_no);setPlan(o.plan_code);setProvider(o.provider);retry.current=crypto.randomUUID();const r=await http.post('/billing/quote',{plan_code:o.plan_code});setQuote(r.data);setReplace(false);message.info('已带入当前报价，请核对后创建新订单')}
+ function archive(o:any){Modal.confirm({title:o.tenant_hidden?'恢复订单显示？':'隐藏过期订单？',content:'保留到账核对和审计记录；隐藏不会关闭第三方交易，延迟到账仍正常处理。',onOk:async()=>{await http.post('/billing/orders/'+o.order_no+'/archive',{hidden:!o.tenant_hidden});await load()}})}
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="当前租户的套餐与支付" description="仅本租户管理员可操作。价格、配额和周期由服务端核定，支付完成后由验签回调或主动查单确认；收银台返回页面、付款截图不能作为已到账依据。"/>
   <Card title="当前订阅" extra={<Button onClick={()=>void load()}>刷新</Button>}><Descriptions column={2}>
@@ -28,8 +31,9 @@ export default function Subscription(){
     <Descriptions.Item label="状态">{({trial:'试用',active:'有效',expired:'已到期',suspended:'已停用'} as any)[data?.current.status]}</Descriptions.Item>
   </Descriptions></Card>
   <Card title="购买或续费">
+   {parent && <Alert type="info" closable onClose={()=>setParent(undefined)} message={'重新发起订单：'+parent} description="按当前价格重新报价。若旧单和新单均到账，重复权益转平台人工处理，不重复延长订阅。"/>}
    <Space direction="vertical" style={{width:'100%'}}>
-    <Select style={{width:350,maxWidth:'100%'}} placeholder="选择付费套餐" value={plan} onChange={setPlan} options={(data?.plans || []).filter((p:any)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0).map((p:any)=>({value:p.code,label:p.name+' · ¥'+p.price+'/'+(p.billing_cycle==='month'?'月':'年')}))}/>
+    <Select style={{width:350,maxWidth:'100%'}} placeholder="选择付费套餐" value={plan} onChange={v=>{setParent(undefined);setPlan(v)}} options={(data?.plans || []).filter((p:any)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0).map((p:any)=>({value:p.code,label:p.name+' · ¥'+p.price+'/'+(p.billing_cycle==='month'?'月':'年')}))}/>
     <Select style={{width:350,maxWidth:'100%'}} placeholder="选择已开通支付方式" value={provider} onChange={v=>{setProvider(v);retry.current=crypto.randomUUID()}} options={(data?.channels || []).map((c:any)=>({value:c.provider,label:c.label+(c.environment==='sandbox'?'（沙箱，不改正式权益）':'')}))}/>
     {!data?.channels.length && <Alert type="warning" message="尚无已启用且验证通过的支付通道，请联系平台管理员配置支付管理。"/>}
     {quote && <><Descriptions column={1}><Descriptions.Item label="本次应付"><Typography.Text strong>¥{(quote.amount_fen/100).toFixed(2)}（人民币）</Typography.Text></Descriptions.Item><Descriptions.Item label="服务期规则">{quote.policy}</Descriptions.Item></Descriptions>
@@ -38,10 +42,10 @@ export default function Subscription(){
    </Space>
   </Card>
   {selected?.state==='paid' && <Alert type={selected.fulfillment==='applied'?'success':'warning'} showIcon message={fulfillmentStates[selected.fulfillment]} description={<Space><span>{selected.issue || '付款已验签核对，套餐已按订单快照处理。'}</span>{selected.fulfillment==='applied' && <Button onClick={()=>window.location.assign('/')}>重新载入系统权益</Button>}</Space>}/>}
-  <Card title="本租户支付订单"><Table<any> rowKey="order_no" size="small" dataSource={data?.orders || []} pagination={{pageSize:10}} scroll={{x:800}} columns={[
+  <Card title="本租户支付订单" extra={<Space>显示隐藏订单<Switch checked={archived} onChange={setArchived}/></Space>}><Table<any> rowKey="order_no" size="small" dataSource={data?.orders || []} pagination={{pageSize:10}} scroll={{x:800}} columns={[
     {title:'订单号',dataIndex:'order_no'},{title:'套餐',render:(_,o)=>o.plan_snapshot.name},{title:'应付金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
     {title:'支付状态',dataIndex:'state',render:(v,o)=>o.checkout_expired?'收银台已过期，到账待核':paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
-    {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
+    {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}{(o.checkout_expired || o.state==='closed') && o.state!=='paid' && <><Button size="small" onClick={()=>void restart(o)}>重新发起</Button><Button size="small" onClick={()=>archive(o)}>{o.tenant_hidden?'恢复显示':'删除／隐藏'}</Button></>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
   ]}/></Card>
   <Modal title="套餐支付收银台" open={!!checkout} onCancel={()=>setCheckout(null)} footer={null}>
     {checkout && <Space direction="vertical" style={{width:'100%'}}>

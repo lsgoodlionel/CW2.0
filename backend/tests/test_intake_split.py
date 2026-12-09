@@ -48,7 +48,7 @@ UNPAID = """分割结算确认单
 确认日期：2026-10-31
 双方确认：已确认
 """ + PARTIES
-ADMIN = SimpleNamespace(id=3, is_super_admin=True)
+ADMIN = SimpleNamespace(id=3, is_super_admin=False, _is_tenant_admin=True)
 
 
 def _document(doc, text):

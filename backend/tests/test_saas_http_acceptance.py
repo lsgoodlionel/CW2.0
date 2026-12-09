@@ -142,19 +142,16 @@ def test_switch_reloads_identity_and_never_grants_membership(site):
     assert client.get('/api/tax/filings',headers=h).status_code==403
 
 
-def test_superadmin_can_switch_all_tenants_even_with_memberships(site):
+def test_superadmin_cannot_switch_business_even_with_historical_memberships(site):
     client,sessions=site
     with sessions() as db:
         root=db.scalar(select(models.User).where(models.User.username=='syn-platform'))
         db.add(models.TenantMembership(user_id=root.id,tenant_id=1,is_tenant_admin=False));db.commit()
     h=headers_for(client)
-    assert len(client.get('/api/auth/tenants',headers=h).json())==2
-    r=client.post('/api/auth/switch-tenant',headers=h,json={'tenant_id':2})
-    assert r.status_code==200 and r.json()['user']['is_super_admin']
-    h2={'Authorization':'Bearer '+r.json()['token']}
-    assert [r['period'] for r in client.get('/api/tax/filings',headers=h2).json()]==['SYN-2']
-    # Platform login is consistent regardless of membership presence.
-    assert login(client,'syn-platform',2).status_code==200
+    assert client.get('/api/auth/tenants',headers=h).json()==[]
+    assert client.post('/api/auth/switch-tenant',headers=h,json={'tenant_id':2}).status_code==403
+    assert client.get('/api/tax/filings',headers=h).status_code==403
+    assert login(client,'syn-platform',2).json()['user']['tenant_id'] is None
 
 
 def test_catalog_snapshot_validation_and_platform_only_control(site):
@@ -175,20 +172,14 @@ def test_catalog_snapshot_validation_and_platform_only_control(site):
     assert client.put('/api/platform/tenants/1',headers=h,json={'plan':'synthetic'}).status_code==400
 
 
-def test_global_user_creation_root_protection_and_tenant_association(site):
+def test_global_known_password_creation_and_business_association_are_forbidden(site):
     client,sessions=site;h=headers_for(client)
-    created=client.post('/api/platform/users',headers=h,json={'username':'syn-new-root','password':'synthetic-test-password','is_super_admin':True})
-    assert created.status_code==201 and created.json()['tenants']==[]
-    uid=created.json()['id']
+    assert client.post('/api/platform/users',headers=h,json={'username':'syn-new-root','password':'synthetic-test-password','is_super_admin':True}).status_code==409
     assert client.post('/api/platform/users',headers=headers_for(client,'syn-multi'),json={'username':'forbidden','password':'synthetic-test-password'}).status_code==403
-    # A disabled root must not count as a surviving active root.
-    assert client.put(f'/api/platform/users/{uid}',headers=h,json={'is_active':False}).status_code==200
     root_id=login(client,'syn-platform',1).json()['user']['id']
     assert client.put(f'/api/platform/users/{root_id}/super-admin',headers=h,json={'is_super_admin':False}).status_code==400
     assert client.put(f'/api/platform/users/{root_id}',headers=h,json={'is_active':False}).status_code==409
-    assert client.put(f'/api/platform/users/{uid}/super-admin',headers=h,json={'is_super_admin':True}).status_code==409
-    assert client.post('/api/platform/tenants/2/members',headers=h,json={'username':'syn-new-root','is_tenant_admin':True}).status_code==201
-    assert client.get('/api/platform/users',headers=h).json()[-1]['tenants']==['SYN-T2']
+    assert client.post('/api/platform/tenants/2/members',headers=h,json={'username':'syn-platform','is_tenant_admin':True}).status_code==403
 
 
 def test_platform_plan_backup_is_global_and_tenant_restore_cannot_write_it(site, monkeypatch):
@@ -202,7 +193,7 @@ def test_platform_plan_backup_is_global_and_tenant_restore_cannot_write_it(site,
         set_current_tenant(None)
         archive=build_backup_zip(db)
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
-            payload=json.loads(z.read('data.json'));assert payload['version']==38
+            payload=json.loads(z.read('data.json'));assert payload['version']==39
             assert payload['platform_plans'][0]['code']=='synthetic'
             db.get(models.PlatformPlan,'synthetic').name='changed';db.commit()
             _restore(db,z,payload)

@@ -34,6 +34,7 @@ import About from './pages/About'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Subscription from './pages/Subscription'
+import {EmailAccount,EmailAction,EmailReset} from './pages/EmailIdentity'
 import { http, getToken, clearToken, setToken, AuthUser, hasPerm } from './api'
 
 const { Sider, Header, Content } = Layout
@@ -70,7 +71,6 @@ const SYSTEM_PAGES: MenuItemDef[] = [
 ]
 
 const MENU: MenuItemDef[] = [
-  { key: '/subscription', icon: <CalculatorOutlined />, label: '套餐与支付', module: '', adminOnly: true, saasOnly: true },
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', module: '' },
   { key: '/intake', icon: <InboxOutlined />, label: '智能收集', module: 'voucher' },
   { key: '/vouchers', icon: <FileTextOutlined />, label: '记账凭证', module: 'voucher' },
@@ -133,12 +133,16 @@ export default function App() {
     return (
       <Routes>
         <Route path="/register" element={<Register onSuccess={enterSystem} onBackToLogin={() => navigate('/login')} />} />
+        <Route path="/email-action" element={<EmailAction/>}/>
+        <Route path="/reset-password" element={<EmailReset/>}/>
         <Route path="*" element={<Login onSuccess={enterSystem} />} />
       </Routes>
     )
   }
 
+  const platformMode=user.is_saas && user.is_super_admin
   const canSeePage = (m: MenuItemDef) => {
+    if(platformMode)return ['/platform','/about'].includes(m.key)
     if(user.billing_only)return m.key==='/subscription'
     // 仅 SaaS 项:私有化部署隐藏(如平台管理)
     if (m.saasOnly && !user.is_saas) return false
@@ -150,12 +154,12 @@ export default function App() {
   }
   const visibleApproval = APPROVAL_PAGES.filter(canSeePage)
   const visibleSystem = SYSTEM_PAGES.filter(canSeePage)
-  const visibleMenu = MENU.filter((m) =>
+  const visibleMenu = user.billing_only ? [{key:'/settings/subscription',icon:<CalculatorOutlined/>,label:'企业信息 · 套餐与支付',module:''}] : platformMode ? SYSTEM_PAGES.filter(m=>['/platform','/about'].includes(m.key)) : MENU.filter((m) =>
     m.key === '/approval-management' ? visibleApproval.length > 0 : canSeePage(m))
   const pageMatches = (key: string) => location.pathname === key || location.pathname.startsWith(`${key}/`)
   const approvalPage = visibleApproval.find((page) => pageMatches(page.key))
   const systemPage = visibleSystem.find((page) => pageMatches(page.key))
-  const activeGroup = approvalPage ? '/approval-management' : systemPage ? '/system' : null
+  const activeGroup = platformMode ? null : approvalPage ? '/approval-management' : systemPage ? '/system' : null
   const selectedKey = activeGroup ||
     visibleMenu.map((m) => m.key)
       .filter((k) => k !== '/' && location.pathname.startsWith(k))
@@ -186,7 +190,8 @@ export default function App() {
             {visibleMenu.find((m) => m.key === selectedKey)?.label}
           </span>
           <Dropdown trigger={['click']} menu={{ items: [
-            ...(user.is_saas ? [{ key: 'tenant', label: '切换租户 / 查看身份', onClick: async () => {
+            {key:'identity',label:'邮箱与账号安全',onClick:()=>navigate('/identity')},
+            ...(user.is_saas && !platformMode ? [{ key: 'tenant', label: '切换租户 / 查看身份', onClick: async () => {
               const r = await http.get('/auth/tenants'); setTenantOptions(r.data); setTargetTenant(user.tenant_id ?? undefined); setSwitchOpen(true)
             } }] : []),
             { key: 'pw', icon: <KeyOutlined />, label: '修改密码', onClick: () => { pwForm.resetFields(); setPwOpen(true) } },
@@ -194,7 +199,7 @@ export default function App() {
           ] }}>
             <span style={{ cursor: 'pointer' }}>
               <UserOutlined /> {user.display_name || user.username}
-              {user.is_saas && <Tag color="blue" style={{ marginLeft: 6 }}>{user.tenant_name || '未选租户'} · {user.is_super_admin ? '平台超级管理员' : user.is_tenant_admin ? '租户管理员' : '成员'}</Tag>}
+              {user.is_saas && <Tag color="blue" style={{ marginLeft: 6 }}>{platformMode?'平台运营身份 · 无企业账务授权':`${user.tenant_name || '未选租户'} · ${user.is_tenant_admin ? '租户管理员' : '成员'}`}</Tag>}
               {user.is_super_admin && <Tag color="red" style={{ marginLeft: 6 }}>超管</Tag>}
             </span>
           </Dropdown>
@@ -204,8 +209,11 @@ export default function App() {
             onChange={(key) => navigate(key)}
             items={(activeGroup === '/approval-management' ? visibleApproval : visibleSystem)
               .map(({ key, label }) => ({ key, label }))} />}
-          {user.billing_only ? <Subscription/> : <Routes>
+          {platformMode ? <Routes><Route path="/platform" element={<PlatformAdmin/>}/><Route path="/about" element={<About/>}/><Route path="/identity" element={<EmailAccount/>}/><Route path="/email-action" element={<EmailAction/>}/><Route path="*" element={<Navigate to="/platform" replace/>}/></Routes> : user.billing_only ? location.pathname==='/identity'?<EmailAccount/>:<Subscription/> : <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/identity" element={<EmailAccount/>}/>
+            <Route path="/email-action" element={<EmailAction/>}/>
+            <Route path="/register" element={<Register onSuccess={()=>window.location.assign('/')} onBackToLogin={()=>navigate('/')} />}/>
             <Route path="/intake" element={<Intake />} />
             <Route path="/ai-settings" element={user.is_super_admin || user.is_tenant_admin ? <AISettings /> : <Navigate to="/" replace />} />
             <Route path="/financial-rules" element={user.is_super_admin || user.is_tenant_admin ? <FinancialRules /> : <Navigate to="/" replace />} />
@@ -228,9 +236,9 @@ export default function App() {
             <Route path="/about" element={<About />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/users" element={<UsersAdmin />} />
-            <Route path="/settings/*" element={<Settings admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
+            <Route path="/settings/*" element={<Settings isSaas={user.is_saas} admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
             <Route path="/platform" element={user.is_super_admin && user.is_saas ? <PlatformAdmin /> : <Navigate to="/" replace />} />
-            <Route path="/subscription" element={user.is_saas && (user.is_super_admin || user.is_tenant_admin) ? <Subscription/> : <Navigate to="/" replace />} />
+            <Route path="/subscription" element={<Navigate to={'/settings/subscription'+location.search} replace/>}/>
             <Route path="/diagnostics" element={<Diagnostics />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>}

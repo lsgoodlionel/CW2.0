@@ -31,8 +31,8 @@ def is_usable(tenant: models.Tenant | None) -> bool:
 
 
 def user_count(db, tenant_id: int) -> int:
-    return db.scalar(select(func.count()).select_from(models.TenantMembership)
-                     .where(models.TenantMembership.tenant_id == tenant_id)) or 0
+    return db.scalar(select(func.count()).select_from(models.TenantMembership).join(models.User,models.User.id==models.TenantMembership.user_id)
+                     .where(models.TenantMembership.tenant_id == tenant_id,models.User.is_super_admin.is_(False))) or 0
 
 
 def quota_exceeded(db, tenant: models.Tenant) -> bool:

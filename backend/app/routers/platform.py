@@ -18,6 +18,7 @@ from ..schemas_read import TenantOut, TenantMemberOut, PlatformUserOut, SuccessO
 from ..tenant import set_current_tenant
 from ..tenant_provision import provision_tenant
 from .. import subscription
+from ..config import is_saas
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
 
@@ -67,8 +68,7 @@ class SuperAdminIn(BaseModel):
 
 
 def _member_count(db: Session, tenant_id: int) -> int:
-    return db.scalar(select(func.count()).select_from(models.TenantMembership)
-                     .where(models.TenantMembership.tenant_id == tenant_id)) or 0
+    return subscription.user_count(db,tenant_id)
 
 
 def _tenant_out(db: Session, t: models.Tenant) -> dict:
@@ -113,6 +113,8 @@ def list_tenants(db: Session = Depends(get_db), _: models.User = Depends(require
 @router.post("/tenants", response_model=TenantOut, status_code=201)
 def create_tenant(payload: TenantCreateIn, db: Session = Depends(get_db),
                   _: models.User = Depends(require_super_admin)):
+    if is_saas() and payload.admin_username:
+        raise HTTPException(409,'平台不能设置企业账号口令；请使用企业负责人邮箱邀请流程开通管理员')
     set_current_tenant(None)
     name = payload.name.strip()
     if not name:
@@ -127,6 +129,8 @@ def create_tenant(payload: TenantCreateIn, db: Session = Depends(get_db),
                            plan=payload.plan, status="trial" if payload.plan == "trial" else "active", expires_at="", max_users=plan["max_users"])
     db.add(tenant)
     db.flush()                           # 取得 tenant.id
+    from ..tenant_codes import assign
+    assign(db,tenant)
 
     # 可选:创建/关联租户管理员
     if payload.admin_username:
@@ -222,6 +226,7 @@ def list_members(tenant_id: int, db: Session = Depends(get_db),
 @router.post("/tenants/{tenant_id}/members", response_model=TenantMemberOut, status_code=201)
 def add_member(tenant_id: int, payload: MemberAddIn, db: Session = Depends(get_db),
                _: models.User = Depends(require_super_admin)):
+    if is_saas():raise HTTPException(403,'企业成员及账务授权由企业管理员维护；平台不可创建已知口令的企业账号或直接授予账务身份')
     set_current_tenant(None)
     tenant = db.get(models.Tenant, tenant_id)
     if tenant is None:
@@ -258,6 +263,7 @@ def add_member(tenant_id: int, payload: MemberAddIn, db: Session = Depends(get_d
 @router.put("/members/{membership_id}", response_model=TenantMemberOut)
 def update_member(membership_id: int, payload: MemberUpdateIn, db: Session = Depends(get_db),
                   _: models.User = Depends(require_super_admin)):
+    if is_saas():raise HTTPException(403,'企业成员权限由企业管理员维护，平台仅查看运营成员数量和账号状态')
     set_current_tenant(None)
     m = db.get(models.TenantMembership, membership_id)
     if m is None:
@@ -276,7 +282,8 @@ def remove_member(membership_id: int, db: Session = Depends(get_db),
     m = db.get(models.TenantMembership, membership_id)
     if m is None:
         raise HTTPException(status_code=404, detail="成员关系不存在")
-    db.delete(m)
+    from ..membership_svc import remove
+    remove(db,m)
     db.commit()
 
 
@@ -305,11 +312,17 @@ def set_super_admin(user_id: int, payload: SuperAdminIn, db: Session = Depends(g
         raise HTTPException(status_code=404, detail="用户不存在")
     if payload.is_super_admin and not user.is_active:
         raise HTTPException(409, "请先启用用户再授予平台超级管理员")
+    if is_saas() and payload.is_super_admin and not user.is_super_admin:
+        raise HTTPException(409,'新运营授权须通过独立邮箱邀请、本人验证及确认，不直接切换企业账号权限')
     if not payload.is_super_admin and user.is_super_admin and user.is_active:
         remaining = db.scalar(select(func.count()).select_from(models.User)
                               .where(models.User.is_super_admin.is_(True), models.User.is_active.is_(True)))
         if (remaining or 0) <= 1:
             raise HTTPException(status_code=400, detail="至少保留一个平台超级管理员")
+    if is_saas() and user.is_super_admin and not payload.is_super_admin:
+        from sqlalchemy import delete
+        db.execute(delete(models.TenantMembership).where(models.TenantMembership.user_id==user.id))
+        db.execute(delete(models.UserRole).where(models.UserRole.user_id==user.id).execution_options(skip_tenant=True))
     user.is_super_admin = payload.is_super_admin
     db.commit()
     db.refresh(user)
@@ -373,6 +386,7 @@ class PlatformUserCreateIn(BaseModel):
 
 @router.post("/users", response_model=PlatformUserOut, status_code=201)
 def create_platform_user(payload: PlatformUserCreateIn, db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+    if is_saas():raise HTTPException(409,'SaaS新账号须验证邮箱：平台人员使用运营邀请，企业成员由企业管理员邀请')
     username = payload.username.strip()
     if not username:
         raise HTTPException(400, "用户名不能为空")
@@ -396,6 +410,8 @@ def update_platform_user(user_id: int, payload: PlatformUserUpdateIn, db: Sessio
     row = db.get(models.User, user_id)
     if row is None:
         raise HTTPException(404, "用户不存在")
+    if is_saas() and not row.is_super_admin and (payload.password is not None or payload.display_name is not None):
+        raise HTTPException(403,'平台不能更改企业账号口令或冒充身份；账号所有人通过验证邮箱管理凭据')
     if row.is_super_admin and row.is_active and payload.is_active is False:
         others = db.scalar(select(func.count()).select_from(models.User).where(
             models.User.is_super_admin.is_(True), models.User.is_active.is_(True), models.User.id != row.id))
@@ -407,5 +423,6 @@ def update_platform_user(user_id: int, payload: PlatformUserUpdateIn, db: Sessio
         row.is_active = payload.is_active
     if payload.password is not None:
         row.password_hash = auth_svc.hash_password(payload.password)
+        row.auth_version=(row.auth_version or 0)+1
     db.commit(); db.refresh(row)
     return _platform_user_out(db, row)

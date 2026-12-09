@@ -10,6 +10,15 @@ from app.routers import users, presets
 from app.tenant import get_current_tenant, install_tenant_isolation, set_current_tenant
 
 
+def create_fixture_user(payload,db):
+    # 创建已受邀的既有成员，岗位测试不绕过线上邮箱邀请接口。
+    user=models.User(username=payload.username,password_hash=auth_svc.hash_password(payload.password),display_name=payload.display_name,employee_id=payload.employee_id,is_super_admin=False,is_active=True)
+    db.add(user);db.flush()
+    db.add(models.TenantMembership(user_id=user.id,tenant_id=get_current_tenant(),is_tenant_admin=False))
+    users._set_roles(db,user,payload.role_ids+users._suggested_roles(db,user,payload));db.commit()
+    return users._user_rows(db,[user])[0]
+
+
 @pytest.fixture
 def db(monkeypatch):
     install_tenant_isolation()
@@ -37,7 +46,7 @@ def test_jobs_require_selection_use_known_permissions_and_handle_conflict(db):
                        p.endswith((":*", ":direct", ":delete")) for p in j.perms)
     assert not db.scalar(select(models.Role))
     name = templates[0].name
-    row = users.create_user(users.UserCreate(username="jobtester", password="testing1", display_name=name), db)
+    row = create_fixture_user(users.UserCreate(username="jobtester", password="testing1", display_name=name), db)
     assert not row["role_ids"]
     uid = row["id"]
     first = users.update_user(uid, users.UserUpdate(job_name=name), db)
@@ -53,7 +62,7 @@ def test_jobs_require_selection_use_known_permissions_and_handle_conflict(db):
 
 def test_shared_member_can_only_change_local_roles(db):
     job = users.role_templates()[0].name
-    row = users.create_user(users.UserCreate(username="sharedtest", password="testing2", job_name=job), db)
+    row = create_fixture_user(users.UserCreate(username="sharedtest", password="testing2", job_name=job), db)
     uid, rid = row["id"], row["role_ids"][0]
     db.add(models.TenantMembership(user_id=uid, tenant_id=2))
     db.commit()
@@ -64,7 +73,6 @@ def test_shared_member_can_only_change_local_roles(db):
     for fn in [
         lambda: users.update_user(uid, users.UserUpdate(is_active=False), db),
         lambda: users.reset_password(uid, users.ResetPwIn(new_password="testing3"), db),
-        lambda: users.delete_user(uid, db),
         lambda: users.update_user(uid, users.UserUpdate(role_ids=[rid]), db),
         lambda: presets.create_preset(presets.PresetIn(role_id=rid), db),
     ]:
@@ -79,7 +87,7 @@ def test_shared_member_can_only_change_local_roles(db):
 
 
 def test_department_presets_reject_foreign_references_and_nonmembers(db):
-    row = users.create_user(users.UserCreate(username="localtest", password="testing4",
+    row = create_fixture_user(users.UserCreate(username="localtest", password="testing4",
                                              job_name="财务复核"), db)
     preset = presets.create_preset(presets.PresetIn(role_id=row["role_ids"][0]), db)["id"]
     db.expunge_all()
@@ -105,9 +113,9 @@ def test_original_roles_unchanged_until_explicit_edit_and_delete(db):
     original = users.list_roles(db)
     assert {r["name"] for r in original} == {"财务操作", "审批人", "只读查看"}
     rid = original[0]["id"]
-    member = users.create_user(users.UserCreate(username="historical", password="testing5",
+    member = create_fixture_user(users.UserCreate(username="historical", password="testing5",
                                                 role_ids=[rid]), db)
-    users.create_user(users.UserCreate(username="added", password="testing6", job_name="合同查看"), db)
+    create_fixture_user(users.UserCreate(username="added", password="testing6", job_name="合同查看"), db)
     _seed_roles(db)
     assert users.list_roles(db)[:3] == original
     assert users.list_users(db)[0]["role_ids"] == [rid]
@@ -133,7 +141,7 @@ def test_suggested_roles_are_additive_and_stale_matches_rejected(db):
     db.add(models.EmployeePosition(employee_id=employee.id, role_type="staff"))
     job_id = users.create_role(users.RoleIn(name="部门授权"), db)["id"]
     preset = presets.create_preset(presets.PresetIn(role_id=job_id, emp_role_type="staff"), db)
-    row = users.create_user(users.UserCreate(username="stafftest", password="testing7",
+    row = create_fixture_user(users.UserCreate(username="stafftest", password="testing7",
                                              employee_id=employee.id, job_name="经营查看"), db)
     assert row["role_names"] == ["经营查看"]
     ids = presets.resolve(employee.id, db)["role_ids"]
@@ -187,7 +195,7 @@ def test_enterprise_plan_uses_industry_explicit_apply_position_and_preserves_edi
     assert not presets.resolve(employee.id, db)["role_ids"]
     with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as backup:
         snapshot = json.loads(backup.read("data.json"))
-        assert snapshot["version"] == 38
+        assert snapshot["version"] == 39
         assert {r["position"] for r in snapshot["auth_presets"]} == {"地域专岗", "报销经办"}
         data_io._restore(db, backup, snapshot)
     assert set(position_options(db)) == {"地域专岗", "报销经办"}

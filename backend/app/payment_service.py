@@ -53,14 +53,18 @@ def quote(db,tenant,plan_code):
         current=snapshot(tenant),requires_replace_confirmation=replace,
         policy='同套餐有效期续费顺延；到期/试用从付款日开始。变更套餐或把人工不限期改为付费周期：立即替换，从付款日计新周期，不折算旧剩余时长、不自动退款，须明确确认。')
 
-def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replace,quote_token=None):
+def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replace,quote_token=None,replacement_for=None):
     lock(db)
     tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==tenant.id).with_for_update().execution_options(populate_existing=True))
     existing=db.scalar(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.idempotency_key==idempotency_key))
     if existing:
-        if existing.provider!=provider or existing.plan_code!=plan_code:raise HTTPException(409,'重复请求标识已用于其他支付订单')
+        if existing.provider!=provider or existing.plan_code!=plan_code or (existing.replaces_order_no or None)!=(replacement_for or None):raise HTTPException(409,'重复请求标识已用于其他支付订单')
         return existing
     config,_=current_config(db,provider)
+    if replacement_for:
+        previous=db.get(PaymentOrder,replacement_for)
+        if not previous or previous.tenant_id!=tenant.id:raise HTTPException(404,'原订单不存在')
+        if previous.state=='paid' or previous.state=='pending' and previous.expires_at>now():raise HTTPException(409,'原单已收款或仍可付款，请先核对，不重复发起')
     q=quote(db,tenant,plan_code)
     if quote_token is not None and quote_token!=q['quote_token']:raise HTTPException(409,'报价或当前订阅已变化，请刷新报价并重新确认；未创建付款订单')
     if q['requires_replace_confirmation'] and not accept_replace:raise HTTPException(409,'请先确认替换旧套餐服务期的规则，再创建支付订单')
@@ -68,11 +72,11 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
         raise HTTPException(409,'已有待支付订单，请先继续支付或等待其到期后再购买，避免重复付款')
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
         amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
-        tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key)
+        tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key,replaces_order_no=replacement_for)
     db.add(order);db.commit();return order
 
 def order_out(order):
-    return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now())}
+    return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at','tenant_hidden','replaces_order_no')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now())}
 
 def checkout(db,order):
     if order.state!='pending' or order.expires_at<=now():raise HTTPException(409,'订单已处理或收银台已过期，请核对订单状态后创建新订单')
@@ -117,6 +121,9 @@ def apply_entitlement(db,order):
 def accept(db,order,data,source,raw_digest):
     """仅调用方验签后使用；回调与主动查单汇入同一持久化状态机。"""
     lock(db)
+    # 同一企业的替代订单可能由不同回调同时到账；先锁企业行，再读整条链。
+    # 与 create_order 的锁顺序保持一致，避免两个订单各自授予一次权益。
+    db.scalar(select(models.Tenant).where(models.Tenant.id==order.tenant_id).with_for_update())
     order=db.scalar(select(PaymentOrder).where(PaymentOrder.order_no==order.order_no).with_for_update().execution_options(populate_existing=True))
     config=db.get(PaymentConfig,order.config_id)
     if data.get('out_trade_no')!=order.order_no:raise gateways.PaymentError('商户订单号不一致')
@@ -140,6 +147,7 @@ def accept(db,order,data,source,raw_digest):
     if not db.scalar(select(PaymentEvent.id).where(PaymentEvent.order_no==order.order_no,PaymentEvent.digest==digest)):
         db.add(PaymentEvent(order_no=order.order_no,source=source,digest=digest,result=status))
     if paid:
+        order.tenant_hidden=False
         if order.provider_trade_no and order.provider_trade_no!=trade:raise gateways.PaymentError('已记录的交易编号发生冲突')
         order.provider_trade_no=trade
         if order.state!='paid':
@@ -151,10 +159,29 @@ def accept(db,order,data,source,raw_digest):
                 if moment>now()+timedelta(minutes=5) or moment<order.created_at-timedelta(minutes=5):raise ValueError()
                 order.paid_at=moment
             except (ValueError,TypeError,AttributeError):order.paid_at=None
-            order.state='paid';apply_entitlement(db,order)
+            order.state='paid'
+            related=list(db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==order.tenant_id).execution_options(populate_existing=True)))
+            component={order.order_no}
+            for _ in range(len(related)):
+                added={o.order_no for o in related if o.replaces_order_no in component}
+                added.update(o.replaces_order_no for o in related if o.order_no in component and o.replaces_order_no)
+                if added.issubset(component):break
+                component.update(added)
+            if any(o.order_no!=order.order_no and o.order_no in component and o.state=='paid' for o in related):
+                order.fulfillment='needs_review';order.issue='替代订单与原单均已到账，请核重复付款及退款选择，不自动叠加第二次权益'
+            else:apply_entitlement(db,order)
     elif order.state=='paid':order.issue='网关显示交易关闭或退款，请人工核对退款及服务权益';order.fulfillment='needs_review'
     else:order.state='closed';order.issue='网关确认交易已关闭'
-    db.commit();return order
+    db.commit()
+    # 财务收款/权益已持久化，邮件失败不回滚支付，也不在回调线程连接SMTP。
+    try:
+        from . import mail_service
+        event='billing_issue' if order.fulfillment=='needs_review' else 'payment_paid' if order.state=='paid' else None
+        if event:
+            mail_service.notify(db,event,'payment:'+order.order_no+':'+event,order.tenant_id,dict(order_no=order.order_no,amount=format(Decimal(order.amount_fen)/100,'.2f'),plan_name=order.plan_snapshot['name'],result=order.issue or '已按下单快照确认服务权益'))
+            db.commit()
+    except Exception:db.rollback()
+    return order
 
 def refresh(db,order):
     if order.last_query_at and (now()-order.last_query_at).total_seconds()<5:return order

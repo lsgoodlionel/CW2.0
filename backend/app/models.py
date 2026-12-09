@@ -31,6 +31,9 @@ class Tenant(Base):
     status: Mapped[str] = mapped_column(String(20), default="trial", server_default="trial")
     expires_at: Mapped[str] = mapped_column(String(20), default="", server_default="")
     max_users: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    owner_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
+    notification_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
+    notification_email_verified_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
 
 
 class PlatformPlan(Base):
@@ -351,6 +354,9 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(254),nullable=True,unique=True,index=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    auth_version: Mapped[int] = mapped_column(Integer,default=0,server_default='0')
     display_name: Mapped[str] = mapped_column(String(60), default="")
     employee_id: Mapped[int | None] = mapped_column(
         ForeignKey("employees.id", ondelete="SET NULL"), nullable=True

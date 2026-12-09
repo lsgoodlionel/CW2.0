@@ -1,7 +1,7 @@
 """平台收款台账；不混入租户财务账。每个入口必须显式校验租户或超管权限。"""
 import uuid
 from datetime import datetime
-from sqlalchemy import String, Integer, Text, Boolean, DateTime, ForeignKey, JSON, func, UniqueConstraint
+from sqlalchemy import String, Integer, Text, Boolean, DateTime, ForeignKey, JSON, func, UniqueConstraint,false
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Base
 
@@ -49,6 +49,8 @@ class PaymentOrder(Base):
     paid_at: Mapped[datetime | None]=mapped_column(DateTime,nullable=True)
     last_query_at: Mapped[datetime | None]=mapped_column(DateTime,nullable=True)
     idempotency_key: Mapped[str]=mapped_column(String(64))
+    tenant_hidden: Mapped[bool]=mapped_column(Boolean,default=False,server_default=false())
+    replaces_order_no: Mapped[str | None]=mapped_column(String(64),nullable=True)
     created_at: Mapped[datetime]=mapped_column(DateTime,server_default=func.now())
     __table_args__=(UniqueConstraint('tenant_id','idempotency_key',name='uq_payment_order_retry'),
                    UniqueConstraint('provider','provider_trade_no',name='uq_payment_provider_trade'))

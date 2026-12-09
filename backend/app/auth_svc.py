@@ -36,8 +36,8 @@ def _unb64(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def make_token(user_id: int, tenant_id: int | None = None) -> str:
-    payload = {"uid": user_id, "exp": int(time.time()) + settings.token_ttl_hours * 3600}
+def make_token(user_id: int, tenant_id: int | None = None,auth_version:int=0) -> str:
+    payload = {"uid": user_id, "av":auth_version,"exp": int(time.time()) + settings.token_ttl_hours * 3600}
     if tenant_id is not None:
         payload["tid"] = tenant_id           # 多租户:会话选定的租户
     body = _b64(json.dumps(payload).encode())
@@ -169,6 +169,7 @@ def classify_perm(method: str, path: str) -> tuple[str, str] | None:
 
 
 def user_perms(user) -> set[str]:
+    if platform_operator(user):return {'platform:*'}
     perms: set[str] = set()
     for role in user.roles:
         for rp in role.permissions:
@@ -185,6 +186,7 @@ def user_perms(user) -> set[str]:
 
 
 def user_has(user, module: str, action: str) -> bool:
+    if platform_operator(user):return module=='platform'
     if getattr(user, "is_super_admin", False):
         return True
     # 账套(租户)管理员:在其登录的本租户内对所有模块全权(边界由令牌 tid + 成员校验保证)。
@@ -192,3 +194,7 @@ def user_has(user, module: str, action: str) -> bool:
     if getattr(user, "_is_tenant_admin", False):
         return True
     return f"{module}:{action}" in user_perms(user)
+
+def platform_operator(user) -> bool:
+    """SaaS平台身份不是企业财务授权；private超管保留本地账套管理能力。"""
+    return settings.deploy_mode=='saas' and bool(getattr(user,'is_super_admin',False))

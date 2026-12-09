@@ -10,18 +10,22 @@ from .tenant import set_current_tenant, get_current_tenant
 from . import init_db as _init
 
 
-def provision_tenant(db, tenant_id: int) -> None:
+def provision_tenant(db, tenant_id: int,commit:bool=True) -> None:
     """在指定租户上下文内预置基础数据。调用方负责保证 Tenant 行已存在。幂等。"""
     prev = get_current_tenant()
     set_current_tenant(tenant_id)
     try:
+        from . import models
+        from .tenant_codes import assign
+        tenant=db.get(models.Tenant,tenant_id)
+        if tenant:assign(db,tenant)
         _init._seed_accounts(db)
-        _init._seed_company(db)          # 每租户独立企业信息(缺失则空白建行)
-        db.commit()
+        _init._seed_company(db,name=tenant.name if tenant else '我的小微企业')
+        db.commit() if commit else db.flush()
         _init._seed_subaccounts(db)
         _init._seed_roles(db)
         _init._seed_workflow(db)
-        db.commit()
+        db.commit() if commit else db.flush()
     finally:
         set_current_tenant(prev)
 

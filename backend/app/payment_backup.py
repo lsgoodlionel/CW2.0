@@ -62,5 +62,11 @@ def restore(db,value):
             db.add(item);restored[key].append(item)
         db.flush()
     config_ids={c.id for c in restored['configs']};order_ids={o.order_no for o in restored['orders']}
+    by_number={o.order_no:o for o in restored['orders']}
+    for order in by_number.values():
+        seen={order.order_no};parent=order.replaces_order_no
+        while parent:
+            if parent in seen or parent not in by_number or by_number[parent].tenant_id!=order.tenant_id:raise ValueError('替代支付订单引用无效、跨企业或形成循环')
+            seen.add(parent);parent=by_number[parent].replaces_order_no
     if any(c.config_id not in config_ids for c in restored['channels']) or any(o.config_id not in config_ids for o in restored['orders']) or any(e.order_no not in order_ids for k in ('events','grants') for e in restored[k]):
         raise ValueError('支付备份的配置、订单或发放引用缺失')

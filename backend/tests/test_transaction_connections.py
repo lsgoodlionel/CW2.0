@@ -20,6 +20,7 @@ from tests.test_payments import keys,ledger,http_app,signed_notice,APP,PID
 @pytest.fixture()
 def connected(ledger,keys,monkeypatch,tmp_path):
     db,t,user,engine=ledger;set_current_tenant(t.id)
+    user.is_super_admin=False;db.add(models.TenantMembership(user_id=user.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
     db.add_all([models.CompanyInfo(tenant_id=t.id,name='合成企业',tax_number='SYNTHETIC_TAX'),models.Account(tenant_id=t.id,code='1012',name='其他货币资金',category='asset',direction='debit'),models.Account(tenant_id=t.id,code='6603',name='财务费用',category='profit',direction='debit')]);db.commit()
     monkeypatch.setattr(settings,'upload_dir',str(tmp_path))
     payload=dict(settings=dict(app_id=APP,merchant_id=PID,public_origin='https://billing.example.test',owner_name='合成企业',ownership_confirmed=True),enabled=False)
@@ -139,8 +140,8 @@ def test_http_tenant_admin_and_cross_tenant_feed(connected,ledger,monkeypatch):
     assert client.get('/api/company/transaction-connections').status_code==401
     assert client.get('/api/company/transaction-connections',headers=headers).status_code==200
     wrong={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id+1)}
-    assert client.get('/api/transaction-feed/'+row.id+'/preview',headers=wrong).status_code==404
-    assert client.post('/api/transaction-feed/generate',headers=wrong,json={'ids':[row.id]}).status_code==404
+    assert client.get('/api/transaction-feed/'+row.id+'/preview',headers=wrong).status_code==401
+    assert client.post('/api/transaction-feed/generate',headers=wrong,json={'ids':[row.id]}).status_code==401
     assert client.get('/api/transaction-feed/'+row.id+'/preview',headers=headers).status_code==200
 
 def test_backup_references_and_disabled_restore(connected):
@@ -196,7 +197,7 @@ def test_full_tenant_zip_preserves_raw_bill_proofs_and_maps_accounts(connected):
     raw_hash=db.scalar(select(TransactionStatement.sha256));secret=cfg.unseal(conn)['private_key']
     payload_bytes=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(payload_bytes)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==38
+        payload=json.loads(archive.read('data.json'));assert payload['version']==39
         assert len(payload['tenant_transactions']['transactions'])==1
         data_io._restore(db,archive,payload)
     db.expire_all()
@@ -245,3 +246,29 @@ def test_restore_cannot_proxy_decrypt_another_tenants_material(connected):
     restored=db.scalar(select(TransactionConnection))
     assert restored.secret_scope==t.id and restored.encrypted_material=='' and cfg.unseal(restored)=={}
     assert not restored.enabled and not restored.verified_fingerprint
+
+def test_subscription_refund_reuses_posted_advance_not_revenue(connected):
+    db,t,_,_,conn=connected
+    prepay=models.Account(tenant_id=t.id,code='1123',name='预付账款',category='asset',direction='debit');db.add(prepay);db.flush()
+    conn.rules=[*conn.rules,dict(key='subscription-prepayment',name='已核服务预付',kind='订阅预付',direction='out',account_id=prepay.id,sub_account='合成订阅独立订单',enabled=True)];db.commit()
+    original=import_rows(connected,[cash(account_log_id='PREPAY-001',alipay_order_no='ORIGINAL-SUB',type='订阅预付',trans_amount='100.00')])[0]
+    result=svc.generate(db,[original.id]);voucher=db.get(models.Voucher,result[0]['voucher_id'])
+    # 本用例的独立已过账金标；真实HTTP复核/过账门槛另有覆盖。
+    voucher.status='posted';db.commit()
+    import_rows(connected,[cash(account_log_id='REFUND-001',alipay_order_no='REFUND-TRADE',orig_trade_no='ORIGINAL-SUB',type='退款',direction='in',trans_amount='35.00')])
+    refund=db.scalar(select(ExternalTransaction).where(ExternalTransaction.external_key=='ledger:REFUND-001'))
+    p=svc.proposal(db,refund)
+    assert p['ready'] and p['scenario']['key']=='refund'
+    assert next(e for e in p['entries'] if e['account_id']==prepay.id)['credit']=='35.00'
+    assert svc.generate(db,[refund.id])[0]['status']=='draft'
+    import_rows(connected,[cash(account_log_id='REFUND-002',alipay_order_no='REFUND-TRADE-2',orig_trade_no='ORIGINAL-SUB',type='退款',direction='in',trans_amount='70.00')])
+    excess=db.scalar(select(ExternalTransaction).where(ExternalTransaction.external_key=='ledger:REFUND-002'))
+    assert not svc.proposal(db,excess)['ready']
+    assert any('累计退款' in i for i in svc.proposal(db,excess)['issues'])
+
+def test_subscription_prediction_does_not_invent_fulfillment_or_tax(connected):
+    db,_,_,_,_=connected
+    row=import_rows(connected,[cash(account_log_id='SUB-RECEIPT',type='交易收款',trans_memo='年度SaaS会员续费',direction='in',trans_amount='1200.00')])[0]
+    p=svc.proposal(db,row)
+    assert p['scenario']['key']=='subscription' and not p['ready'] and not p['entries']
+    assert '履约' in p['scenario']['require']

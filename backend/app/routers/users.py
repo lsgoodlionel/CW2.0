@@ -40,6 +40,7 @@ class ResetPwIn(BaseModel):
 def _user_out(u: models.User, is_tenant_admin: bool = False) -> dict:
     return {
         "id": u.id, "username": u.username, "display_name": u.display_name,
+        'email':u.email,'email_verified':bool(u.email_verified_at),
         "employee_id": u.employee_id, "is_super_admin": u.is_super_admin,
         "is_tenant_admin": is_tenant_admin,
         "is_active": u.is_active, "role_ids": [r.id for r in u.roles],
@@ -72,7 +73,7 @@ def _check_global_change(db, user, actor):
             models.TenantMembership.user_id == user.id)).all()
         if user.is_super_admin or any(m.is_tenant_admin or m.tenant_id != get_current_tenant()
                                       for m in memberships):
-            raise HTTPException(403, "管理员或跨账套共享账号请在平台管理中维护")
+            raise HTTPException(403, "管理员或跨账套共享身份由本人在邮箱与账号安全维护；岗位权限由各企业分别配置")
     elif user.is_super_admin and not getattr(actor, "is_super_admin", False):
         raise HTTPException(403, "只有管理员可以维护管理员账号")
 
@@ -87,6 +88,7 @@ def _tenant_user_get(db: Session, user_id: int) -> models.User | None:
     user = db.get(models.User, user_id)
     if user is None:
         return None
+    if is_saas() and user.is_super_admin:return None
     tid = get_current_tenant()
     if is_saas() and tid is not None:
         member = db.scalar(select(models.TenantMembership.id).where(
@@ -108,7 +110,7 @@ def list_users(db: Session = Depends(get_db)):
         # 仅列出当前租户成员(User 为全局表,不受租户 SELECT 过滤)
         stmt = (stmt.join(models.TenantMembership,
                           models.TenantMembership.user_id == models.User.id)
-                .where(models.TenantMembership.tenant_id == tid))
+                .where(models.TenantMembership.tenant_id == tid,models.User.is_super_admin.is_(False)))
     return _user_rows(db, db.scalars(stmt).all())
 
 
@@ -132,6 +134,7 @@ def _user_rows(db, users):
 
 @router.post("/api/users", status_code=201, response_model=UserOut)
 def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+    if is_saas():raise HTTPException(409,'SaaS新成员须由企业管理员按邮箱邀请，验证后形成唯一账号；不代设登录口令')
     if db.scalar(select(models.User).where(models.User.username == payload.username)):
         raise HTTPException(status_code=409, detail="用户名已存在")
     # 用户与权限页只创建本租户普通用户;平台超管由「平台管理」维护,此处一律非超管
@@ -186,11 +189,13 @@ def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)
 
 @router.post("/api/users/{user_id}/reset-password", response_model=SuccessOut)
 def reset_password(user_id: int, payload: ResetPwIn, db: Session = Depends(get_db), actor=Depends(current_user)):
+    if is_saas():raise HTTPException(403,'SaaS账号口令由本人通过验证邮箱重设，企业管理员不能代设共享账号口令')
     user = _tenant_user_get(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     _check_global_change(db, user, actor)
     user.password_hash = auth_svc.hash_password(payload.new_password)
+    user.auth_version=(user.auth_version or 0)+1
     db.commit()
     return {"success": True}
 
@@ -200,6 +205,10 @@ def delete_user(user_id: int, db: Session = Depends(get_db), actor=Depends(curre
     user = _tenant_user_get(db, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
+    if is_saas():
+        membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==get_current_tenant()))
+        from ..membership_svc import remove
+        remove(db,membership);db.commit();return
     if user.username == "admin":
         raise HTTPException(status_code=400, detail="内置超管 admin 不可删除")
     _check_global_change(db, user, actor)

@@ -1,5 +1,7 @@
 import { ProfileLinks } from './IndustryPackControl'
 import {TransactionConnections} from './TenantTransactions'
+import Subscription from './Subscription'
+import CompanyNotifications from './CompanyNotifications'
 import { useEffect, useState } from 'react'
 import {
   Alert, Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
@@ -38,12 +40,14 @@ const STAFF: FieldDef[] = [
   { name: 'recorder', label: '录入' },
 ]
 
-type SettingsSection = 'registration' | 'finance' | 'personnel' | 'seals' | 'backup' | 'transactions'
+type SettingsSection = 'registration' | 'finance' | 'personnel' | 'seals' | 'backup' | 'transactions' | 'subscription' | 'notifications'
 const SECTION_TABS: { key: SettingsSection; label: string }[] = [
   { key: 'registration', label: '工商登记' },
   { key: 'finance', label: '财务与税务' },
   { key: 'personnel', label: '人员与审批' },
   { key: 'transactions', label: '自动交易对接' },
+  { key: 'subscription', label: '套餐与支付' },
+  { key: 'notifications', label: '通知邮件' },
   { key: 'seals', label: '电子印章' },
   { key: 'backup', label: '备份与恢复' },
 ]
@@ -55,7 +59,7 @@ const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Co
     'bookkeeper_employee_id','recorder_employee_id','large_voucher_threshold','intake_claimant_employee_id','intake_employee_advance'],
 }
 
-export default function Settings({admin}: {admin?:boolean}) {
+export default function Settings({admin,isSaas=false}: {admin?:boolean;isSaas?:boolean}) {
   const [form] = Form.useForm()
   const navigate = useNavigate()
   const location = useLocation()
@@ -81,8 +85,8 @@ export default function Settings({admin}: {admin?:boolean}) {
   }, [form])
 
   const save = async () => {
-    if (!company || section === 'seals' || section === 'backup' || section==='transactions') return
-    const v = await form.validateFields(SECTION_FIELDS[section])
+    if (!company || !['registration','finance','personnel'].includes(section)) return
+    const v = await form.validateFields(SECTION_FIELDS[section as keyof typeof SECTION_FIELDS])
     setSaving(true)
     try {
       const { data: latest } = await http.get<Company>('/company')
@@ -121,11 +125,11 @@ export default function Settings({admin}: {admin?:boolean}) {
 
   return (
     <>
-      <Tabs activeKey={section} items={SECTION_TABS} onChange={(key) => navigate(`/settings/${key}`)}
+      <Tabs activeKey={section} items={SECTION_TABS.filter(t=>isSaas||t.key!=='subscription')} onChange={(key) => navigate(`/settings/${key}`)}
         style={{ maxWidth: 900 }} />
       {admin && (section === 'registration' || section === 'finance') && <ProfileLinks company={company}/>}
       <Card title={SECTION_TABS.find((tab) => tab.key === section)?.label}
-        style={{ maxWidth: 760, display: section === 'seals' || section === 'backup' || section==='transactions' ? 'none' : undefined }}>
+        style={{ maxWidth: 760, display: !['registration','finance','personnel'].includes(section) ? 'none' : undefined }}>
         <Form form={form} layout="vertical">
           {section === 'registration' && renderFields(WORKINDUSTRY)}
           {section === 'finance' && <>
@@ -213,6 +217,8 @@ export default function Settings({admin}: {admin?:boolean}) {
 
       {section === 'backup' && <DataBackup />}
       {section === 'transactions' && (admin?<TransactionConnections/>:<Alert type="warning" message="仅本企业管理员可配置交易接入，请联系本企业管理员。"/>)}
+      {section==='subscription'&&(isSaas&&admin?<Subscription/>:<Alert type="info" message="SaaS由本企业管理员维护订阅；私有化版本无需购买平台套餐。"/>)}
+      {section==='notifications'&&(admin?<CompanyNotifications localAdmin={!isSaas}/>:<Alert type="warning" message="本企业通知地址由企业管理员维护。"/>)}
     </>
   )
 }

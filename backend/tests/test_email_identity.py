@@ -1,0 +1,202 @@
+"""合成邮件与邮箱身份验证；不连接真实SMTP，不返回OTP或授权码。"""
+import re
+from datetime import timedelta
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+from app.main import app as registered_models
+from app import models,auth_svc,mail_service as mail,email_identity as identity,mail_worker
+from app.identity_models import PlatformMailConfig,EmailChallenge,MailOutbox
+from app.tenant import set_current_tenant
+from app.config import settings
+from tests.test_payments import ledger,keys,http_app
+
+class SMTP:
+ def __init__(self,sent):self.sent=sent
+ def noop(self):return 250,b'OK'
+ def send_message(self,message,**kwargs):self.sent.append(message);return {}
+ def close(self):pass
+
+@pytest.fixture()
+def configured(ledger,monkeypatch):
+ db,t,u,engine=ledger;sent=[]
+ monkeypatch.setattr(mail,'smtp',lambda c:SMTP(sent))
+ mail.save(db,{'settings':{'username':'sender@163.com','sender_email':'sender@163.com','public_origin':'https://cw.example.test','public_registration':'enabled'},'secret':'SYNTHETIC_MAIL_CODE','enabled':False})
+ cfg=mail.get(db);assert mail.test(db,cfg)['ok']
+ mail.save(db,{'expected_revision':cfg.revision,'enabled':True})
+ return db,t,u,engine,cfg,sent
+
+def code_for(db,row):
+ out=db.scalar(select(MailOutbox).where(MailOutbox.event_key=='verify:'+row.id))
+ body=mail.unseal(out.encrypted_message)['body']
+ return re.search(r'验证码：([0-9]{6})',body)[1]
+
+def test_email_canonical_format_and_identity_uniqueness(configured):
+ assert mail.email('Owner+Tag@EXAMPLE.COM')=='owner+tag@example.com'
+ for address in ['a@b..com','a\r\n@163.com','a@localhost','a@-bad.com','.a@163.com','a..b@163.com']:
+  with pytest.raises(HTTPException):mail.email(address)
+ db,_,u,_,_,_=configured;u.email='owner@example.com';u.email_verified_at=mail.now();db.commit()
+ with pytest.raises(HTTPException):identity.unused_address(db,'owner@example.com')
+
+def test_smtp_secret_encrypted_and_provider_switch_requires_new_material(configured):
+ db,_,_,_,c,_=configured
+ assert 'SYNTHETIC_MAIL_CODE' not in str(mail.public(c)) and c.encrypted_secret!='SYNTHETIC_MAIL_CODE'
+ mail.save(db,{'expected_revision':c.revision,'settings':{'provider':'gmail','host':'smtp.gmail.com'}})
+ assert not c.enabled and c.encrypted_secret=='' and not mail.ready(c)
+ with pytest.raises(HTTPException):mail.save(db,{'expected_revision':c.revision,'settings':{'sender_email':'other@example.com'}})
+
+def test_challenge_private_bounded_and_single_use(configured):
+ db,_,_,_,_,_=configured
+ row=identity.issue(db,'new@example.com','reset','synthetic');db.commit();code=code_for(db,row)
+ assert code not in str(identity.public_challenge(row))
+ assert identity.checked(db,row.id,code=code,purposes={'reset'},consume=True).id==row.id;db.commit()
+ with pytest.raises(HTTPException):identity.checked(db,row.id,code=code)
+
+def test_code_attempts_expiry_and_resend_cooldown(configured):
+ db,_,_,_,_,_=configured
+ row=identity.issue(db,'guess@example.com','reset','synthetic');db.commit();correct=code_for(db,row)
+ for _ in range(5):
+  with pytest.raises(HTTPException):identity.checked(db,row.id,code='bad')
+ with pytest.raises(HTTPException):identity.checked(db,row.id,code=correct)
+ with pytest.raises(HTTPException):identity.issue(db,'guess@example.com','reset','synthetic')
+
+def test_verified_registration_is_atomic_and_not_platform(configured):
+ db,_,_,_,_,_=configured
+ response=identity.begin_registration(db,'new-owner@example.com','合成邮箱企业','负责人','synthetic')
+ row=db.get(EmailChallenge,response['challenge_id'])
+ user,tenant=identity.complete_public(db,row.id,code_for(db,row),None,'new-owner-password')
+ assert user.email_verified_at and not user.is_super_admin and tenant.code.startswith('CW')
+ assert db.scalar(select(models.TenantMembership.is_tenant_admin).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==tenant.id))
+ with pytest.raises(HTTPException):identity.complete_public(db,row.id,code_for(db,row),None,'another-password')
+
+def test_failed_password_policy_does_not_consume_registration(configured):
+ db,_,_,_,_,_=configured
+ row=identity.issue(db,'weak@example.com','register','synthetic',dict(tenant_name='合成企业',display_name=''));db.commit();code=code_for(db,row)
+ before=db.query(models.User).count()
+ with pytest.raises(HTTPException):identity.complete_public(db,row.id,code,None,'short')
+ db.rollback();assert db.query(models.User).count()==before and db.get(EmailChallenge,row.id).used_at is None
+
+def test_bind_requires_password_and_owner_proof_and_revokes_old_sessions(configured):
+ db,t,u,_,_,_=configured
+ with pytest.raises(HTTPException):identity.begin_bind(db,u,'operator@example.com','wrong','synthetic')
+ reply=identity.begin_bind(db,u,'operator@example.com','synthetic-test-password','synthetic')
+ row=db.get(EmailChallenge,reply['challenge_id']);old=auth_svc.make_token(u.id,t.id)
+ identity.complete_bind(db,u,row.id,code_for(db,row),None)
+ assert u.email=='operator@example.com' and u.email_verified_at and u.auth_version==1
+ assert auth_svc.parse_token_payload(old)['av']==0
+
+def test_owner_invite_no_direct_business_authority(configured):
+ db,t,u,_,_,_=configured
+ other=models.Tenant(name='待验证企业',code='CWTEST',plan='trial',status='trial',is_active=True,max_users=3);db.add(other);db.commit()
+ response=identity.invite(db,u,other,'invite-owner@example.com',True,[],'synthetic',owner=True)
+ assert db.query(models.TenantMembership).filter_by(tenant_id=other.id).count()==0
+ row=db.get(EmailChallenge,response['challenge_id'])
+ user,tenant=identity.complete_public(db,row.id,code_for(db,row),None,'owner-invite-password')
+ assert tenant.id==other.id and not user.is_super_admin and tenant.notification_email==user.email
+ with pytest.raises(HTTPException):identity.invite(db,u,other,'another-owner@example.com',True,[],'synthetic',owner=True)
+
+def test_revoked_inviter_cannot_grant_membership(configured):
+ db,t,u,_,_,_=configured
+ u.is_super_admin=False;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
+ response=identity.invite(db,u,t,'member@example.com',False,[],'synthetic')
+ row=db.get(EmailChallenge,response['challenge_id']);membership=db.scalar(select(models.TenantMembership));membership.is_tenant_admin=False;db.commit()
+ with pytest.raises(HTTPException):identity.complete_public(db,row.id,code_for(db,row),None,'member-password')
+
+def test_mail_worker_dedup_and_expired_verification_not_sent(configured,monkeypatch):
+ db,_,_,engine,_,sent=configured
+ a=mail.enqueue(db,'test','same-event','sender@163.com',{});b=mail.enqueue(db,'test','same-event','sender@163.com',{});assert a.id==b.id
+ row=identity.issue(db,'expired@example.com','reset','synthetic');db.commit();row.expires_at=mail.now()-timedelta(seconds=1);db.commit()
+ monkeypatch.setattr(mail_worker,'SessionLocal',sessionmaker(bind=engine,expire_on_commit=False));mail_worker.tick();db.expire_all()
+ assert len(sent)==1 and db.get(MailOutbox,a.id).state=='sent'
+ verify=db.scalar(select(MailOutbox).where(MailOutbox.event_key=='verify:'+row.id));assert verify.state=='canceled'
+
+def test_private_backup_preserves_email_but_revokes_sessions_and_sends_nothing(configured,monkeypatch,tmp_path):
+ import io,json,zipfile
+ from app.routers import data_io
+ db,t,u,_,c,_=configured
+ monkeypatch.setattr(settings,'deploy_mode','private');monkeypatch.setattr(settings,'upload_dir',str(tmp_path));set_current_tenant(None)
+ u.email='operator@example.com';u.email_verified_at=mail.now();db.commit()
+ proof=identity.issue(db,'restore@example.com','reset','synthetic');db.commit();old_token=auth_svc.make_token(u.id,t.id);proof_id=proof.id
+ blob=data_io.build_backup_zip(db)
+ with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+  payload=json.loads(archive.read('data.json'));assert payload['version']==39
+  data_io._restore(db,archive,payload)
+ user=db.scalar(select(models.User).where(models.User.email=='operator@example.com'))
+ assert user.email_verified_at and user.auth_version!=auth_svc.parse_token_payload(old_token)['av']
+ assert not mail.get(db).enabled and not db.get(EmailChallenge,proof_id)
+ assert all(row.state in {'sent','canceled'} for row in db.scalars(select(MailOutbox)))
+
+def test_tenant_zip_has_no_global_credentials_and_does_not_import_foreign_identity(configured,monkeypatch,tmp_path):
+ import io,json,zipfile
+ from app.routers import data_io
+ db,t,u,_,_,_=configured
+ u.is_super_admin=False;u.email='existing@example.com';u.email_verified_at=mail.now()
+ db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit();set_current_tenant(t.id)
+ monkeypatch.setattr(settings,'upload_dir',str(tmp_path));original=u.password_hash
+ blob=data_io.build_backup_zip(db)
+ with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+  payload=json.loads(archive.read('data.json'))
+  assert payload['platform_identity'] is None
+  assert all(not {'password_hash','email','email_verified_at'} & set(row) for row in payload['users'])
+  assert all(not {'owner_email','notification_email','notification_email_verified_at'} & set(row) for row in payload['tenants'])
+  for row in payload['users']:row.update(password_hash='attacker-controlled',email='attacker@example.com',email_verified_at=mail.now().isoformat())
+  data_io._restore(db,archive,payload)
+ assert db.get(models.User,u.id).password_hash==original and db.get(models.User,u.id).email=='existing@example.com'
+ assert mail.get(db).enabled
+ set_current_tenant(None)
+
+def test_verified_email_can_open_second_company_without_duplicate_identity(configured):
+ db,_,_,_,_,_=configured
+ user=models.User(username='email-existing',password_hash=auth_svc.hash_password('existing-password'),is_active=True,is_super_admin=False,email='multi@example.com',email_verified_at=mail.now());db.add(user);db.commit()
+ response=identity.begin_registration(db,user.email,'第二合成企业','','synthetic')
+ proof=db.get(EmailChallenge,response['challenge_id']);count=db.query(models.User).count()
+ actual,tenant=identity.complete_public(db,proof.id,code_for(db,proof),None,'existing-password')
+ assert actual.id==user.id and db.query(models.User).count()==count and tenant.owner_email==user.email
+
+def test_verify_template_must_preserve_proof_and_link(configured):
+ db,_,_,_,cfg,_=configured
+ with pytest.raises(HTTPException):mail.save(db,{'expected_revision':cfg.revision,'templates':{'verify':{'body':'No proof allowed'}}})
+ db.rollback()
+
+def test_http_verified_signup_cannot_bypass_proof_consent_or_create_super(configured,ledger,monkeypatch):
+ from app.email_router import router
+ db,_,_,_,_,_=configured
+ client=http_app(ledger,monkeypatch);client.app.include_router(router)
+ from app.platform_ops import router as ops_router
+ client.app.include_router(ops_router)
+ assert client.post('/api/auth/register',json={'tenant_name':'unverified','username':'attacker','password':'testing-pass'}).status_code in {403,409}
+ response=client.post('/api/auth/email/request',json={'email':'http@example.com','purpose':'register','tenant_name':'合成HTTP企业'})
+ assert response.status_code==200,response.text
+ number=response.json()['challenge_id'];proof=db.get(EmailChallenge,number)
+ assert 'http@example.com' not in response.text
+ body={'challenge_id':number,'code':code_for(db,proof),'password':'http-owner-password'}
+ assert client.post('/api/auth/email/complete',json=body).status_code==422
+ result=client.post('/api/auth/email/complete',json={**body,'consent':True})
+ assert result.status_code==200,result.text
+ data=result.json();assert data['user']['email_verified'] and not data['user']['is_super_admin'] and data['user']['is_tenant_admin']
+ assert client.post('/api/auth/email/complete',json={**body,'consent':True}).status_code==409
+ assert client.get('/api/platform/overview',headers={'Authorization':'Bearer '+data['token']}).status_code==403
+
+def test_operator_invite_does_not_convert_enterprise_identity(configured):
+ db,_,u,_,_,_=configured
+ proof=identity.issue(db,'new-operator@example.com','platform_invite','synthetic',dict(actor_id=u.id));db.commit()
+ user,tenant=identity.complete_public(db,proof.id,code_for(db,proof),None,'new-operator-password')
+ assert user.is_super_admin and tenant is None and not db.scalar(select(models.TenantMembership.id).where(models.TenantMembership.user_id==user.id))
+
+def test_monthly_platform_receipt_summary_is_tenant_scoped_and_deduplicated(configured,monkeypatch):
+ from datetime import datetime
+ from tests.test_payments import order,paid
+ from app import payment_service
+ from app.payment_models import PaymentOrder
+ db,t,u,engine,c,sent=configured
+ t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();db.commit()
+ ledger=(db,t,u,engine);o=order(ledger);payment_service.accept(db,o,paid(o),'notify','synthetic-monthly')
+ o.paid_at=datetime(2026,11,15,4,0,0);db.commit()
+ monkeypatch.setattr(mail,'now',lambda:datetime(2026,12,1,1,0,0))
+ mail_worker.reminders(db);mail_worker.reminders(db)
+ rows=list(db.scalars(select(MailOutbox).where(MailOutbox.event_type=='monthly_statement')))
+ assert len(rows)==1 and rows[0].tenant_id==t.id and rows[0].recipient=='billing@example.test'
+ body=mail.unseal(rows[0].encrypted_message)['body']
+ assert '2026-11' in body and '100.00' in body and '1' in body
+ assert 'PRIVATE KEY' not in body and 'SYNTHETIC_MAIL_CODE' not in body

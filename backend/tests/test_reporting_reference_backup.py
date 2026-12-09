@@ -50,7 +50,7 @@ def payload_from(session):
 
 @pytest.mark.parametrize('reversed_order',[False,True])
 def test_v33_real_roundtrip_remaps_live_source_but_not_history_or_fingerprint(source,reversed_order):
-    payload=payload_from(source);assert payload['version']==38
+    payload=payload_from(source);assert payload['version']==39
     records=payload['reporting_workspaces'];assert {r['ref'] for r in records}=={501,502}
     original=deepcopy(next(r for r in records if r['kind']=='regulatory_details'))
     if reversed_order:records.reverse()

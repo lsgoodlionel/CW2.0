@@ -244,7 +244,7 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
         summary, submitted = ("", None)
         before = None
         if rule is not None:
-            if path.startswith(('/api/platform/payments','/api/company/transaction-connections','/api/company/transaction-statements','/api/transaction-feed')):
+            if path.startswith(('/api/platform/','/api/auth/','/api/company/notifications','/api/company/members/invite','/api/company/transaction-connections','/api/company/transaction-statements','/api/transaction-feed')):
                 summary='支付配置/订单操作；敏感字段不采集'
             else:
                 summary, submitted = await _parse_body(request, method)
@@ -273,6 +273,11 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
         operator = getattr(user, "username", "") if user else ""
         try:
             db = SessionLocal()
+            from .config import is_saas
+            if is_saas() and path.startswith('/api/platform/'):
+                from .identity_models import PlatformAudit
+                db.add(PlatformAudit(actor_id=user.id if user else None,actor=operator,action=label,method=method,path=path,status_code=response.status_code,duration_ms=duration_ms))
+                db.commit();db.close();return response
             db.add(models.OperationLog(
                 action_type=atype, action=label, method=method, path=path,
                 entity_id=entity_id, summary=summary, detail=detail, operator=operator,
