@@ -105,7 +105,7 @@ def catalog() -> list[dict]:
 # ---------- 路径 → 所需权限 ----------
 _PREFIX_MODULE = [
     ("/api/users", "user"), ("/api/roles", "user"), ("/api/auth-presets", "user"),
-    ("/api/vouchers", "voucher"),
+    ("/api/vouchers", "voucher"), ("/api/transaction-feed", "voucher"),
     # /api/attachments 不做前缀级固定映射:通用附件端点在其内部按附件真实归属模块校验权限
     ("/api/accounts", "account"), ("/api/customers", "customer"),
     ("/api/personnel", "personnel"), ("/api/workflow", "workflow"),

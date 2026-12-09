@@ -89,6 +89,8 @@ def organize(documents):
 
 
 def _profile(path):
+    if path.startswith('transaction_'):
+        return ('本企业账户绑定、已验签资金明细、原账单哈希、精确类型规则和已生成凭证', '核企业及账单来源，按资金流水编号去重；通知仅触发权威查询，明确资金方向后匹配唯一规则，缺业务事实不猜收入/税额；草稿复核后方可按原凭证流程过账。', '原始账单、同步进度、借贷草稿与重复/冲突/缺证例外', '/settings/transactions', '企业信息 → 自动交易对接；记账凭证 → 根据交易接口信息自动生成凭证')
     if path == 'personal_income_tax.py':
         return ('已过账支付、收款个人、所得项目、月份及申报回执', '识别所得和排除借款/报销等非所得；按人、所得及月份归集，有必要事实才测算，再比较申报收入与税额。', '个人支付候选、公式、缺证原因和申报差异', '/tax', '税务管理 → 申报记录 → 联动审查 → 个人支付与个税')
     if path in ('stamp_contract_review.py', 'stamp_items.py', 'tax_reconcile.py'):

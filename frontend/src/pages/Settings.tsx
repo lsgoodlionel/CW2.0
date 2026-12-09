@@ -1,4 +1,5 @@
 import { ProfileLinks } from './IndustryPackControl'
+import {TransactionConnections} from './TenantTransactions'
 import { useEffect, useState } from 'react'
 import {
   Alert, Card, Form, Input, Button, message, Spin, Divider, Space, Upload, Typography, Modal, Row, Col,
@@ -37,11 +38,12 @@ const STAFF: FieldDef[] = [
   { name: 'recorder', label: '录入' },
 ]
 
-type SettingsSection = 'registration' | 'finance' | 'personnel' | 'seals' | 'backup'
+type SettingsSection = 'registration' | 'finance' | 'personnel' | 'seals' | 'backup' | 'transactions'
 const SECTION_TABS: { key: SettingsSection; label: string }[] = [
   { key: 'registration', label: '工商登记' },
   { key: 'finance', label: '财务与税务' },
   { key: 'personnel', label: '人员与审批' },
+  { key: 'transactions', label: '自动交易对接' },
   { key: 'seals', label: '电子印章' },
   { key: 'backup', label: '备份与恢复' },
 ]
@@ -79,7 +81,7 @@ export default function Settings({admin}: {admin?:boolean}) {
   }, [form])
 
   const save = async () => {
-    if (!company || section === 'seals' || section === 'backup') return
+    if (!company || section === 'seals' || section === 'backup' || section==='transactions') return
     const v = await form.validateFields(SECTION_FIELDS[section])
     setSaving(true)
     try {
@@ -123,7 +125,7 @@ export default function Settings({admin}: {admin?:boolean}) {
         style={{ maxWidth: 900 }} />
       {admin && (section === 'registration' || section === 'finance') && <ProfileLinks company={company}/>}
       <Card title={SECTION_TABS.find((tab) => tab.key === section)?.label}
-        style={{ maxWidth: 760, display: section === 'seals' || section === 'backup' ? 'none' : undefined }}>
+        style={{ maxWidth: 760, display: section === 'seals' || section === 'backup' || section==='transactions' ? 'none' : undefined }}>
         <Form form={form} layout="vertical">
           {section === 'registration' && renderFields(WORKINDUSTRY)}
           {section === 'finance' && <>
@@ -210,6 +212,7 @@ export default function Settings({admin}: {admin?:boolean}) {
       {section === 'seals' && <CompanySeals />}
 
       {section === 'backup' && <DataBackup />}
+      {section === 'transactions' && (admin?<TransactionConnections/>:<Alert type="warning" message="仅本企业管理员可配置交易接入，请联系本企业管理员。"/>)}
     </>
   )
 }

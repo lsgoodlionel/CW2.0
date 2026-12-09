@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from .database import get_db
 from . import models,payment_config as configs,payment_service as service,payment_crypto as crypto,payment_providers as gateways
 from .payment_models import PaymentConfig,PaymentOrder,SubscriptionGrant
+from .transaction_models import TransactionConnection  # Register event-subscriber storage before test/standalone create_all.
 from .routers.platform import require_super_admin,plan_catalog
 from .auth_mw import current_user
 from .tenant import set_current_tenant
@@ -217,6 +218,10 @@ async def notify(provider:Literal['alipay','wechat'],request:Request,db:Session=
                 except (ValueError,HTTPException):continue
             if verified is None:raise ValueError()
         service.accept(db,order,verified,'notify',text)
+        if provider=='alipay' and order.state=='paid' and order.paid_at:
+            from .transaction_worker import queue_owned_account
+            from datetime import timedelta
+            queue_owned_account(db,verified.get('app_id',''),verified.get('seller_id',''),verified.get('trade_no',''),(order.paid_at+timedelta(hours=8)).date().isoformat())
         return PlainTextResponse('success') if provider=='alipay' else JSONResponse({},status_code=200)
     except (ValueError,TypeError,HTTPException,IntegrityError):
         db.rollback()

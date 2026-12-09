@@ -26,7 +26,10 @@ async def lifespan(app: FastAPI):
     diag_svc.install_log_capture()   # 运行日志采集(供出错时上传上下文)
     install_tenant_isolation()   # 注册租户隔离事件(启动一次)
     init_db()
-    yield
+    from .transaction_worker import start
+    stop,worker=start()
+    try:yield
+    finally:stop.set();worker.join(timeout=2)
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
@@ -63,6 +66,8 @@ def health():
 
 
 app.include_router(company.router)
+from . import transaction_router
+app.include_router(transaction_router.router)
 app.include_router(accounts.router)
 app.include_router(vouchers.router)
 app.include_router(attachments.router)

@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 290 个类型。
+ * 共 293 个类型。
  */
 /* eslint-disable */
 
@@ -592,6 +592,11 @@ export interface ComplexStatementsIn {
   listing_status?: 'unspecified' | 'cross_listed' | 'domestic_listed' | 'nonlisted' | 'early_adopter'
 }
 
+export interface ConfirmIn {
+  sha256: string
+  note: string
+}
+
 export interface ConsolidationIn {
   parent_id: string
   entities: Entity[]
@@ -849,6 +854,10 @@ export interface DataImportOut {
   attachments: number
   links: number
   reporting_workspaces: number
+}
+
+export interface DayIn {
+  day: string
 }
 
 export interface DecisionIn {
@@ -1299,6 +1308,10 @@ export interface FinanceOut {
   debt_ratio: number
   gross_margin: number
   net_margin: number
+}
+
+export interface GenerateIn {
+  ids: string[]
 }
 
 export interface GridCell {

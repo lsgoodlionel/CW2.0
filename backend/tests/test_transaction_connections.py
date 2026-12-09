@@ -1,0 +1,227 @@
+"""独立账务金标：费用/利息/混合类型拒绝、来源去重、租户隔离与过账保护。"""
+import io
+import json
+import zipfile
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import urlencode
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session,sessionmaker
+from app import models,auth_svc,payment_providers as gateway,payment_crypto as crypto
+from app import transaction_config as cfg,transaction_service as svc,transaction_provider as provider,transaction_parsing as parser
+from app.transaction_models import TransactionConnection,TransactionRun,TransactionStatement,ExternalTransaction
+from app.transaction_router import router
+from app.tenant import set_current_tenant
+from app.config import settings
+from tests.test_payments import keys,ledger,http_app,signed_notice,APP,PID
+
+@pytest.fixture()
+def connected(ledger,keys,monkeypatch,tmp_path):
+    db,t,user,engine=ledger;set_current_tenant(t.id)
+    db.add_all([models.CompanyInfo(tenant_id=t.id,name='合成企业',tax_number='SYNTHETIC_TAX'),models.Account(tenant_id=t.id,code='1012',name='其他货币资金',category='asset',direction='debit'),models.Account(tenant_id=t.id,code='6603',name='财务费用',category='profit',direction='debit')]);db.commit()
+    monkeypatch.setattr(settings,'upload_dir',str(tmp_path))
+    payload=dict(settings=dict(app_id=APP,merchant_id=PID,public_origin='https://billing.example.test',owner_name='合成企业',ownership_confirmed=True),enabled=False)
+    cfg.save(db,'alipay',payload,keys['material']);conn=cfg.get(db,'alipay')
+    def fake_call(config,material,method,biz):return ({'code':'10000','detail_list':[]},'{}')
+    monkeypatch.setattr(provider,'call',fake_call)
+    assert svc.test(db,conn,'2026-12-08')['ok']
+    cfg.save(db,'alipay',dict(expected_revision=conn.revision,enabled=True))
+    yield db,t,user,engine,conn
+    set_current_tenant(None)
+
+def cash(**changes):
+    return {'account_log_id':'LEDGER_001','alipay_order_no':'TRADE_001','merchant_order_no':'ORDER_001','trans_dt':'2026-12-08 12:00:00','direction':'out','trans_amount':'2.50','type':'手续费','trans_memo':'账户手续费','other_account':'支付宝',**changes}
+
+def import_rows(c,rows):
+    db,_,_,_,conn=c
+    run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='api',period='2026-12-08',status='completed');db.add(run);db.flush()
+    svc.ingest(db,conn,run,json.dumps(rows,ensure_ascii=False).encode(),rows,'signed-api.json','application/json',True);db.commit()
+    return list(db.scalars(select(ExternalTransaction).order_by(ExternalTransaction.id)))
+
+def test_tenant_keys_not_platform_and_company_binding(connected,ledger,keys):
+    db,t,_,_,conn=connected
+    public=cfg.public(db,conn)
+    assert public['enabled'] and all(k not in json.dumps(public) for k in [keys['material']['private_key'],keys['material']['aes_key']])
+    assert not conn.encrypted_material.startswith('-----')
+    with pytest.raises(HTTPException):cfg.save(db,'alipay',dict(expected_revision=conn.revision-1,enabled=False))
+    db.rollback()
+    set_current_tenant(t.id+1)
+    with pytest.raises(HTTPException):cfg.checked(db,conn.id)
+    set_current_tenant(t.id)
+    company=cfg.company(db);company.tax_number='CHANGED';db.commit()
+    with pytest.raises(HTTPException):svc.active(db,conn)
+
+def test_exact_rule_fee_interest_and_unknown_no_revenue_guess(connected):
+    db,_,_,_,_=connected
+    rows=import_rows(connected,[cash(),cash(account_log_id='I',direction='in',trans_amount='1.20',type='利息'),cash(account_log_id='R',direction='in',trans_amount='100',type='交易收款')])
+    by_kind={row.kind:svc.proposal(db,row) for row in rows}
+    fee=by_kind['手续费'];interest=by_kind['利息'];receipt=by_kind['交易收款']
+    assert fee['ready'] and [(e['account_name'],e['debit'],e['credit']) for e in fee['entries']]==[('其他货币资金','0.00','2.50'),('财务费用','2.50','0.00')]
+    assert interest['ready'] and [(e['debit'],e['credit']) for e in interest['entries']]==[('1.20','0.00'),('0.00','1.20')]
+    assert not receipt['ready'] and not receipt['entries']
+
+def test_draft_idempotent_proof_and_review_rejects_mutation(connected):
+    db,t,u,_,_=connected;row=import_rows(connected,[cash()])[0]
+    result=svc.generate(db,[row.id]);voucher=db.get(models.Voucher,result[0]['voucher_id'])
+    assert voucher.status=='draft' and voucher.total_debit==voucher.total_credit==2.50
+    shown=svc.proposal(db,row)
+    assert not shown['ready'] and len(shown['entries'])==2 and shown['basis']
+    assert svc.generate(db,[row.id])[0]['status']=='existing' and db.query(models.Voucher).count()==1
+    from app.intake_guard import ensure_postable
+    with pytest.raises(HTTPException):ensure_postable(db,voucher)
+    svc.review(db,row,u.id);ensure_postable(db,voucher)
+    voucher.note+=' changed';db.flush()
+    with pytest.raises(HTTPException):ensure_postable(db,voucher)
+    db.rollback();voucher=db.get(models.Voucher,voucher.id)
+    proof=db.scalar(select(models.Attachment).where(models.Attachment.voucher_id==voucher.id))
+    Path(proof.stored_path).write_text('{}')
+    with pytest.raises(HTTPException):svc.review(db,row,u.id)
+
+def test_unique_funds_serial_across_sources_and_conflict_retains_original(connected):
+    db,_,u,_,_=connected;row=import_rows(connected,[cash()])[0]
+    import_rows(connected,[cash(trans_memo='另一来源描述')]);assert db.query(ExternalTransaction).count()==1
+    svc.generate(db,[row.id]);svc.review(db,row,u.id)
+    import_rows(connected,[cash(trans_amount='4.00')]);db.refresh(row)
+    assert row.amount_fen==250 and row.issues and not row.voucher_fingerprint
+    with pytest.raises(HTTPException):svc.ensure_postable(db,db.get(models.Voucher,row.voucher_id))
+
+@pytest.mark.parametrize('change',[{'trans_amount':'nan'},{'trans_amount':'1.001'},{'trans_dt':'invalid'},{'direction':'ambiguous'},{'trans_amount':'-1'}])
+def test_invalid_input_is_not_silently_normalized(change):
+    with pytest.raises(ValueError):parser.normalized(cash(**change))
+
+def test_gb18030_zip_totals_and_negative_expense_column():
+    text='# 支付宝账户编号：'+PID+'\n账务流水号,支付宝交易号,入账时间,收入金额（+元）,支出金额（-元）,账务类型,备注\nL1,T1,2026-12-08 12:00:00,0,-2.50,手续费,"费用,含逗号"\n# 合计,1,0,2.50\n'
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w') as z:z.writestr('../资金明细.csv',text.encode('gb18030'));z.writestr('说明.txt','账务流水号用于资金去重'.encode('gb18030'))
+    rows=parser.statement_rows(buf.getvalue(),PID)
+    assert len(rows)==1
+    item=parser.normalized(rows[0]);assert item['amount_fen']==250 and item['direction']=='out' and item['description']=='费用,含逗号'
+    with pytest.raises(ValueError):parser.statement_rows(buf.getvalue(),'2088000000000099')
+
+def test_download_ssrf_and_archive_limits():
+    for url in ['http://127.0.0.1/bill','https://dwbillcenter.alipay.com.evil.test/x','https://dwbillcenter.alipay.com@127.0.0.1/x','file:///tmp/x']:
+        with pytest.raises(ValueError):provider.safe_download(url)
+    with pytest.raises(ValueError):parser.statement_rows(b'x'*(parser.MAX_FILE+1),PID)
+
+def test_sync_empty_is_not_failure_and_page_dedup(connected,monkeypatch):
+    db,_,_,_,conn=connected
+    monkeypatch.setattr(provider,'account_logs',lambda *a:([],b'[]'))
+    run=svc.sync(db,conn,'2026-12-08');assert run.status=='no_data' and db.query(ExternalTransaction).count()==0
+    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash()],b'raw-synthetic-verified'))
+    first=svc.sync(db,conn,'2026-12-08');second=svc.sync(db,conn,'2026-12-08')
+    assert first.imported==1 and second.duplicate==1 and db.query(ExternalTransaction).count()==1
+    assert db.query(models.Voucher).count()==0
+
+def test_http_notify_signature_identity_and_no_double_cash(connected,ledger,keys,monkeypatch):
+    db,t,_,_,conn=connected;client=http_app(ledger,monkeypatch);client.app.include_router(router)
+    url='/api/transaction-feed/alipay/notify/'+conn.id
+    assert client.post(url,content='invalid').status_code==400
+    data=signed_notice(keys,dict(app_id=APP,seller_id=PID,trade_no='TRADE-NOTIFY',trade_status='TRADE_SUCCESS',gmt_payment='2026-12-08 12:00:00',total_amount='100.00'))
+    assert client.post(url,content=urlencode(data)).text=='success'
+    assert client.post(url,content=urlencode(data)).text=='success'
+    set_current_tenant(t.id);db.expire_all()
+    assert db.query(ExternalTransaction).count()==0 and db.query(models.Voucher).count()==0
+    assert db.query(TransactionRun).filter_by(source='notify').count()==1
+    data['total_amount']='200';assert client.post(url,content=urlencode(data)).status_code==400
+
+def test_http_tenant_admin_and_cross_tenant_feed(connected,ledger,monkeypatch):
+    db,t,u,_,conn=connected;client=http_app(ledger,monkeypatch);client.app.include_router(router)
+    row=import_rows(connected,[cash()])[0]
+    headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    assert client.get('/api/company/transaction-connections').status_code==401
+    assert client.get('/api/company/transaction-connections',headers=headers).status_code==200
+    wrong={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id+1)}
+    assert client.get('/api/transaction-feed/'+row.id+'/preview',headers=wrong).status_code==404
+    assert client.post('/api/transaction-feed/generate',headers=wrong,json={'ids':[row.id]}).status_code==404
+    assert client.get('/api/transaction-feed/'+row.id+'/preview',headers=headers).status_code==200
+
+def test_backup_references_and_disabled_restore(connected):
+    from app import transaction_backup as backup
+    db,t,_,_,conn=connected;row=import_rows(connected,[cash()])[0];svc.generate(db,[row.id])
+    saved=backup.export(db);old_voucher=row.voucher_id
+    prepared=backup.prepare(db,{'tenant_id':t.id,'tenant_transactions':saved},t.id)
+    accounts={a.code:a for a in db.scalars(select(models.Account))};vouchers={old_voucher:db.get(models.Voucher,old_voucher)}
+    backup.restore(db,prepared,t.id,{},accounts,vouchers);db.commit()
+    restored=db.scalar(select(TransactionConnection));new_row=db.scalar(select(ExternalTransaction))
+    assert restored.id!=conn.id and not restored.enabled and not restored.auto_sync and not restored.verified_fingerprint
+    assert new_row.voucher_id==old_voucher and not new_row.voucher_fingerprint
+    assert cfg.unseal(restored)['private_key']
+    with pytest.raises(ValueError):backup.prepare(db,{'version':37,'tenant_id':t.id},t.id)
+
+def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeypatch):
+    from app import transaction_worker as worker
+    from app.routers.vouchers import router as vouchers_router
+    db,t,u,engine,conn=connected
+    client=http_app(ledger,monkeypatch);client.app.include_router(router);client.app.include_router(vouchers_router)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    conn.auto_draft=True;db.commit()
+    first=client.post('/api/company/transaction-connections/'+conn.id+'/sync',headers=headers,json={'day':'2026-12-08'})
+    second=client.post('/api/company/transaction-connections/'+conn.id+'/sync',headers=headers,json={'day':'2026-12-08'})
+    assert first.status_code==202 and first.json()['id']==second.json()['id']
+    monkeypatch.setattr(worker,'SessionLocal',sessionmaker(bind=engine))
+    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash()],b'verified synthetic source'))
+    worker.tick();set_current_tenant(t.id);db.expire_all()
+    row=db.scalar(select(ExternalTransaction));voucher=db.get(models.Voucher,row.voucher_id)
+    assert voucher and voucher.status=='draft' and db.query(models.Voucher).count()==1
+    payload=dict(voucher_no=voucher.voucher_no,voucher_date=str(voucher.voucher_date),note=voucher.note,status='posted',required_attachment_kinds=['receipt'],entries=[dict(account_id=e.account_id,sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)) for e in voucher.entries])
+    assert client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload).status_code==409
+    assert client.post('/api/transaction-feed/'+row.id+'/review',headers=headers).status_code==200
+    posted=client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload)
+    assert posted.status_code==200,posted.text
+    set_current_tenant(t.id);db.expire_all()
+    assert db.get(models.Voucher,voucher.id).status=='posted'
+
+def test_suspended_connection_queue_is_paused(connected,ledger,monkeypatch):
+    db,t,u,_,conn=connected;client=http_app(ledger,monkeypatch);client.app.include_router(router)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    result=client.post('/api/company/transaction-connections/'+conn.id+'/sync',headers=headers,json={'day':'2026-12-08'})
+    assert result.status_code==202
+    cfg.save(db,'alipay',dict(expected_revision=conn.revision,enabled=False));db.expire_all()
+    assert db.get(TransactionRun,result.json()['id']).status=='paused'
+
+def test_full_tenant_zip_preserves_raw_bill_proofs_and_maps_accounts(connected):
+    from app.routers import data_io
+    db,t,_,_,conn=connected;row=import_rows(connected,[cash()])[0];svc.generate(db,[row.id])
+    raw_hash=db.scalar(select(TransactionStatement.sha256));secret=cfg.unseal(conn)['private_key']
+    payload_bytes=data_io.build_backup_zip(db)
+    with zipfile.ZipFile(io.BytesIO(payload_bytes)) as archive:
+        payload=json.loads(archive.read('data.json'));assert payload['version']==38
+        assert len(payload['tenant_transactions']['transactions'])==1
+        data_io._restore(db,archive,payload)
+    db.expire_all()
+    restored=db.scalar(select(TransactionConnection));transaction=db.scalar(select(ExternalTransaction))
+    assert cfg.unseal(restored)['private_key']==secret and not restored.enabled
+    assert db.get(models.Account,restored.settings_json['funds_account_id']).name=='其他货币资金'
+    voucher=db.get(models.Voucher,transaction.voucher_id)
+    assert voucher.status=='draft' and not transaction.voucher_fingerprint
+    assert svc.fingerprint(db,voucher) and db.scalar(select(TransactionStatement.sha256))==raw_hash
+
+def test_foreign_rule_account_and_bad_settings_are_rejected(connected):
+    db,t,_,_,conn=connected
+    foreign=models.Account(tenant_id=t.id+1,code='1111',name='其他企业账户',category='asset',direction='debit');db.add(foreign);db.commit()
+    with pytest.raises(HTTPException):cfg.save(db,'alipay',dict(expected_revision=conn.revision,settings={'funds_account_id':foreign.id}))
+    db.rollback()
+    with pytest.raises(HTTPException):cfg.save(db,'alipay',dict(expected_revision=conn.revision,settings={'ownership_confirmed':'true'}))
+
+def test_company_changed_queued_job_finishes_with_actionable_exception(connected,ledger,monkeypatch):
+    from app import transaction_worker as worker
+    db,t,u,engine,conn=connected
+    client=http_app(ledger,monkeypatch);client.app.include_router(router)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    request=client.post('/api/company/transaction-connections/'+conn.id+'/sync',headers=headers,json={'day':'2026-12-08'})
+    cfg.company(db).tax_number='CHANGED_AFTER_QUEUE';db.commit()
+    monkeypatch.setattr(worker,'SessionLocal',sessionmaker(bind=engine));worker.tick()
+    set_current_tenant(t.id);db.expire_all();run=db.get(TransactionRun,request.json()['id'])
+    assert run.status=='needs_revalidation' and run.finished_at and run.message
+    assert db.query(ExternalTransaction).count()==0
+
+def test_multiple_funds_rows_bulk_generate_only_ready_and_remain_idempotent(connected):
+    db,_,_,_,_=connected
+    rows=import_rows(connected,[cash(),cash(account_log_id='INTEREST',direction='in',trans_amount='1.20',type='利息'),cash(account_log_id='UNKNOWN',direction='in',type='交易收款')])
+    result=svc.generate(db,[row.id for row in rows])
+    assert sum(bool(v.get('voucher_id')) for v in result)==2
+    assert db.query(models.Voucher).count()==2
+    assert all(v.status=='draft' for v in db.scalars(select(models.Voucher)))
+    svc.generate(db,[row.id for row in rows]);assert db.query(models.Voucher).count()==2

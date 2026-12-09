@@ -1,0 +1,180 @@
+"""租户管理员维护连接，财务人员查看来源、批量制证及复核。"""
+import hashlib
+import json
+import re
+from datetime import date
+from urllib.parse import parse_qsl
+from fastapi import APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
+from fastapi.responses import Response, PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+from . import models, auth_svc, payment_config, payment_crypto, payment_providers
+from .database import get_db
+from .auth_mw import current_user
+from .tenant import get_current_tenant, set_current_tenant, tenant_get
+from .payment_router import bounded_body
+from . import transaction_config as cfg, transaction_service as svc, transaction_parsing as parsing
+from .transaction_models import TransactionConnection,TransactionRun,TransactionStatement,ExternalTransaction
+
+router=APIRouter(tags=['tenant-transactions'])
+
+def admin(request:Request,user=Depends(current_user)):
+    if get_current_tenant() is None:raise HTTPException(403,'请先选定企业')
+    if not user or not (user.is_super_admin or getattr(user,'_is_tenant_admin',False)):raise HTTPException(403,'仅当前企业管理员可维护本企业交易连接')
+    return user
+
+def finance(user=Depends(current_user)):
+    if get_current_tenant() is None or not user or not auth_svc.user_has(user,'voucher','view'):raise HTTPException(403,'需要当前企业凭证查看权限')
+    return user
+
+def writer(user=Depends(finance)):
+    if not auth_svc.user_has(user,'voucher','create'):raise HTTPException(403,'需要当前企业凭证创建权限')
+    return user
+
+@router.get('/api/company/transaction-connections')
+def connections(db:Session=Depends(get_db),_=Depends(admin)):
+    return [dict(provider=p,label=label,implemented=p=='alipay',settings=cfg.public(db,cfg.get(db,p)),defaults=cfg.defaults(db,p)[0]) for p,label in cfg.PROVIDERS.items()]
+
+@router.put('/api/company/transaction-connections/{source}')
+async def save_connection(source:str,request:Request,db:Session=Depends(get_db),_=Depends(admin)):
+    try:
+        payload=payment_crypto.json_unique(await bounded_body(request,131072))
+        if not isinstance(payload,dict) or set(payload)-{'settings','expected_revision','enabled','auto_sync','auto_draft','rules'}:raise ValueError()
+        for name in ('enabled','auto_sync','auto_draft'):
+            if name in payload and type(payload[name]) is not bool:raise ValueError()
+        return cfg.save(db,source,payload)
+    except (ValueError,TypeError):raise HTTPException(422,'配置格式无效；密钥请使用材料上传，不在JSON错误中回显') from None
+
+@router.post('/api/company/transaction-connections/{source}/materials/{kind}')
+async def upload_material(source:str,kind:str,file:UploadFile=File(...),expected_revision:int=Form(...),db:Session=Depends(get_db),_=Depends(admin)):
+    if kind not in payment_config.MATERIALS:raise HTTPException(404,'未知材料类型')
+    raw=await file.read(64001)
+    if len(raw)>64000:raise HTTPException(413,'单份材料限64KB')
+    try:text=raw.decode('utf-8-sig').strip()
+    except UnicodeError:raise HTTPException(422,'材料须为UTF-8 PEM或密钥文本') from None
+    if not text:raise HTTPException(422,'材料为空')
+    return cfg.save(db,source,dict(expected_revision=expected_revision,enabled=False),{kind:text})
+
+class DayIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    day:date
+
+@router.post('/api/company/transaction-connections/{number}/test')
+def test_connection(number:str,payload:DayIn,db:Session=Depends(get_db),_=Depends(admin)):
+    if payload.day>svc.today():raise HTTPException(422,'不能查询未来日期')
+    return svc.test(db,cfg.checked(db,number),payload.day.isoformat())
+
+@router.post('/api/company/transaction-connections/{number}/sync',status_code=202)
+def synchronize(number:str,payload:DayIn,db:Session=Depends(get_db),_=Depends(admin)):
+    conn=cfg.checked(db,number);svc.active(db,conn)
+    if payload.day>svc.today():raise HTTPException(422,'不能同步未来日期')
+    svc.lock(db)
+    db.scalar(select(TransactionConnection).where(TransactionConnection.id==number).with_for_update())
+    run=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,TransactionRun.period==payload.day.isoformat(),TransactionRun.source=='request',TransactionRun.status=='queued'))
+    if not run:
+        run=TransactionRun(tenant_id=conn.tenant_id,connection_id=number,source='request',period=payload.day.isoformat(),status='queued',message='同步请求已保存，后台处理；可切页后回来查看进度');db.add(run);db.commit()
+    return run_out(run)
+
+def run_out(run):return {k:getattr(run,k) for k in ('id','connection_id','source','period','status','imported','duplicate','exceptions','message','created_at','finished_at')}
+
+@router.get('/api/transaction-feed')
+def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=None,db:Session=Depends(get_db),_=Depends(finance)):
+    if not 1<=page or not 1<=page_size<=100:raise HTTPException(422,'分页参数无效')
+    query=select(ExternalTransaction).where(ExternalTransaction.tenant_id==get_current_tenant())
+    if connection_id:query=query.where(ExternalTransaction.connection_id==connection_id)
+    if state:query=query.where(ExternalTransaction.state==state)
+    total=db.scalar(select(func.count()).select_from(query.subquery()))
+    rows=list(db.scalars(query.order_by(ExternalTransaction.occurred_at.desc(),ExternalTransaction.id).offset((page-1)*page_size).limit(page_size)))
+    items=[]
+    for row in rows:
+        item=svc.row_out(row)
+        if not row.voucher_id:
+            p=svc.proposal(db,row);item['issues']=p['issues'];item['ready']=p['ready']
+        items.append(item)
+    return dict(total=total,items=items,runs=[run_out(r) for r in db.scalars(select(TransactionRun).where(TransactionRun.tenant_id==get_current_tenant()).order_by(TransactionRun.created_at.desc()).limit(30))])
+
+@router.get('/api/transaction-feed/{number}/preview')
+def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    return {**svc.row_out(row),'proposal':svc.proposal(db,row),'source':dict(statement_id=row.statement_id,sha256=tenant_get(db,TransactionStatement,row.statement_id).sha256),
+        'review_hint':'仅按规则生成草稿；核对原账单、业务凭据、税额及归期后在本页确认复核，之后按现有凭证流程过账。'}
+
+class GenerateIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    ids:list[str]=Field(min_length=1,max_length=100)
+
+@router.post('/api/transaction-feed/generate')
+def generate(payload:GenerateIn,db:Session=Depends(get_db),_=Depends(writer)):
+    return svc.generate(db,payload.ids)
+
+@router.post('/api/transaction-feed/{number}/review')
+def review(number:str,db:Session=Depends(get_db),user=Depends(writer)):
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    svc.review(db,row,user.id);return {'reviewed':True,'voucher_id':row.voucher_id}
+
+@router.get('/api/transaction-feed/statements/{number}/download')
+def download(number:str,db:Session=Depends(get_db),_=Depends(admin)):
+    row=tenant_get(db,TransactionStatement,number)
+    if not row:raise HTTPException(404,'原始账单不存在')
+    if svc.digest(row.content)!=row.sha256:raise HTTPException(409,'原始账单哈希不一致')
+    ext={'application/zip':'zip','text/csv':'csv','text/plain':'txt'}.get(row.mime_type,'json')
+    return Response(row.content,media_type=row.mime_type,headers={'Content-Disposition':'attachment; filename="statement-'+row.id+'.'+ext+'"'})
+
+@router.post('/api/company/transaction-connections/{number}/statements')
+async def import_statement(number:str,file:UploadFile=File(...),db:Session=Depends(get_db),_=Depends(admin)):
+    conn=cfg.checked(db,number)
+    if conn.provider!='alipay':raise HTTPException(409,'当前仅支持支付宝资金账单；银行/微信不得伪装成支付宝文件')
+    raw=await file.read(parsing.MAX_FILE+1)
+    try:
+        rows=parsing.statement_rows(raw,conn.settings_json['merchant_id'])
+        run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='file',period=svc.today().isoformat(),status='completed');db.add(run);db.flush()
+        statement=svc.ingest(db,conn,run,raw,rows,'alipay-import.zip' if raw[:2]==b'PK' else 'alipay-import.csv','application/zip' if raw[:2]==b'PK' else 'text/csv',False)
+        run.finished_at=svc.now();run.message='人工上传原账单已留存；需核对来源后确认，不能冒充接口验签';db.commit()
+        return dict(run=run_out(run),statement_id=statement.id,sha256=statement.sha256)
+    except (ValueError,KeyError):db.rollback();raise HTTPException(422,'账单结构、账户归属或金额校验未通过，未导入部分记录') from None
+
+class ConfirmIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    sha256:str=Field(pattern=r'^[a-f0-9]{64}$')
+    note:str=Field(min_length=8,max_length=300)
+
+@router.post('/api/company/transaction-statements/{number}/confirm')
+def confirm_source(number:str,payload:ConfirmIn,db:Session=Depends(get_db),user=Depends(admin)):
+    statement=tenant_get(db,TransactionStatement,number)
+    if not statement:raise HTTPException(404,'账单不存在')
+    if len(payload.note.strip())<8 or statement.sha256!=payload.sha256 or svc.digest(statement.content)!=payload.sha256:raise HTTPException(409,'请核原件哈希并填写真实核验依据')
+    statement.verification={**statement.verification,'manually_confirmed_by':user.id,'manual_note':payload.note.strip(),'manual_confirmed_at':svc.now().isoformat()}
+    for row in db.scalars(select(ExternalTransaction).where(ExternalTransaction.statement_id==number)):
+        row.issues=[i for i in row.issues if i!='人工文件尚未取得接口验签来源证明，需人工核原件后处理']
+    db.commit();return {'confirmed':True,'signature_verified':False}
+
+@router.post('/api/transaction-feed/alipay/notify/{number}')
+async def notify(number:str,request:Request,db:Session=Depends(get_db)):
+    # 仅此精确回调路径公开；连接ID是定位符，绝不代替RSA2验签。
+    set_current_tenant(None)
+    conn=db.get(TransactionConnection,number)
+    if not conn or not conn.enabled or conn.provider!='alipay':return PlainTextResponse('failure',status_code=400)
+    set_current_tenant(conn.tenant_id)
+    try:
+        identity,material=svc.active(db,conn)
+        raw=await bounded_body(request,65536)
+        pairs=parse_qsl(raw.decode('utf-8'),keep_blank_values=True,max_num_fields=100);data=dict(pairs)
+        if len(data)!=len(pairs):raise ValueError()
+        payment_providers.alipay_notify(identity,material,data)
+        if data.get('app_id')!=identity.app_id or data.get('seller_id')!=identity.merchant_id or data.get('trade_status') not in ('TRADE_SUCCESS','TRADE_FINISHED'):raise ValueError()
+        if not data.get('trade_no') or len(data['trade_no'])>100 or parsing.fen(data.get('total_amount'))<=0:raise ValueError()
+        day=date.fromisoformat(str(data.get('gmt_payment',''))[:10]).isoformat()
+        if date.fromisoformat(day)>svc.today():raise ValueError()
+        svc.lock(db)
+        db.scalar(select(TransactionConnection).where(TransactionConnection.id==number).with_for_update())
+        event_key=svc.digest([data.get('trade_no'),data.get('trade_status')])
+        existing=db.scalar(select(TransactionRun.id).where(TransactionRun.connection_id==number,TransactionRun.event_key==event_key))
+        if not existing:
+            run=TransactionRun(tenant_id=conn.tenant_id,connection_id=number,source='notify',period=day,event_key=event_key,status='queued',message='签名通知已接收，将查询权威资金明细；通知金额不另记第二笔资金');db.add(run);db.flush()
+            db.add(TransactionStatement(tenant_id=conn.tenant_id,connection_id=number,run_id=run.id,sha256=svc.digest(raw),content=raw,filename='alipay-notify.txt',mime_type='text/plain',verification={'signature_verified':True}))
+        db.commit();return PlainTextResponse('success')
+    except (ValueError,TypeError,HTTPException):db.rollback();return PlainTextResponse('failure',status_code=400)
+    finally:set_current_tenant(None)

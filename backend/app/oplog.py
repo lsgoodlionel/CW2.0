@@ -19,6 +19,9 @@ from . import models
 _RULES: list[tuple[str, str, str, str]] = [
     (r"POST", r"^/api/auth/switch-tenant$", "user", "切换租户业务身份"),
     (r"POST|PUT|DELETE", r"^/api/platform/.*$", "user", "平台租户、成员、账号或套餐维护"),
+    (r"POST|PUT|DELETE", r"^/api/company/transaction-(?:connections|statements)/.*$", "company", "企业交易连接与原账单维护"),
+    (r"POST|PUT|DELETE", r"^/api/transaction-feed/(?!alipay/notify/).*$", "voucher", "交易来源核验与凭证草稿处理"),
+    (r"GET", r"^/api/transaction-feed/statements/[^/]+/download$", "company", "下载企业原始资金账单"),
     (r"POST", r"^/api/vouchers/(\d+)/attachments$", "attachment", "上传附件(凭证#{id})"),
     (r"POST", r"^/api/vouchers/(\d+)/reverse$", "voucher", "生成红字冲销(凭证#{id})"),
     (r"POST", r"^/api/vouchers/(\d+)/links$", "voucher", "添加凭证关联(凭证#{id})"),
@@ -241,7 +244,7 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
         summary, submitted = ("", None)
         before = None
         if rule is not None:
-            if path.startswith('/api/platform/payments'):
+            if path.startswith(('/api/platform/payments','/api/company/transaction-connections','/api/company/transaction-statements','/api/transaction-feed')):
                 summary='支付配置/订单操作；敏感字段不采集'
             else:
                 summary, submitted = await _parse_body(request, method)

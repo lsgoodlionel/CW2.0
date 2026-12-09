@@ -266,6 +266,8 @@ def review_voucher(db: Session, voucher_id: int, reviewer_id: int | None) -> Int
 def ensure_postable(db: Session, voucher: models.Voucher,
                     payload: schemas.VoucherCreate | None = None) -> None:
     """仅拦截有智能收集来源的凭证；旧 CW 凭证保持原过账规则。"""
+    from .transaction_service import ensure_postable as transaction_guard
+    transaction_guard(db,voucher,payload)
     review = db.scalar(select(IntakePostingReview).where(
         IntakePostingReview.tenant_id == voucher.tenant_id,
         IntakePostingReview.voucher_id == voucher.id,

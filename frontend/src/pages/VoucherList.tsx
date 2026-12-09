@@ -3,6 +3,7 @@ import {
   Table, Button, Space, DatePicker, Input, Popconfirm, Tag, message, Select,
 } from 'antd'
 import { PlusOutlined, PaperClipOutlined } from '@ant-design/icons'
+import {TransactionFeed} from './TenantTransactions'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs, { Dayjs } from 'dayjs'
 import { http, VoucherListItem, Customer, AccountTreeNode, ATTACHMENT_KIND_LABEL, formatYuan } from '../api'
@@ -170,6 +171,8 @@ export default function VoucherList() {
 
   return (
     <div className="content-card">
+      <Space style={{marginBottom:12}}><Button type={searchParams.get('transactions')==='1'?'primary':'default'} onClick={()=>navigate('/vouchers?transactions=1')}>根据交易接口信息自动生成凭证</Button>{searchParams.get('transactions')==='1'&&<Button onClick={()=>navigate('/vouchers')}>返回凭证列表</Button>}</Space>
+      {searchParams.get('transactions')==='1'?<TransactionFeed/>:<>
       <Space style={{ marginBottom: 16, flexWrap: 'wrap' }}>
         <RangePicker value={range} onChange={(v) => { setPage(1); setRange(v as [Dayjs, Dayjs]) }} />
         <Input.Search placeholder="搜索凭证号/摘要" allowClear
@@ -208,6 +211,7 @@ export default function VoucherList() {
           },
         }}
       />
+      </>}
     </div>
   )
 }

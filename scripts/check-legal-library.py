@@ -40,7 +40,7 @@ def refresh(data):
                 if location not in sources[url]['locations']:
                     sources[url]['locations'].append(location)
     modules = {m['path']: m for m in result.get('modules', [])}
-    prefixes = ('intake_', 'account_', 'seed_', 'settlement_', 'tax_', 'report_', 'reports_',
+    prefixes = ('intake_', 'transaction_', 'account_', 'seed_', 'settlement_', 'tax_', 'report_', 'reports_',
                 'ledger', 'sector_', 'consolidat', 'complex_', 'regulatory_', 'insurance_',
                 'statutory_', 'valuation_', 'advanced_', 'financial_', 'personal_income',
                 'rd_audit', 'vat_review', 'contract_accounting', 'group_linear', 'accounting_gold',

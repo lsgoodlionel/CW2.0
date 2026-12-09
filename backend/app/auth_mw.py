@@ -7,6 +7,7 @@ from starlette.responses import JSONResponse
 from . import auth_svc, models
 from .config import settings
 from .database import SessionLocal
+import re
 
 # 无需登录即可访问
 _OPEN = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/register-open",
@@ -62,7 +63,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         method = request.method
-        if method == "OPTIONS" or not path.startswith("/api") or path in _OPEN:
+        transaction_notify=method=='POST' and re.fullmatch(r'/api/transaction-feed/alipay/notify/[a-f0-9]{32}',path)
+        if method == "OPTIONS" or not path.startswith("/api") or path in _OPEN or transaction_notify:
             return await call_next(request)
 
         from .config import is_saas, DEFAULT_TENANT_ID

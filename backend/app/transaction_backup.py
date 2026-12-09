@@ -1,0 +1,86 @@
+"""租户ZIP保留原账单及账务来源，恢复后停用连接并清除复核结论。"""
+import base64
+from datetime import datetime
+from sqlalchemy import select,delete
+from . import models,transaction_config as cfg,transaction_service as svc
+from .transaction_models import TransactionConnection,TransactionRun,TransactionStatement,ExternalTransaction
+from .transaction_parsing import MAX_FILE
+
+TABLES={'connections':TransactionConnection,'runs':TransactionRun,'statements':TransactionStatement,'transactions':ExternalTransaction}
+
+def export(db):
+    result={}
+    accounts={a.id:a.code for a in db.scalars(select(models.Account))}
+    for key,cls in TABLES.items():
+        rows=[]
+        for obj in db.scalars(select(cls)):
+            row={c.name:getattr(obj,c.name) for c in cls.__table__.columns}
+            for k,value in row.items():
+                if isinstance(value,datetime):row[k]=value.isoformat()
+                if isinstance(value,bytes):row[k]=base64.b64encode(value).decode()
+            if key=='connections':
+                row['account_codes']={k:accounts.get(obj.settings_json.get(k),'') for k in ('funds_account_id','bank_account_id')}
+                row['rule_codes']={r['key']:accounts.get(r.get('account_id'),'') for r in obj.rules}
+            rows.append(row)
+        result[key]=rows
+    return result
+
+def prepare(db,payload,scope):
+    value=payload.get('tenant_transactions')
+    if value is None:
+        if db.scalar(select(TransactionConnection.id).limit(1)):raise ValueError('旧备份不含当前交易连接/资金来源，禁止覆盖，须先使用完整新备份或一致性PG恢复')
+        return None
+    if not isinstance(value,dict) or set(value)!=set(TABLES) or any(not isinstance(v,list) for v in value.values()):raise ValueError('企业交易备份结构不完整')
+    if scope is None:
+        from .config import is_saas
+        if is_saas() and any(value.values()):raise ValueError('含企业交易来源的SaaS全平台恢复须用停写PostgreSQL/附件一致性备份')
+    for key,cls in TABLES.items():
+        allowed=set(cls.__table__.columns.keys())|({'account_codes','rule_codes'} if key=='connections' else set())
+        ids=set()
+        for row in value[key]:
+            if not isinstance(row,dict) or set(row)-allowed or not isinstance(row.get('id'),str) or row['id'] in ids:raise ValueError('交易备份字段/唯一标识无效')
+            ids.add(row['id'])
+            if scope is not None and row.get('tenant_id')!=payload.get('tenant_id'):raise ValueError('交易备份含其他企业记录')
+            if key=='statements':
+                try:raw=base64.b64decode(row['content'],validate=True)
+                except Exception:raise ValueError('原账单编码无效') from None
+                if len(raw)>MAX_FILE or svc.digest(raw)!=row.get('sha256'):raise ValueError('原账单哈希/大小不一致')
+    for cls in (ExternalTransaction,TransactionStatement,TransactionRun,TransactionConnection):db.execute(delete(cls))
+    return value
+
+def restore(db,value,scope,tenant_refs,accounts,vouchers):
+    if value is None:return
+    refs={key:{} for key in TABLES}
+    for key,cls in TABLES.items():
+        for source in value[key]:
+            row=dict(source);old_id=row.pop('id');old_tid=row['tenant_id'];row['tenant_id']=scope or tenant_refs.get(old_tid)
+            if row['tenant_id'] is None:raise ValueError('交易来源所属企业不存在')
+            for name in ('created_at','finished_at','reviewed_at','last_sync_at','lease_until'):
+                if row.get(name):row[name]=datetime.fromisoformat(row[name])
+            if key=='connections':
+                codes=row.pop('account_codes');rule_codes=row.pop('rule_codes')
+                settings=dict(row['settings_json'])
+                for name,code in codes.items():settings[name]=accounts[code].id if code in accounts else None
+                row['settings_json']=settings
+                row['rules']=[{**r,'account_id':accounts[rule_codes.get(r['key'])].id if rule_codes.get(r['key']) in accounts else None} for r in row['rules']]
+                row['secret_scope']=row.get('secret_scope') or old_tid
+                row.update(enabled=False,auto_sync=False,auto_draft=False,lease_until=None,verified_fingerprint='',validation={'ok':False,'message':'恢复后须重新核账户、科目与权限并验证接口；原始账单保留'})
+            else:
+                conn=refs['connections'].get(row['connection_id'])
+                if not conn or conn.tenant_id!=row['tenant_id']:raise ValueError('交易来源连接引用不属于同企业')
+                row['connection_id']=conn.id
+            if key=='runs' and row['status'] in ('running','queued'):row['status']='needs_revalidation';row['message']='恢复中断任务，需核原件后显式续办'
+            if key=='statements':
+                run=refs['runs'].get(row['run_id'])
+                if not run or run.tenant_id!=row['tenant_id'] or run.connection_id!=row['connection_id']:raise ValueError('原账单任务引用无效')
+                row['run_id']=run.id;row['content']=base64.b64decode(row['content'],validate=True)
+            if key=='transactions':
+                statement=refs['statements'].get(row['statement_id'])
+                if not statement or statement.tenant_id!=row['tenant_id'] or statement.connection_id!=row['connection_id']:raise ValueError('资金明细原账单引用无效')
+                row['statement_id']=statement.id
+                old_voucher=row.get('voucher_id');voucher=vouchers.get(old_voucher) if old_voucher is not None else None
+                if old_voucher is not None and (not voucher or voucher.tenant_id!=row['tenant_id']):raise ValueError('资金记录凭证引用无效')
+                row['voucher_id']=voucher.id if voucher else None
+                row.update(voucher_fingerprint='',reviewed_at=None,reviewer_id=None)
+                if type(row.get('amount_fen')) is not int or not 0<row['amount_fen']<=2000000000 or row.get('direction') not in ('in','out'):raise ValueError('资金记录金额或方向无效')
+            obj=cls(**row);db.add(obj);db.flush();refs[key][old_id]=obj

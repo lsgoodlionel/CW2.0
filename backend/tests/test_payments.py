@@ -343,7 +343,7 @@ def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(
     snapshot=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
         payload=json.loads(archive.read('data.json'))
-        assert payload['version']==37 and len(payload['platform_payments']['grants'])==1
+        assert payload['version']==38 and len(payload['platform_payments']['grants'])==1
         data_io._restore(db,archive,payload)
     db.expire_all();assert db.query(SubscriptionGrant).count()==1 and db.get(PaymentOrder,o.order_no).state=='paid'
     from app import payment_backup

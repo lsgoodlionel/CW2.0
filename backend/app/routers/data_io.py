@@ -32,8 +32,9 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models  # Register platform tables before isolated Base.metadata.create_all.
+from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 37
+EXPORT_VERSION = 38
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -114,6 +115,7 @@ def build_backup_zip(db: Session) -> bytes:
     payload = {
         "version": EXPORT_VERSION,
         "platform_payments": payment_backup.export(db) if scope_tid is None else None,
+        "tenant_transactions": transaction_backup.export(db),
         "exported_at": datetime.now().isoformat(),
         "tenant_id": scope_tid,
         "tenant_name": scope_tenant_name,
@@ -619,6 +621,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         raise ValueError('SaaS平台含支付台账的全量恢复须使用停机PostgreSQL一致性备份；账套内ZIP恢复不覆盖平台支付及订阅')
     from .. import payment_backup
     payment_rows=payment_backup.prepare_restore(db,payload,scope_tid)
+    transaction_rows=transaction_backup.prepare(db,payload,scope_tid)
     workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
     intake_files: list[tuple[dict, bytes]] = []
@@ -1497,6 +1500,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             sha256=entry["sha256"], size_bytes=len(content)))
 
     payment_backup.restore(db,payment_rows)
+    transaction_backup.restore(db,transaction_rows,scope_tid,ref_to_tenant_id,code_to_account,ref_to_voucher)
     # 显式 id 插入 Tenant 后同步 Postgres 自增序列,避免后续新建租户主键冲突
     if scope_tid is None and db.get_bind().dialect.name == "postgresql":
         db.execute(text(

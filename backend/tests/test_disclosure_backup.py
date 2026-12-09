@@ -36,7 +36,7 @@ def test_v31_disclosures_timeout_and_legacy_v30_restore_are_tenant_scoped(tmp_pa
             raw=data_io.build_backup_zip(db)
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                 payload=json.loads(archive.read('data.json'))
-                assert payload['version']==37 and len(payload['report_facts'])==1
+                assert payload['version']==38 and len(payload['report_facts'])==1
                 assert payload['llm_settings'][0]['timeout_seconds']==45
                 data_io._restore(db,archive,payload)
             row=db.scalar(select(ReportFact));assert row.value is True and row.basis=='合成完整性说明'

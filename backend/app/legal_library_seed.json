@@ -465,17 +465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 105,
-          "kind": "history"
-        },
-        {
-          "path": "README.md",
           "line": 123,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 140,
+          "line": 141,
+          "kind": "history"
+        },
+        {
+          "path": "README.md",
+          "line": 158,
           "kind": "history"
         },
         {
@@ -939,12 +939,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 105,
+          "line": 123,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 123,
+          "line": 141,
           "kind": "history"
         },
         {
@@ -1477,7 +1477,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 76,
+          "line": 94,
           "kind": "history"
         },
         {
@@ -1661,7 +1661,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 140,
+          "line": 158,
           "kind": "history"
         },
         {
@@ -2067,7 +2067,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 140,
+          "line": 158,
           "kind": "history"
         },
         {
@@ -2818,7 +2818,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 105,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -3280,7 +3280,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 123,
+          "line": 141,
           "kind": "history"
         },
         {
@@ -3465,7 +3465,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 89,
+          "line": 107,
           "kind": "history"
         },
         {
@@ -3692,7 +3692,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 76,
+          "line": 94,
           "kind": "history"
         },
         {
@@ -4109,7 +4109,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 76,
+          "line": 94,
           "kind": "history"
         },
         {
@@ -4418,7 +4418,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 123,
+          "line": 141,
           "kind": "history"
         },
         {
@@ -4485,12 +4485,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 105,
+          "line": 123,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 123,
+          "line": 141,
           "kind": "history"
         },
         {
@@ -5475,7 +5475,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 105,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -5589,7 +5589,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 997,
+          "line": 1015,
           "kind": "history"
         },
         {
@@ -5693,7 +5693,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 123,
+          "line": 141,
           "kind": "history"
         },
         {
@@ -8963,6 +8963,36 @@
       "kind": "税务规则与只读交叉核验",
       "page": null,
       "reviewed_on": "2026-12-08"
+    },
+    {
+      "source_url": "https://kjs.mof.gov.cn/zt/kjfxcgc/kjfqw/202408/t20240814_3941788.htm",
+      "title": "企业支付资金流水、原账单及待复核凭证",
+      "paths": [
+        "transaction_config.py",
+        "transaction_service.py",
+        "transaction_parsing.py",
+        "transaction_backup.py"
+      ],
+      "clause": "第九、十四至十七、二十条",
+      "method": "按本企业账户、验签账务与原文件哈希留存来源，以资金唯一编号去重；按确认的账务类型和资金方向生成借贷平衡草稿，修改后重新复核，不能把所有收款当收入。",
+      "boundary": "接入验签和规则只辅助真实性/审核与来源追溯，不证明企业业务、税额或收入条件。文件大小、分页、精确类型匹配、资金编号和调度间隔为工程选择，不是法定自动入账条件。",
+      "kind": "法律约束",
+      "page": null,
+      "article_anchor": {
+        "label": "第九条",
+        "page": 2,
+        "snippet": "第九条各单位必须根据实际发生的经济业务事项进行会计核算，填制会计凭证，登记会计账簿，编制财务会计报告。任何单位不得以虚假的经济业务事项或者资料进行会计核算。"
+      },
+      "reviewed_on": "2026-12-09",
+      "review_evidence": {
+        "scope": "沿用目录留存会计法审核/凭证原则，核新接口与草稿/过账守卫的对应；非财务签收",
+        "implementation_files": [
+          "transaction_config.py",
+          "transaction_service.py",
+          "transaction_parsing.py",
+          "transaction_backup.py"
+        ]
+      }
     }
   ],
   "modules": [
@@ -9321,7 +9351,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "6c9007e3e43506811198f2e81a035fa6421712aff0f8455a823fe6c9dd7b6b0e",
+      "sha256": "6ce37a6e05a56398f1205c0f054ecac4d7e9fbe6bf73047ed2411684fdb7b017",
       "symbols": [
         {
           "name": "hash_password",
@@ -10989,7 +11019,7 @@
     },
     {
       "path": "backend/app/intake_guard.py",
-      "sha256": "5ecc714633f1f95cfe4e14aea333983a36271b2835d08eaa46d2a625dd01d5a4",
+      "sha256": "5220249c5f26b391ec5f7c11a133345a83b18096495a20f2f10e29a8600bdac5",
       "symbols": [
         {
           "name": "IntakePostingReview",
@@ -13833,6 +13863,358 @@
         117
       ],
       "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_backup.py",
+      "sha256": "5c75c8bc935f0bb7db094ff28689b5fa6efef1fea82dddff14ad4ba5d67bbd44",
+      "symbols": [
+        {
+          "name": "export",
+          "line": 11
+        },
+        {
+          "name": "prepare",
+          "line": 28
+        },
+        {
+          "name": "restore",
+          "line": 51
+        }
+      ],
+      "usage_indices": [
+        121
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_config.py",
+      "sha256": "467f473bd0916b1d78867817408e946af97cdebb3b4fd67e3c862378d910096e",
+      "symbols": [
+        {
+          "name": "vault",
+          "line": 19
+        },
+        {
+          "name": "seal",
+          "line": 23
+        },
+        {
+          "name": "unseal",
+          "line": 24
+        },
+        {
+          "name": "company",
+          "line": 28
+        },
+        {
+          "name": "company_stamp",
+          "line": 33
+        },
+        {
+          "name": "identity",
+          "line": 34
+        },
+        {
+          "name": "signature",
+          "line": 36
+        },
+        {
+          "name": "defaults",
+          "line": 39
+        },
+        {
+          "name": "get",
+          "line": 51
+        },
+        {
+          "name": "checked",
+          "line": 52
+        },
+        {
+          "name": "public",
+          "line": 57
+        },
+        {
+          "name": "save",
+          "line": 67
+        }
+      ],
+      "usage_indices": [
+        121
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_models.py",
+      "sha256": "bff317fa558774a0e595f159947bc4b0683fab0a1b0b628bed03f568cef47a7f",
+      "symbols": [
+        {
+          "name": "ident",
+          "line": 9
+        },
+        {
+          "name": "TransactionConnection",
+          "line": 11
+        },
+        {
+          "name": "TransactionRun",
+          "line": 31
+        },
+        {
+          "name": "TransactionStatement",
+          "line": 47
+        },
+        {
+          "name": "ExternalTransaction",
+          "line": 59
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_parsing.py",
+      "sha256": "b3a14c37620affab60c9bc54b5adc55600684f7fc76c346d4a2bd3550a3ad279",
+      "symbols": [
+        {
+          "name": "fen",
+          "line": 27
+        },
+        {
+          "name": "normalized",
+          "line": 34
+        },
+        {
+          "name": "decode",
+          "line": 65
+        },
+        {
+          "name": "csv_rows",
+          "line": 71
+        },
+        {
+          "name": "statement_rows",
+          "line": 90
+        }
+      ],
+      "usage_indices": [
+        121
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_provider.py",
+      "sha256": "1d967f48f87891ffd63657c613a662c7a3bc3f090b5fe135ade87bb9af457508",
+      "symbols": [
+        {
+          "name": "NoBill",
+          "line": 10
+        },
+        {
+          "name": "call",
+          "line": 12
+        },
+        {
+          "name": "account_logs",
+          "line": 25
+        },
+        {
+          "name": "safe_download",
+          "line": 37
+        },
+        {
+          "name": "bill",
+          "line": 50
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_router.py",
+      "sha256": "3427874b8068a6d99504ff70ef9ffba6de92186e462d7faaa7804c38bd2ff37b",
+      "symbols": [
+        {
+          "name": "admin",
+          "line": 22
+        },
+        {
+          "name": "finance",
+          "line": 27
+        },
+        {
+          "name": "writer",
+          "line": 31
+        },
+        {
+          "name": "connections",
+          "line": 36
+        },
+        {
+          "name": "save_connection",
+          "line": 40
+        },
+        {
+          "name": "upload_material",
+          "line": 50
+        },
+        {
+          "name": "DayIn",
+          "line": 59
+        },
+        {
+          "name": "test_connection",
+          "line": 64
+        },
+        {
+          "name": "synchronize",
+          "line": 69
+        },
+        {
+          "name": "run_out",
+          "line": 79
+        },
+        {
+          "name": "feed",
+          "line": 82
+        },
+        {
+          "name": "preview",
+          "line": 98
+        },
+        {
+          "name": "GenerateIn",
+          "line": 104
+        },
+        {
+          "name": "generate",
+          "line": 109
+        },
+        {
+          "name": "review",
+          "line": 113
+        },
+        {
+          "name": "download",
+          "line": 119
+        },
+        {
+          "name": "import_statement",
+          "line": 127
+        },
+        {
+          "name": "ConfirmIn",
+          "line": 139
+        },
+        {
+          "name": "confirm_source",
+          "line": 145
+        },
+        {
+          "name": "notify",
+          "line": 155
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_service.py",
+      "sha256": "1ae8ec034c21e693477585e78f482b6d8c52b07b1b7a4de30306bc4c007f251b",
+      "symbols": [
+        {
+          "name": "now",
+          "line": 14
+        },
+        {
+          "name": "today",
+          "line": 15
+        },
+        {
+          "name": "digest",
+          "line": 16
+        },
+        {
+          "name": "lock",
+          "line": 18
+        },
+        {
+          "name": "active",
+          "line": 23
+        },
+        {
+          "name": "test",
+          "line": 32
+        },
+        {
+          "name": "ingest",
+          "line": 47
+        },
+        {
+          "name": "sync",
+          "line": 70
+        },
+        {
+          "name": "associations",
+          "line": 104
+        },
+        {
+          "name": "account",
+          "line": 116
+        },
+        {
+          "name": "proposal",
+          "line": 120
+        },
+        {
+          "name": "row_out",
+          "line": 152
+        },
+        {
+          "name": "evidence_blob",
+          "line": 154
+        },
+        {
+          "name": "generate",
+          "line": 157
+        },
+        {
+          "name": "fingerprint",
+          "line": 187
+        },
+        {
+          "name": "review",
+          "line": 215
+        },
+        {
+          "name": "ensure_postable",
+          "line": 223
+        }
+      ],
+      "usage_indices": [
+        121
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_worker.py",
+      "sha256": "dfc3164458551cd97a4575279ef5e9048306c49a11bab5c213ecc39b2271cff2",
+      "symbols": [
+        {
+          "name": "tick",
+          "line": 11
+        },
+        {
+          "name": "start",
+          "line": 50
+        },
+        {
+          "name": "queue_owned_account",
+          "line": 59
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
       "path": "backend/app/valuation_workpapers.py",
