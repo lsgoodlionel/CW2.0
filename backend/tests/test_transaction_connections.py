@@ -105,6 +105,12 @@ def test_download_ssrf_and_archive_limits():
         with pytest.raises(ValueError):provider.safe_download(url)
     with pytest.raises(ValueError):parser.statement_rows(b'x'*(parser.MAX_FILE+1),PID)
 
+def test_oversized_api_source_is_atomic_and_remains_backup_compatible(connected):
+    db,_,_,_,conn=connected
+    run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='api',period='2026-12-08');db.add(run);db.flush()
+    with pytest.raises(ValueError):svc.ingest(db,conn,run,b'x'*(parser.MAX_FILE+1),[cash()],'api.json','application/json',True)
+    assert db.query(TransactionStatement).count()==db.query(ExternalTransaction).count()==0
+
 def test_sync_empty_is_not_failure_and_page_dedup(connected,monkeypatch):
     db,_,_,_,conn=connected
     monkeypatch.setattr(provider,'account_logs',lambda *a:([],b'[]'))

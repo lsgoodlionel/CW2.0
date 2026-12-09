@@ -14120,7 +14120,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "1ae8ec034c21e693477585e78f482b6d8c52b07b1b7a4de30306bc4c007f251b",
+      "sha256": "f0b5b267efda11da8074616d7696e586b51d7f80172cf9e04baffdc2bec5010e",
       "symbols": [
         {
           "name": "now",
@@ -14152,43 +14152,43 @@
         },
         {
           "name": "sync",
-          "line": 70
+          "line": 71
         },
         {
           "name": "associations",
-          "line": 104
+          "line": 105
         },
         {
           "name": "account",
-          "line": 116
+          "line": 117
         },
         {
           "name": "proposal",
-          "line": 120
+          "line": 121
         },
         {
           "name": "row_out",
-          "line": 152
+          "line": 153
         },
         {
           "name": "evidence_blob",
-          "line": 154
+          "line": 155
         },
         {
           "name": "generate",
-          "line": 157
+          "line": 158
         },
         {
           "name": "fingerprint",
-          "line": 187
+          "line": 188
         },
         {
           "name": "review",
-          "line": 215
+          "line": 216
         },
         {
           "name": "ensure_postable",
-          "line": 223
+          "line": 224
         }
       ],
       "usage_indices": [

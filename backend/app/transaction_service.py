@@ -45,6 +45,7 @@ def test(db,conn,day):
     conn.validation=dict(ok=True,message=message,at=now().isoformat());conn.verified_fingerprint=cfg.signature(conn);db.commit();return conn.validation
 
 def ingest(db,conn,run,raw,rows,filename,mime,verified):
+    if len(raw)>parsing.MAX_FILE:raise ValueError('原始资金响应或账单超过8MB，未导入部分记录；请缩小查询期间或拆分原始账单')
     sha=digest(raw)
     items=[parsing.normalized(row,row_index=i,digest=sha) for i,row in enumerate(rows)]
     if len(items)>parsing.MAX_ROWS:raise ValueError('交易明细超限')
