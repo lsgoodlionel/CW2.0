@@ -86,6 +86,7 @@ def _member_out(m: models.TenantMembership, u: models.User) -> dict:
         "id": m.id, "user_id": u.id, "username": u.username,
         "display_name": m.display_name if m.display_name is not None else u.display_name, "is_tenant_admin": m.is_tenant_admin,
         "is_active":m.is_active and u.is_active,
+        "is_platform_operator": is_saas() and u.is_super_admin,
     }
 
 

@@ -2647,6 +2647,7 @@ export interface TenantMemberOut {
   display_name: string
   is_tenant_admin: boolean
   is_active: boolean
+  is_platform_operator: boolean
 }
 
 /** 平台管理:租户条目(含订阅)。 */

@@ -44,6 +44,7 @@ const STATUS_OPTIONS = [
 ]
 
 interface PlatformMember {
+  is_platform_operator: boolean
   id: number
   user_id: number
   username: string
@@ -285,7 +286,7 @@ function MemberTab({focusTenantId,tenants,reload}:MemberTabProps){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台只核对账号隶属，不直接授予企业账务权限" description="空租户可邀请首位负责人，须由本人验证邮箱；已有企业的新增成员及岗位授权由该企业管理员办理。平台仍可撤销异常成员关系，但不得移除最后一位有效管理员。"/>
   <Select style={{width:300}} placeholder="选择租户" value={tenants.some(t=>t.id===selected)?selected:undefined} onChange={setSelected} options={tenants.map(t=>({value:t.id,label:t.name}))}/>
-  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_tenant_admin?'企业管理员':'成员'},{title:'状态',render:(_,m)=>m.is_active?'启用':'停用'},{title:'异常处理',render:(_,m)=><Space><Button size="small" onClick={()=>{setRecovery(m);recoveryForm.setFieldsValue({reason:'',display_name:m.display_name,member_active:m.is_active,is_tenant_admin:m.is_tenant_admin,send_reset:false})}}>特殊维护</Button><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm></Space>}]}/>
+  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_platform_operator?'历史关联，不赋企业权限':m.is_tenant_admin?'企业管理员':'成员'},{title:'状态',render:(_,m)=>m.is_platform_operator?'无企业权限':m.is_active?'启用':'停用'},{title:'异常处理',render:(_,m)=>m.is_platform_operator?<Tag>平台账号由平台账号页维护</Tag>:<Space><Button size="small" onClick={()=>{setRecovery(m);recoveryForm.setFieldsValue({reason:'',display_name:m.display_name,member_active:m.is_active,is_tenant_admin:m.is_tenant_admin,send_reset:false})}}>特殊维护</Button><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm></Space>}]}/>
    {!members.length && <Space><Input placeholder="负责人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/><Button loading={busy} disabled={!email} onClick={async()=>{setBusy(true);try{await http.post(`/platform/tenants/${selected}/owner-invite`,{email});message.success('邀请已排队，负责人验证后才生效');setEmail('')}finally{setBusy(false)}}}>邀请企业负责人</Button></Space>}
   </>}
   <Modal title={recovery?`特殊账号维护：${recovery.username} · ${tenants.find(t=>t.id===selected)?.name||''}`:''} open={!!recovery} onCancel={()=>setRecovery(null)} onOk={async()=>{const v=await recoveryForm.validateFields();await http.post(`/platform/users/${recovery!.user_id}/recovery`,{...v,tenant_id:selected});setRecovery(null);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);message.success('已记录原因并撤销旧会话；本人可查收安全通知')}}>

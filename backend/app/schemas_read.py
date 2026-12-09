@@ -122,6 +122,7 @@ class TenantMemberOut(BaseModel):
     display_name: str
     is_tenant_admin: bool
     is_active:bool=True
+    is_platform_operator:bool=False
 
 
 class PlatformUserOut(BaseModel):

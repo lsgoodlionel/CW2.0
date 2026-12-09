@@ -253,3 +253,17 @@ def test_special_platform_recovery_checks_other_tenant_last_admin_and_audits(con
  result=recover(user.id,RecoveryIn(**base,display_name='本企业恢复姓名',member_active=True),db,operator)
  assert result['old_sessions_revoked'] and user.is_active
  assert db.scalar(select(PlatformAudit).where(PlatformAudit.target_user_id==user.id,PlatformAudit.tenant_id==t.id)).reason==base['reason']
+
+def test_historical_platform_membership_is_marked_without_enterprise_access(configured):
+ from app.routers.platform import list_members
+ from app.schemas_read import TenantMemberOut
+ from app.platform_account_recovery import recover, RecoveryIn
+ db,t,operator,_,_,_=configured
+ relation=models.TenantMembership(user_id=operator.id,tenant_id=t.id,is_tenant_admin=True)
+ db.add(relation);db.commit()
+ row=next(r for r in list_members(t.id,db,operator) if r['user_id']==operator.id)
+ assert TenantMemberOut.model_validate(row).is_platform_operator
+ with pytest.raises(HTTPException) as exc:
+  recover(operator.id,RecoveryIn(tenant_id=t.id,reason='历史平台关联只能标识并不得获得企业业务权限',member_active=True),db,operator)
+ assert exc.value.status_code==404
+ assert db.get(models.TenantMembership,relation.id) is not None
