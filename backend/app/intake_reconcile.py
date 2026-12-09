@@ -494,8 +494,12 @@ def reconcile(db, tenant, ids, can_claim):
                 "tax_payment": "请核对缴款书税种、所属期和原计提凭证，补传扣税回单",
                 "contract": "请核对合同号和履约期间，补传发票、验收或付款材料",
                 "unknown": "未识别单据类型，请补传清晰原件或手动指定用途",
+                "travel_itinerary": "已识别行程日期及合计，请核对对应交通发票、公务用途、垫付人和报销审批；跨期开票须核实际发生期",
+                "payment_proof": "已识别消费金额或交易日，仍需核对持卡人、企业/个人结算归属和对应订单；卡末四位不代表本企业账户",
             }
-            if doc.document_type == "claim_authorization" and not doc.voucher_id:
+            if doc.document_type == "order" and field(doc,"currency") not in ("","CNY","RMB","人民币"):
+                row["issues"].append("境外订单请核对本企业用途、服务期间、原币/本币结算与汇率及垫付报销依据，不按异币金额直接匹配")
+            elif doc.document_type == "claim_authorization" and not doc.voucher_id:
                 row["issues"].append("请补齐同报销单号的费用审批单、发票和银行回单，并由报销审批人员核验委托原件")
             else:
                 row["issues"].append("请核对原件及已有归属" if blocked else guide.get(doc.document_type,

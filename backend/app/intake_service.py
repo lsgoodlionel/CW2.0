@@ -397,7 +397,7 @@ def extract_text_fields(text: str, source: str) -> dict:
         "agent_tax_id": r"受托(?:方|人)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
         "merchant": r"(?:商户名称|商家名称|酒店名称)" + line,
         "occurred_on": r"(?:乘车日期|乘机日期|出发日期|入住日期)\s*[:：]?\s*" + day,
-        "transaction_amount": rf"交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
+        "transaction_amount": rf"(?<!原始)交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
         "transaction_on": r"交易日期\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
     }
     fields = {}
@@ -569,6 +569,8 @@ def extract_text_fields(text: str, source: str) -> dict:
     for name, value, match in retail_candidates(text):
         _append_candidate(fields, name, value, source, match[0],
                           {"start": match.start(), "end": match.end()})
+    from .intake_commerce_fields import supplement as commerce_fields
+    commerce_fields(fields, text, source)
     _complete_amounts(fields)
     for name, value, original, position in extract_labeled_facts(text):
         _append_candidate(fields, name, value, source, original, position)
@@ -705,7 +707,12 @@ def extract_pdf_fields(path: Path) -> dict:
             if name not in fields:
                 fields[name] = item
             elif fields[name]["value"] != item["value"]:
-                fields[name].setdefault("conflicts", []).append(item)
+                from .intake_description import merge
+                combined = merge(fields[name], item) if name == "description" else None
+                if combined is not None:
+                    fields[name] = combined
+                else:
+                    fields[name].setdefault("conflicts", []).append(item)
     # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
     if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单", "委托代领授权书", "费用分割单", "分割结算确认单"} and "total_amount" in fields:
         return fields
@@ -728,7 +735,12 @@ def extract_pdf_fields(path: Path) -> dict:
             if name not in fields:
                 fields[name] = item
             elif fields[name]["value"] != item["value"]:
-                fields[name].setdefault("conflicts", []).append(item)
+                from .intake_description import merge
+                combined = merge(fields[name], item) if name == "description" else None
+                if combined is not None:
+                    fields[name] = combined
+                else:
+                    fields[name].setdefault("conflicts", []).append(item)
         _complete_amounts(fields)
         return fields
     except Exception:
@@ -769,9 +781,11 @@ def _document_type(fields: dict, warnings: list) -> str:
     title = fields.get("attachment_type", {})
     label = title.get("value")
     invoice = bool({"invoice_no", "invoice_code"} & fields.keys())
-    if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库"}):
+    if title.get("conflicts") or (invoice and label in {"银行回单", "税收缴款凭证", "订单", "合同", "支付记录", "验收入库", "出行行程单"}):
         warnings.append("附件类型冲突，请核对或拆分原件")
         return "unknown"
+    if label == "出行行程单":
+        return "travel_itinerary"
     if label == "记账凭证副本":
         return "journal_reference"
     if label in {"费用分割单", "分割结算确认单"}:

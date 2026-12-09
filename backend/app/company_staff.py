@@ -33,6 +33,11 @@ def resolve(db, company, role):
 
 def apply_staff(db, company, values):
     employees=candidates(db); by_id={e.id:e for e in employees}
+    claimant=values.get('intake_claimant_employee_id')
+    if claimant and claimant not in by_id:
+        raise HTTPException(422,'默认报账申请人须关联本账套在职员工')
+    if values.get('intake_employee_advance') and not claimant:
+        raise HTTPException(422,'启用员工垫付报销草稿前，请选择默认报账申请人')
     for role in STAFF:
         name=(values.get(role) or '').strip(); ident=values.get(role+'_employee_id')
         if ident:
@@ -51,7 +56,7 @@ def apply_staff(db, company, values):
 
 def options(db,company):
     employees=candidates(db)
-    return dict(roles=[dict(key=role,label=LABELS[role],employee_id=resolve(db,company,role).id if resolve(db,company,role) else None,
+    return dict(employees=[dict(id=e.id,name=e.name,employee_no=e.employee_no) for e in employees],roles=[dict(key=role,label=LABELS[role],employee_id=resolve(db,company,role).id if resolve(db,company,role) else None,
         matched=bool(resolve(db,company,role)),legacy_name=getattr(company,role),
         candidates=[dict(id=e.id,name=e.name,employee_no=e.employee_no,positions=sorted(titles(e)))
                     for e in employees if titles(e)&TITLES[role]]) for role in STAFF],

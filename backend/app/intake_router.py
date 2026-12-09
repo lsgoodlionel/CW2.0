@@ -197,7 +197,7 @@ def get_document(document_id: int, db: Session = Depends(get_db),
 @router.post("/documents/{document_id}/recognize")
 def recognize_again(document_id: int, db: Session = Depends(get_db),
                     user=Depends(current_user)):
-    """补识别未归属原件；保留旧证据，差异转冲突，封批快照不可修改。"""
+    """补识别未归属原件；封批只停止上传，新增识别证据保留来源并重建分组快照。"""
     import hashlib
     from copy import deepcopy
     from .intake_service import detect_file_type, recognize, validation_warnings
@@ -207,8 +207,8 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
     if doc.batch_id:
         batch = db.scalar(select(IntakeBatch).where(
             IntakeBatch.id == doc.batch_id, IntakeBatch.tenant_id == _tenant_id()).with_for_update())
-        if not batch or batch.status != "open":
-            raise HTTPException(409, "批次已结束，不能修改识别快照")
+        if not batch:
+            raise HTTPException(404, "收集批次不存在")
     db.refresh(doc, with_for_update=True)
     if doc.voucher_id or doc.expense_claim_id or doc.status == "assigned":
         raise HTTPException(409, "原件已经归属，不能修改识别快照")
@@ -232,6 +232,12 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
             fields[key] = item
             continue
         old = fields[key]
+        if key == "description":
+            from .intake_description import merge
+            combined = merge(old, item)
+            if combined is not None:
+                fields[key] = combined
+                continue
         for candidate in [item, *item.get("conflicts", [])]:
             if all(candidate["value"] != x["value"] for x in [old, *old.get("conflicts", [])]):
                 old.setdefault("conflicts", []).append({k: v for k, v in candidate.items() if k != "conflicts"})
@@ -240,7 +246,14 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
     doc.extracted_fields = fields
     doc.warnings = list(dict.fromkeys([*warnings, *validation_warnings(fields)]))
     doc.status = "needs_review"
+    db.add(models.OperationLog(tenant_id=_tenant_id(), action_type="other", action="补识别收集原件",
+        method="POST", path=f"/api/intake/documents/{doc.id}/recognize", entity_id=str(doc.id),
+        summary="未归属原件补识别，原文件哈希保持；不同字段保留冲突", status_code=200))
+    if doc.batch_id and batch.status == "finished":
+        batch.grouping_status = "queued"
     db.commit()
+    if doc.batch_id and batch.status == "finished":
+        run_grouping_task(db, batch.id)
     return _out(doc)
 
 
@@ -538,11 +551,14 @@ def _save_reconciled_draft(db, ids, proposal):
 
 
 def _review_step(row, docs):
+    from .intake_grouping import field
     if any(doc.document_type == AUTHORIZATION_TYPE for doc in docs):
         return "打开委托书核对签名或盖章、范围、报销单号、金额、期限和代理人账号，由报销审批人员核验后重新匹配。"
     if row["action"] == "claim":
         return "已匹配报销单。请在归属核对中确认补到报销单，避免另做费用凭证。"
     issues = "；".join(row["issues"])
+    if any(field(d, "payment_method") == "个人支付" for d in docs):
+        return "订单注明个人支付：请确认实际垫付人员并关联报销及审批记录；不把个人银行卡当作企业银行账户。"
     if "银行存款明细" in issues:
         return "本企业收付方向已核对，但银行明细尚不唯一。请在企业信息补本方开户行全称和账号，或核对会计科目中的账户明细；与原件一致的一次设置可供后续自动匹配，不要猜基本户或一般户。"
     if "明细未唯一匹配" in issues or "明细已停用、重名或未配置" in issues:
@@ -628,9 +644,13 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
     docs = _load_documents(db, ids)
     from .financial_automation import prepare_defaults
     defaults = prepare_defaults(db, tenant, '/api/intake/groups/complete-upload')
+    from .intake_counterparties import prepare as prepare_counterparties
+    prepared_customers = prepare_counterparties(db, tenant, docs, user)
     items, pending, linked = [], [], defaultdict(list)
     for doc in docs:
-        if doc.expense_claim_id or (not doc.voucher_id and doc.status == "assigned"):
+        if doc.expense_claim_id and _can_match_claim(user) and (claim:=tenant_get(db,models.ExpenseClaim,doc.expense_claim_id)) and claim.status=='draft':
+            items.append(dict(status='claim_draft',expense_claim_id=claim.id,document_ids=[doc.id],next_step='已找到原报销草稿，未重复建单；请核对实际垫付、用途及审批。'))
+        elif doc.expense_claim_id or (not doc.voucher_id and doc.status == "assigned"):
             items.append(dict(status="review", document_ids=[doc.id], issues=["原件已有归属，请核对原业务"]))
         elif doc.voucher_id:
             linked[doc.voucher_id].append(doc.id)
@@ -676,14 +696,25 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
             if isinstance(exc, ValidationError):
                 detail = "草稿分录字段校验未通过，请核对摘要、金额和科目明细"
             items.append(dict(status="review", document_ids=keys, issues=[detail]))
-    if defaults['created'] or any(item["status"] == "draft" and not item["existing"] for item in items):
+    from .intake_expense_defaults import prepare as prepare_expense
+    claim_drafts=prepare_expense(db,tenant,[row for row in rows if getattr(payload,'include_related',False) or set(row['document_ids'])<=selected],by_id,user)
+    claimed={key for item in claim_drafts for key in item['document_ids']}
+    items=[item for item in items if not claimed.intersection(item['document_ids'])]+claim_drafts
+    if defaults['created'] or prepared_customers or claim_drafts or any(item["status"] == "draft" and not item["existing"] for item in items):
         db.commit()
         db.expire_all()
     if len(items) == 1:
-        return items[0]
+        return {**items[0], "prepared_customers": prepared_customers}
     count = sum(item["status"] == "draft" for item in items)
     return {"status": "batch" if count else "review", "items": items, "document_ids": ids,
-            "draft_count": count, "review_count": len(items) - count}
+            "draft_count": count, "review_count": len(items) - count, "prepared_customers": prepared_customers}
+
+
+@router.get('/expense-policy')
+def expense_policy(db: Session = Depends(get_db), user=Depends(current_user)):
+    _guard(user,'view')
+    from .intake_expense_defaults import overview
+    return overview(db,_tenant_id())
 
 
 @router.get('/settlement-catalog')

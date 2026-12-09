@@ -1,0 +1,46 @@
+"""订单、信用卡消费及行程单的明确标签；截图状态不等于本企业银行付款。"""
+import re
+
+
+def supplement(fields, text, source):
+    from .intake_service import _append_candidate, _money, _date
+    def add(key, value, match):
+        if value is not None:
+            _append_candidate(fields, key, value, source, match[0], {"start":match.start(),"end":match.end()})
+    day=r'(20\d{2}[-年/.]\d{1,2}[-月/.]\d{1,2}日?)'
+    money=r'(?:[￥¥]|CNY|RMB)?\s*(-?\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])'
+    # An order's checkout date is a settlement clue, never the delivery/expense date.
+    if 'order_no' in fields and not 'invoice_no' in fields:
+        for m in re.finditer(r'(?:实付款|实付金额|实付总额)\s*[:：]?\s*(?:合计\s*)?'+money,text):add('total_amount',_money(m[1]),m)
+        for m in re.finditer(r'实付款\s*(?:共减\s*[￥¥]\s*[\d,.]+\s*)?合计\s*'+money,text):add('total_amount',_money(m[1]),m)
+        for m in re.finditer(r'订单金额\s*[:：]\s*'+money,text):add('total_amount',_money(m[1]),m)
+        for m in re.finditer(r'订单日期\s*[:：]?\s*'+day,text):add('order_date',_date(m[1]),m)
+        for m in re.finditer(r'支付时间\s*[:：]?\s*'+day,text):add('order_paid_on',_date(m[1]),m)
+        for m in re.finditer(r'支付方式\s*[:：]?\s*([^\n\r]{1,40})',text):add('payment_method',m[1].strip(' >›'),m)
+        for m in re.finditer(r'(?m)^(?:交易已完成|交易完成|已完成|完成)\s*$',text):add('order_status','已完成',m)
+        if 'order_paid_on' in fields and ('实付款' in text or '实付金额' in text):
+            m=re.search(r'实付款|实付金额',text);add('settlement_status','已付款',m)
+        # Successful/finished status does not identify the owner of a masked card.
+    if 'order_no' in fields and not 'invoice_no' in fields:
+        for m in re.finditer(r'(US\s*\$|USD|HKD|EUR|€)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])',text):
+            add('total_amount',_money(m[2]),m)
+            add('currency',{'US$':'USD','€':'EUR'}.get(''.join(m[1].split()),m[1]),m)
+    card = re.search(r'交易卡号\s*[（(]末(?:四|4)位[）)]\s*[:：]?\s*(\d{4})(?!\d)',text)
+    if card:
+        add('attachment_type','支付记录',card);add('card_last4',card[1],card)
+        for m in re.finditer(r'交易时间\s*[:：]?\s*'+day,text):add('transaction_on',_date(m[1]),m)
+        for m in re.finditer(r'原始交易金额\s*[:：]?\s*'+money,text):add('original_amount',_money(m[1]),m)
+        for m in re.finditer(r'原始交易币种\s*[:：]?\s*([A-Z]{3})(?![A-Z])',text):add('original_currency',m[1],m)
+        for m in re.finditer(r'消费\s*\n?\s*[￥¥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)',text):add('transaction_amount',_money(m[1]),m)
+        if 'transaction_amount' in fields:
+            for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
+    # An itinerary proves trip dates/amount, not company identity, payment or approval.
+    itinerary=re.search(r'行程单|行程总计|行程起止日期|行程时间',text)
+    if itinerary and not 'invoice_no' in fields:
+        add('attachment_type','出行行程单',itinerary)
+        for m in re.finditer(r'(?:合计|总计可开票金额)\s*'+money+r'\s*元',text):add('total_amount',_money(m[1]),m)
+        dates=[]
+        for m in re.finditer(r'(?:行程起止日期|行程时间|行程日期)\s*[:：]?\s*'+day+r'(?:\s*至\s*'+day+r')?',text):
+            start,end=_date(m[1]),_date(m[2] or m[1]);add('service_from',start,m);add('service_until',end,m)
+            if start and end and start==end:add('occurred_on',start,m)
+            if start and end and start[:7]==end[:7]:add('service_period',start[:7],m)

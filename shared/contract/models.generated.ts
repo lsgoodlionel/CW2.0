@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 283 个类型。
+ * 共 287 个类型。
  */
 /* eslint-disable */
 
@@ -497,6 +497,8 @@ export interface CompanyOut {
   auditor_employee_id: number | null
   bookkeeper_employee_id: number | null
   recorder_employee_id: number | null
+  intake_claimant_employee_id: number | null
+  intake_employee_advance: boolean
   auditor: string
   bookkeeper: string
   recorder: string
@@ -526,6 +528,8 @@ export interface CompanyUpdate {
   auditor_employee_id?: number | null
   bookkeeper_employee_id?: number | null
   recorder_employee_id?: number | null
+  intake_claimant_employee_id?: number | null
+  intake_employee_advance?: boolean
   auditor?: string
   bookkeeper?: string
   recorder?: string
@@ -1878,6 +1882,22 @@ export interface PersonnelMetaOut {
   party_types: Record<string, string>
 }
 
+export interface PlanIn {
+  name: string
+  max_users?: number
+  price?: number | string
+  billing_cycle?: string
+  is_active?: boolean
+  note?: string
+}
+
+export interface PlatformUserCreateIn {
+  username: string
+  password: string
+  display_name?: string
+  is_super_admin?: boolean
+}
+
 /** 平台管理:全局用户条目(跨租户)。 */
 export interface PlatformUserOut {
   id: number
@@ -1886,6 +1906,12 @@ export interface PlatformUserOut {
   is_super_admin: boolean
   is_active: boolean
   tenants: string[]
+}
+
+export interface PlatformUserUpdateIn {
+  display_name?: string | null
+  is_active?: boolean | null
+  password?: string | null
 }
 
 export interface PositionIn {
@@ -2299,6 +2325,10 @@ export interface SuperAdminIn {
   is_super_admin: boolean
 }
 
+export interface SwitchTenantIn {
+  tenant_id: number
+}
+
 export interface TaskAction {
   comment?: string
 }
@@ -2523,6 +2553,7 @@ export interface TenantCreateIn {
   name: string
   code?: string
   note?: string
+  plan?: string
   admin_username?: string | null
   admin_password?: string | null
   admin_display_name?: string | null

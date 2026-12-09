@@ -44,6 +44,12 @@ def _file_key(doc):
     return stem
 
 
+def _file_sequence(doc):
+    """同批整理时的两位文件序号只能提示候选，不能证明业务归属。"""
+    match = re.match(r"^(\d{2})[_-]", Path(doc.original_name or "").stem)
+    return match.group(1) if match else ""
+
+
 def _day(doc):
     if business_date(doc):
         return business_date(doc)
@@ -145,10 +151,15 @@ def _checks(docs, company):
     else:
         facts.append("开票、结算及已识别账期相符")
     for aux in [d for d in docs if d.document_type in {"order", "acceptance"}]:
-        if _money(aux) != total or any(not field(aux, k) or field(aux, k) != field(invoices[0], k)
-                                       for k in ("buyer_name", "seller_name")) or any(
-                    field(aux, k) and field(aux, k) != field(invoices[0], k) for k in ("buyer_tax_id", "seller_tax_id")):
-            issues.append("订单或验收单的购销双方及总额需与整组发票一致")
+        # 订单只是同一业务的辅助证据；完整编号与发票一致时不要求截图再次打印购销抬头。
+        # 验收仍必须有完整双方、总额和明确结论；订单中已写明的冲突字段不能忽略。
+        shared_order = aux.document_type == "order" and bool(_number(aux, "order_no")) and all(
+            _number(aux, "order_no") == _number(i, "order_no") for i in invoices)
+        missing_party = not shared_order and any(not field(aux, k) for k in ("buyer_name", "seller_name"))
+        wrong_party = any(field(aux, k) and field(aux, k) != field(invoices[0], k)
+                          for k in ("buyer_name", "seller_name", "buyer_tax_id", "seller_tax_id"))
+        if _money(aux) != total or missing_party or wrong_party:
+            issues.append("订单或验收单的已知购销双方及总额需与整组发票一致")
     return list(dict.fromkeys(issues)), facts
 
 
@@ -188,8 +199,14 @@ def _weak_match(a, b):
                     and "报销" in field(pay, "description") and "通讯" in field(pay, "description")
                     and field(inv, "billing_type") == "通信月结账单"):
                 reasons.append("通信报销用途、账期及金额相同，需补垫付依据")
+    if {a.document_type, b.document_type} == {"invoice", "travel_itinerary"} and _money(a) and _money(a) == _money(b):
+        bill, trip = (a,b) if a.document_type == "invoice" else (b,a)
+        if any(word in field(bill, "description") for word in ("客运", "交通运输", "网约车", "出租车")):
+            reasons.append("交通发票与行程合计一致，需核对行程归属和实际发生期；不证明付款")
     if _file_key(a) and _file_key(a) == _file_key(b):
         reasons.append("文件名主体相同，仅作核对线索")
+    if _file_sequence(a) and _file_sequence(a) == _file_sequence(b):
+        reasons.append("文件名前缀序号一致，仅作核对线索")
     return reasons
 
 
@@ -250,6 +267,8 @@ def relation_candidates(db, pool, selected):
             indexes["amount", value].append(doc)
         if name := _file_key(doc):
             indexes["file", name].append(doc)
+        if sequence := _file_sequence(doc):
+            indexes["sequence", sequence].append(doc)
 
     truncated=False
 
@@ -278,6 +297,9 @@ def relation_candidates(db, pool, selected):
                 continue
             add(group, [_NUMBERS[key]], key != "contract_no")
         else:
+            if key == "sequence" and (len(group) > 3 or
+                    len({doc.document_type for doc in group}) != len(group)):
+                continue
             for a, b in combinations(group, 2):
                 if (a.id in selected or b.id in selected) and (reasons := _weak_match(a, b)):
                     add([a, b], reasons)
@@ -359,7 +381,7 @@ def manual_proposal(db, docs, reason, *, confirmed=False):
            or field(d, "tax_payment_no") or field(d, "bank_kind") for d in docs):
         return stop("请使用对应的报销、银行收费、原往来核销或缴税流程，关联说明不能代替专项审核")
     if any(d.document_type not in {"invoice", "payment", "acceptance", "order"} for d in docs):
-        return stop("其他附件只作关联，请核对合同、审批、履约或专业业务凭证")
+        return stop("其他附件只作关联；行程单证明出行日期和金额，仍须核对公务用途、垫付人及报销审批")
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant))
     missing, _ = _checks(docs, company)
     if missing:

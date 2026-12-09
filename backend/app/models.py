@@ -84,6 +84,8 @@ class CompanyInfo(Base, TenantMixin):
     auditor_employee_id: Mapped[int | None] = mapped_column(ForeignKey('employees.id', ondelete='SET NULL'), nullable=True)
     bookkeeper_employee_id: Mapped[int | None] = mapped_column(ForeignKey('employees.id', ondelete='SET NULL'), nullable=True)
     recorder_employee_id: Mapped[int | None] = mapped_column(ForeignKey('employees.id', ondelete='SET NULL'), nullable=True)
+    intake_claimant_employee_id: Mapped[int | None] = mapped_column(ForeignKey('employees.id', ondelete='SET NULL'), nullable=True)
+    intake_employee_advance: Mapped[bool] = mapped_column(Boolean, default=False)
     auditor: Mapped[str] = mapped_column(String(100), default="")
     bookkeeper: Mapped[str] = mapped_column(String(100), default="")
     recorder: Mapped[str] = mapped_column(String(100), default="")

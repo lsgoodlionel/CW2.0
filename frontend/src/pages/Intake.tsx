@@ -64,7 +64,7 @@ interface Candidate {
 
 type QueueRow = {
   name: string
-  phase: '排队中' | '上传识别中' | '已收集' | '上传失败'
+  phase: '排队中' | '上传识别中' | '已收集' | '上传失败' | '排队补识别' | '补识别中' | '已有归属，保持不变' | '已补识别' | '待核对'
   doc?: CollectedDocument
   issue?: string
 }
@@ -81,6 +81,7 @@ export type UploadItem = {
   | { status: 'review'; issues?: string[] }
   | { status: 'related'; group_id: number; issues?: string[] }
   | { status: 'attached'; voucher_id: number; issues?: string[] }
+  | { status: 'claim_draft'; expense_claim_id: number }
 )
 
 export type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
@@ -108,6 +109,10 @@ interface GroupPreview {
 interface IntakeBatch {
   id: number
   status: 'open' | 'finished'
+  grouping_status: 'queued' | 'running' | 'completed' | 'failed'
+  grouping_error: string
+  grouping_attempts: number
+  groups: { document_ids: number[]; warnings: string[] }[]
   created_at: string
   finished_at: string | null
   document_ids: number[]
@@ -136,11 +141,11 @@ const claimStatusLabel: Record<string, string> = {
 
 const typeLabels: Record<string, string> = {journal_reference:'记账凭证副本',
   expense_split:'费用分割单', split_settlement:'分割结算确认单',
-  claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
+  travel_itinerary:'出行行程单', claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
-const fieldLabels: Record<string, string> = {reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
+const fieldLabels: Record<string, string> = {order_date:'下单日期（非履约日期）', order_paid_on:'订单支付日期（非履约日期）', order_status:'订单状态', payment_method:'支付方式', card_last4:'交易卡末四位（非完整账号）', original_amount:'原币交易金额', original_currency:'原币币种', statement_descriptor:'消费账单描述', service_from:'服务开始日', service_until:'服务结束日', reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
   tax_items:'缴款明细',tax_includes_late_fee:'回单含税收滞纳金',
   settlement_origin:'原往来凭证号',settlement_line:'原分录行号',settlement_kind:'结算方式',difference_type:'差额性质',
 
@@ -230,6 +235,8 @@ export default function Intake() {
   const currentIds = useRef<number[]>([])
   const uploadLock = useRef(false)
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
+  const [expensePolicy,setExpensePolicy]=useState<any>(null)
+  useEffect(()=>{http.get('/intake/expense-policy').then(r=>setExpensePolicy(r.data)).catch(()=>undefined)},[])
   const [failedFiles, setFailedFiles] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
@@ -279,6 +286,7 @@ export default function Intake() {
         .map((document) => document.id))
       setSelectedIds((ids) => ids.filter((id) => available.has(id)))
       setBatches(batchData)
+      setRevision(v => v + 1)
       setBatchId((current) => current !== null && batchData.some((batch) => batch.id === current)
         ? current : null)
     } finally {
@@ -304,6 +312,8 @@ export default function Intake() {
   const completeGroups = async (ids:number[], navigateSingle:boolean) => {
     const {data} = await http.post<UploadResult>('/intake/groups/complete-upload',
       {document_ids:ids, include_related:true}, {timeout:120000})
+    if ('prepared_customers' in data && Number(data.prepared_customers) > 0)
+      message.info(`已按完整票面身份准备 ${data.prepared_customers} 条往来档案，原有及停用档案保持不变`)
     await displayResult(data, ids, navigateSingle)
   }
 
@@ -311,7 +321,7 @@ export default function Intake() {
     const items = 'items' in data ? data.items : [data]
     const affected = new Set(items.flatMap(row=>row.document_ids))
     setUploadItems(previous => [...items, ...previous.filter(row=>!row.document_ids.some(id=>affected.has(id)))])
-    const unresolved = [...new Set(items.flatMap(row => row.status === 'draft' || row.status === 'attached' ? [] : row.document_ids))]
+    const unresolved = [...new Set(items.flatMap(row => row.status === 'draft' || row.status === 'attached' || row.status === 'claim_draft' ? [] : row.document_ids))]
     setSelectedIds(unresolved.filter(id => ids.includes(id)))
     setSelectedId(unresolved.find(id => ids.includes(id)) ?? ids[0])
     setBusinessContext('未说明')
@@ -323,6 +333,9 @@ export default function Intake() {
       message.success(data.existing ? '已找到原件对应的待复核草稿' :
         `已生成待复核草稿${rule ? ' · ' + rule : ''}${related}`)
       navigate('/vouchers/'+data.voucher_id)
+    } else if (data.status === 'claim_draft') {
+      message.success('已准备报销草稿，尚未审批或入账')
+      navigate('/expense?claim_id='+data.expense_claim_id)
     } else if (data.status === 'prefill') {
       message.info([...data.issues, data.next_step].filter(Boolean).join('。'), 8)
       openPrefill(data.document_ids, data.business_context)
@@ -404,11 +417,18 @@ export default function Intake() {
           }
         } catch (e:any) {
           const detail = e.response?.data?.detail
-          chunk.forEach((_,i)=>fail(i,typeof detail==='string' ? detail : '请检查文件格式、大小及网络后重试'))
+          const issue = e.code === 'ERR_CANCELED'
+            ? '上传请求被中断，服务器可能已保存部分原件；请先刷新并核对已有批次，相同文件重传会去重'
+            : e.code === 'ECONNABORTED'
+              ? '上传识别等待超时；已保存原件会保留，请在已有批次继续处理，勿重复新建批次'
+              : typeof detail === 'string' ? detail : '请检查文件格式、大小及网络后重试'
+          chunk.forEach((_,i)=>fail(i,issue))
         }
         start += chunk.length
       }
-      setBatchId(docs.some(d=>d.duplicate && d.batch_id!==targetBatch) ? null : targetBatch)
+      const reused = docs.filter(d => d.duplicate && d.batch_id !== targetBatch)
+      setBatchId(reused.length ? null : targetBatch)
+      if (reused.length) message.info(`复用 ${reused.length} 份此前批次的相同原件，原归属不变；已切到全部文件并继续跨批次核对，不重复保存。`, 8)
       setFailedFiles(failed)
       const ids = [...new Set(docs.map(d => d.id))]
       currentIds.current = ids
@@ -442,7 +462,7 @@ export default function Intake() {
 
   const references = documents.filter(d=>d.voucher_id && !d.expense_claim_id)
     .map(d=>({value:d.id,label:'凭证 #'+d.voucher_id+' · 原件 #'+d.id+' · '+d.original_name}))
-  const doneCount = queue.filter(row => row.doc || row.phase==='上传失败').length
+  const doneCount = queue.filter(row => row.doc || row.issue).length
   const activeBatch = batches.find((batch) => batch.id === batchId)
   const visibleDocuments = activeBatch
     ? documents.filter((document) => activeBatch.document_ids.includes(document.id))
@@ -477,11 +497,70 @@ export default function Intake() {
     if (!activeBatch) return
     setBatchBusy(true)
     try {
-      await http.post(`/intake/batches/${activeBatch.id}/finish`)
+      await http.post(`/intake/batches/${activeBatch.id}/finish`, {}, {timeout:120000})
       await loadDocuments()
-      message.success('收集批次已结束，可继续查看处理进度')
+      if (activeBatch.document_ids.length) {
+        for (let offset=0; offset<activeBatch.document_ids.length; offset+=100)
+          await completeGroups(activeBatch.document_ids.slice(offset,offset+100), false)
+      }
+      message.success('批次已结束，已核对本批及跨批次原件；待补证项目可继续处理')
+    } catch {
+      await loadDocuments().catch(() => undefined)
+      message.warning('批次状态已刷新；自动核对未完成时，可使用“重新核对本批”继续处理')
     } finally {
       setBatchBusy(false)
+    }
+  }
+
+  const retryBatch = async () => {
+    if (!activeBatch?.document_ids.length || uploadLock.current) return
+    uploadLock.current = true
+    setProcessing(true)
+    try {
+      currentIds.current = activeBatch.document_ids
+      if (activeBatch.status === 'finished' && activeBatch.grouping_status !== 'completed')
+        await http.post(`/intake/batches/${activeBatch.id}/retry-grouping`, {}, {timeout:120000})
+      for (let offset=0; offset<activeBatch.document_ids.length; offset+=100)
+        await completeGroups(activeBatch.document_ids.slice(offset,offset+100), false)
+      message.success('本批与其他批次的关联已重新核对；证据不足的原件仍需补证')
+    } catch {
+      await loadDocuments().catch(() => undefined)
+      message.warning('本批核对未完成，原件和已有草稿均已保留，请稍后重试')
+    } finally {
+      uploadLock.current = false
+      setProcessing(false)
+    }
+  }
+
+  const supplementBatch = async () => {
+    if (!activeBatch || uploadLock.current) return
+    const ids = activeBatch.document_ids
+    uploadLock.current = true; setProcessing(true); setFailedFiles([]); setUploadItems([])
+    setQueue(ids.map(id => ({ name: `原件 #${id}`, phase: '排队补识别' })))
+    const failed: string[] = []
+    try {
+      for (let index = 0; index < ids.length; index++) {
+        const id = ids[index]
+        setQueue(rows => rows.map((r, i) => i === index ? { ...r, phase: '补识别中' } : r))
+        try {
+          const {data: doc} = await http.get<CollectedDocument>(`/intake/documents/${id}`)
+          if (doc.voucher_id || doc.expense_claim_id) {
+            setQueue(rows => rows.map((r,i) => i === index ? {...r, phase:'已有归属，保持不变', doc} : r)); continue
+          }
+          const {data} = await http.post<CollectedDocument>(`/intake/documents/${id}/recognize`, {}, {timeout:120000})
+          setQueue(rows => rows.map((r,i) => i === index ? {...r, name: data.original_name, phase:'已补识别', doc:data} : r))
+        } catch (e:any) {
+          const message = e.response?.data?.detail || '识别未完成，原件保留'
+          setQueue(rows => rows.map((r,i) => i === index ? {...r, phase:'待核对', issue:message} : r))
+          if (e.response?.status !== 422 && e.response?.status !== 409) failed.push(`原件 #${id}`)
+        }
+      }
+      for (let offset=0; offset<ids.length; offset+=100) await completeGroups(ids.slice(offset,offset+100), false)
+    } catch {
+      message.warning('部分原件尚未核对完成，已有进度保留，可继续处理')
+    } finally {
+      setFailedFiles(failed); await loadDocuments().catch(()=>undefined)
+      uploadLock.current=false; setProcessing(false)
     }
   }
 
@@ -665,7 +744,8 @@ export default function Intake() {
   })
   const claimFor = (item:UploadItem) => matches.find(row => row.action === 'claim' &&
     row.document_ids.length === item.document_ids.length && row.document_ids.every(id=>item.document_ids.includes(id)))
-  const selectedKey = processing ? '' : selectedIds.join(',')
+  const analysisIds = selectedIds.length ? selectedIds : visibleDocuments.filter(d => !d.voucher_id && !d.expense_claim_id).slice(0,100).map(d => d.id)
+  const selectedKey = processing ? '' : analysisIds.join(',')
   useEffect(() => {
     setMatches([]); setMatchError('')
     if (!selectedKey) { setGroups([]); return }
@@ -694,6 +774,12 @@ export default function Intake() {
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
         <Typography.Paragraph type="secondary">可同时上传多笔业务。系统按组生成待复核草稿，缺件时直接补传即可重新匹配此前未归属的原件，已保存的草稿不会重复创建。</Typography.Paragraph>
+        <Alert type="info" showIcon message={expensePolicy?.ready ? `员工垫付报账：默认申请人 ${expensePolicy.applicant_name}；自动准备报销草稿，实际垫付人与审批另核` : '员工垫付的单据：先设置默认报账申请人，再自动准备报销草稿'} description={<Space wrap>
+          <Button size="small" onClick={()=>navigate('/settings/personnel')}>设置申请人与垫付政策</Button>
+          <Button size="small" onClick={()=>navigate('/settings/finance')}>维护企业付款账户</Button>
+          <Button size="small" onClick={()=>navigate('/expense')}>核对报销及代付关系</Button>
+          <span>他人代付不改变申请人；身份证明、付款证明、授权与审批分别核验。混合企业付款请按组处理，不启用统一垫付政策。</span>
+        </Space>}/>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select disabled={processing || batchBusy} style={{ minWidth: 260 }} value={batchId ?? 'all'}
             onChange={(value) => { currentIds.current=[]; setQueue([]); setUploadItems([]); setFailedFiles([]); setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
@@ -703,10 +789,20 @@ export default function Intake() {
             }))]} />
           <Button disabled={processing} onClick={() => void createNewBatch()} loading={batchBusy}>新建收集批次</Button>
           {activeBatch?.status === 'open' && <Button disabled={processing} onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
+          {activeBatch && <Button disabled={processing || batchBusy || !activeBatch.document_ids.length}
+            onClick={() => void supplementBatch()}>补识别并继续制证</Button>}
+          {activeBatch?.status === 'finished' && <Button disabled={processing || !activeBatch.document_ids.length}
+            onClick={() => void retryBatch()} loading={batchBusy}>重新核对本批（含跨批次）</Button>}
         </Space>
         {activeBatch && <div style={{ maxWidth: 520, marginBottom: 16 }}>
           <Typography.Text>批次 #{activeBatch.id}：已归属 {activeBatch.assigned} / {activeBatch.total}，待核对 {activeBatch.needs_review}</Typography.Text>
           <Progress percent={activeBatch.total ? Math.round(activeBatch.assigned / activeBatch.total * 100) : 0} size="small" />
+          {activeBatch.status === 'finished' && <Typography.Text type={activeBatch.grouping_status === 'failed' ? 'danger' : 'secondary'}>
+            {activeBatch.grouping_status === 'completed'
+              ? `批次归组已完成：${activeBatch.groups.length} 组，${activeBatch.groups.filter(group => group.document_ids.length > 1).length} 组含多份原件。归组不等于制证，待核对项可继续跨批次匹配。`
+              : activeBatch.grouping_status === 'failed' ? activeBatch.grouping_error || '归组失败，请重试'
+                : activeBatch.grouping_status === 'running' ? '批次归组处理中' : '批次归组待处理'}
+          </Typography.Text>}
         </div>}
         <Space wrap>
           <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
@@ -737,9 +833,9 @@ export default function Intake() {
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
-      <TransactionPerspective ids={selectedIds.length ? selectedIds : selected ? [selected.id] : []}
+      <TransactionPerspective ids={selected ? [selected.id] : []}
         revision={revision} names={Object.fromEntries(documents.map(doc => [doc.id, doc.original_name]))} />
-      <RelationSuggestions ids={selectedIds} revision={revision} disabled={processing} choose={async (ids,reason)=>{
+      <RelationSuggestions ids={processing ? [] : analysisIds} revision={revision} disabled={processing} choose={async (ids,reason)=>{
         currentIds.current=ids; setBatchId(null); setSelectedIds(ids); setSelectedId(ids[0]);
         setManualReason(reason); await loadDocuments(); setManualOpen(true)
       }}/>
@@ -754,7 +850,7 @@ export default function Intake() {
           catch { message.warning('关联结果已返回，刷新原件失败，请刷新后核对。') }
           finally { setProcessing(false); uploadLock.current=false }
         }}/>}
-      {!!queue.length && <Card size="small" title={`本次上传 · 已处理 ${doneCount} / ${queue.length} 份`}>
+      {!!queue.length && <Card size="small" title={`本次处理 · 已处理 ${doneCount} / ${queue.length} 份`}>
         <Progress percent={Math.floor(doneCount/queue.length*100)} status={failedFiles.length?'exception':processing?'active':'normal'} />
         <div role="status">{processing && doneCount<queue.length ? '分批识别中，每次请求返回后更新该批结果…' :
           processing && doneCount===queue.length && !failedFiles.length ? '正在核对原件、归组和生成草稿…' :
@@ -793,7 +889,7 @@ export default function Intake() {
                   <Space size={8}>
                     <Tag color={item.duplicate ? 'orange' : item.voucher_id || item.expense_claim_id ? 'green' : 'blue'}>
                       {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证'
-                        : item.expense_claim_id ? '已关联报销单' : statusLabel[item.status] || item.status}
+                        : item.expense_claim_id ? '已关联报销单' : item.status === 'needs_review' && Object.keys(item.extracted_fields || {}).length && !item.warnings.length ? '已识别，待业务核验' : statusLabel[item.status] || item.status}
                     </Tag>
                     {!!item.voucher_id && <Button type="link" size="small" onClick={e=>{e.stopPropagation();navigate('/vouchers/'+item.voucher_id)}}>查看凭证</Button>}
                     <span>{typeLabels[item.document_type] || '类型待确认'}</span>
@@ -827,7 +923,7 @@ export default function Intake() {
                   setRevision(v => v + 1)
                   if (match) await completeGroups([selected.id], true)
                 }} />}
-            {!selected.voucher_id && !selected.expense_claim_id && (!selected.batch_id || batches.some(b => b.id === selected.batch_id && b.status === 'open')) &&
+            {!selected.voucher_id && !selected.expense_claim_id &&
               <Button loading={rescanning} onClick={async () => {
                 setRescanning(true)
                 try {
@@ -884,14 +980,14 @@ export default function Intake() {
         </Card></Col>
       </Row>
       {matchError && <Alert type="warning" message={matchError}/>}
-      {!!matches.length && <Card title="跨批次付款、报销与验收核对">
+      {!!matches.length && <Card title="自动跨批次核对 · 已关联依据与待补证事项">
         <Space wrap>
           <Checkbox checked={exceptions} onChange={e => setExceptions(e.target.checked)}>仅看例外（{matches.filter(m=>!m.action).length}）</Checkbox>
           <Button onClick={() => setRevision(v=>v+1)}>重新核对</Button>
           <Button type="primary" disabled={exceptions || !matches.some(m=>m.action)} loading={applying}
             onClick={() => applyMatches(matches.filter(m=>m.action))}>处理全部可关联组（{matches.filter(m=>m.action).length}）</Button>
         </Space>
-        <p>按本账套全部批次查找。展开科目与规则诊断后，可手动核对归组和归属。</p>
+        <p>默认核对当前列表未归属原件，勾选后按所选范围核对；自动查找本账套其他批次。编号一致表示已找到关联，不代表付款、用途及税务审核已通过。</p>
         <List size="small" pagination={{pageSize:6}} dataSource={matches.filter(m=>!exceptions || !m.action)}
           renderItem={m => <List.Item><Space direction="vertical">
             <span>原件 {m.document_ids.join('、')} · {m.context} · {m.evidence.join(' / ')}</span>

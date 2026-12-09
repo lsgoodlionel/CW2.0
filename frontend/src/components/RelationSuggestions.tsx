@@ -36,7 +36,7 @@ export default function RelationSuggestions({ids,revision,disabled,choose}:{ids:
       <Button disabled={disabled} onClick={()=>void select(g.document_ids,g.reason)}>继续核对</Button>
       <Button disabled={disabled} onClick={()=>void cancel(g.group_id)}>取消关联</Button>
     </Space></List.Item>}/>
-    <List size="small" dataSource={candidates} renderItem={c=><List.Item><Space direction="vertical">
+    <List size="small" pagination={{pageSize:6,hideOnSinglePage:true}} dataSource={candidates} renderItem={c=><List.Item><Space direction="vertical">
       <Space wrap><Tag color={c.strength==='strong'?'blue':'orange'}>{c.strength==='strong'?'关联证据明确':'待人工确认的线索'}</Tag>
         <span>{c.document_ids.map(i=>'#'+i).join('、')}</span>
         <Button disabled={disabled} onClick={()=>void select(c.document_ids,'已核对关联依据：'+c.reasons.join('；'))}>核对并关联</Button>

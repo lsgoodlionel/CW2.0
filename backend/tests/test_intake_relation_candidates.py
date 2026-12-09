@@ -77,6 +77,26 @@ def test_file_name_date_and_amount_are_never_payment_authorization(ledger):
     assert relation_candidates(db, [invoice, pay], [invoice.id]) == []
 
 
+def test_numbered_uploads_offer_cross_batch_clue_without_authorizing_draft(ledger):
+    db, doc, _ = ledger
+    setup(db)
+    invoice = bill(doc, "20261088", "办公用品", "300", tax_amount="0")
+    invoice.original_name = "25_办公用品_发票.pdf"
+    order = doc("order", order_no="ORDER99901")
+    order.original_name = "25_订单截图.jpeg"
+    row, = relation_candidates(db, [invoice, order], [invoice.id])
+    assert row["strength"] == "weak"
+    assert row["document_ids"] == sorted((invoice.id, order.id))
+    assert any("序号一致" in reason for reason in row["reasons"])
+    assert row["missing"]
+    assert not manual_proposal(db, [invoice, order], REASON)["ready_to_save"]
+
+    unrelated = doc("invoice", invoice_no="20261089")
+    unrelated.original_name = "25_另一张发票.pdf"
+    assert not any("序号一致" in reason for row in relation_candidates(
+        db, [invoice, order, unrelated], [invoice.id]) for reason in row["reasons"])
+
+
 def test_no_bridge_between_different_orders_or_tenants(ledger):
     db, doc, docs = purchase(ledger)
     other = doc("invoice", invoice_no="30300010", order_no="DIFF1234", total_amount="300")
@@ -161,3 +181,39 @@ def test_large_same_price_batch_returns_review_suggestions_not_failure(ledger):
     rows=relation_candidates(db,db.query(IntakeDocument).all(),selected)
     assert len(rows)<=100 and rows
     assert all(r['strength']=='weak' for r in rows)
+
+
+def test_shared_order_does_not_require_checkout_to_repeat_invoice_parties(ledger):
+    from app.intake_router import complete_upload, UploadSelection
+    db, _, docs = purchase(ledger)
+    order=docs[-1]
+    order.extracted_fields={k:v for k,v in order.extracted_fields.items() if k not in {'buyer_name','seller_name'}}
+    # The invoice and bank receipt still explicitly agree on both parties; order repeats its exact full ID/total.
+    proposal=manual_proposal(db,docs,REASON)
+    assert proposal['ready_to_save'],proposal['missing']
+    saved=complete_upload(UploadSelection(document_ids=[order.id],include_related=True),db,None)
+    assert saved['status']=='draft',saved
+    assert set(saved['document_ids'])=={d.id for d in docs}
+    assert db.query(models.Voucher).count()==1
+    again=complete_upload(UploadSelection(document_ids=[order.id],include_related=True),db,None)
+    assert again['voucher_id']==saved['voucher_id']
+    assert db.query(models.Voucher).count()==1
+
+
+def test_counterparty_auto_prepare_respects_permissions_identity_inactive_and_idempotency(ledger):
+    from types import SimpleNamespace
+    from app.intake_counterparties import prepare
+    db,doc,_=ledger
+    company=db.query(models.CompanyInfo).one();company.tax_number='A'*18
+    invoice=doc('invoice',invoice_no='12345678901234567890',buyer_name=company.name,buyer_tax_id='A'*18,
+                seller_name='合成供应商乙',seller_tax_id='B'*18,total_amount='100')
+    denied=SimpleNamespace(is_super_admin=False,roles=[])
+    assert prepare(db,1,[invoice],denied)==0
+    root=SimpleNamespace(is_super_admin=True)
+    assert prepare(db,1,[invoice],root)==1
+    assert prepare(db,1,[invoice],root)==0
+    saved=db.query(models.Customer).filter_by(tax_number='B'*18).one()
+    saved.is_active=False;db.flush()
+    assert prepare(db,1,[invoice],root)==0 and not saved.is_active
+    change(invoice,seller_name='同税号不同抬头')
+    assert prepare(db,1,[invoice],root)==0 and saved.name=='合成供应商乙'

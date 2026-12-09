@@ -31,8 +31,8 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
 }) {
   const [focusing,setFocusing] = useState('')
   const [error,setError] = useState('')
-  const exceptions = items.filter(item => item.status!=='draft' && item.status!=='attached')
-  const completed = items.filter(item => item.status==='draft' || item.status==='attached')
+  const exceptions = items.filter(item => item.status!=='draft' && item.status!=='attached' && item.status!=='claim_draft')
+  const completed = items.filter(item => item.status==='draft' || item.status==='attached' || item.status==='claim_draft')
   const grouped = new Map<string,number>()
   exceptions.forEach(item => categories(item).forEach(label => grouped.set(label,(grouped.get(label) || 0)+1)))
 
@@ -47,15 +47,16 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
   }
 
   function renderItem(item:UploadItem) {
-    const complete=item.status==='draft' || item.status==='attached'
+    const complete=item.status==='draft' || item.status==='attached' || item.status==='claim_draft'
     const issues='issues' in item ? item.issues : []
     return <List.Item><Space direction="vertical" size={4} style={{width:'100%'}}>
       <Space wrap>
         <Tag color={complete?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):
-          item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:'需核对'}</Tag>
+          item.status==='claim_draft'?'已准备报销草稿':item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:'需核对'}</Tag>
         <span>{item.document_ids.map(id=>names[id] || '原件 #'+id).join('、')}</span>
         {item.status==='attached' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">核对凭证 #{item.voucher_id}</Button>}
         {item.status==='draft' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">复核草稿 #{item.voucher_id}</Button>}
+        {item.status==='claim_draft' && <Button size="small" href={'/expense?claim_id='+item.expense_claim_id} target="_blank" rel="noreferrer">核对报销草稿 #{item.expense_claim_id}</Button>}
         {!complete && <Button size="small" aria-label="查看本组原件" disabled={disabled || !!focusing} loading={focusing===item.document_ids.join(',')}
           onClick={()=>void focus(item)}>查看本组原件</Button>}
         {item.prior_voucher_ids?.map(id=><Button key={id} size="small" onClick={()=>onPrior(id)}>核对原凭证 #{id}</Button>)}
@@ -71,7 +72,7 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
   }
 
   if (!items.length) return null
-  return <Card title={`本次处理 · 待复核草稿 ${items.filter(i=>i.status==='draft').length} 组 · 已补件 ${items.filter(i=>i.status==='attached').length} 组 · 需核对 ${exceptions.length} 组`}>
+  return <Card title={`本次处理 · 凭证草稿 ${items.filter(i=>i.status==='draft').length} 组 · 报销草稿 ${items.filter(i=>i.status==='claim_draft').length} 组 · 已补件 ${items.filter(i=>i.status==='attached').length} 组 · 需核对 ${exceptions.length} 组`}>
     {error && <Alert type="warning" showIcon message={error}/>}
     {!!exceptions.length && <Space direction="vertical" style={{width:'100%'}}>
       <Alert type="warning" showIcon message={`仍有 ${exceptions.length} 组需要处理`}
@@ -84,6 +85,6 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
       key:'completed',label:`已生成或已补件 ${completed.length} 组（展开复核）`,
       children:<List size="small" pagination={{pageSize:6,hideOnSinglePage:true}} dataSource={completed} renderItem={renderItem}/>,
     }]}/>}
-    {!exceptions.length && <Typography.Paragraph type="secondary" style={{marginTop:12,marginBottom:0}}>本次没有待补证组。已生成草稿仍需复核后按流程过账，已补件请核对原凭证。</Typography.Paragraph>}
+    {!exceptions.length && <Typography.Paragraph type="secondary" style={{marginTop:12,marginBottom:0}}>{items.some(i=>i.status==='claim_draft') ? '报销草稿已准备。仍须核验实际垫付、用途、科目、归期及附件后提交审批，尚未生成记账凭证；草稿数量不代表财务审核通过。' : '本次没有待补证组。已生成草稿仍需复核后按流程过账，已补件请核对原凭证。'}</Typography.Paragraph>}
   </Card>
 }

@@ -31,6 +31,8 @@ class CompanyFields(BaseModel):
     auditor_employee_id: int | None = Field(default=None,gt=0,strict=True)
     bookkeeper_employee_id: int | None = Field(default=None,gt=0,strict=True)
     recorder_employee_id: int | None = Field(default=None,gt=0,strict=True)
+    intake_claimant_employee_id: int | None = Field(default=None,gt=0,strict=True)
+    intake_employee_advance: bool = Field(default=False,strict=True)
     auditor: str = ""
     bookkeeper: str = ""
     recorder: str = ""

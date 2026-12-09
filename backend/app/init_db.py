@@ -165,6 +165,8 @@ _ADDED_COLUMNS = {
         ("auditor_employee_id", "INTEGER"),
         ("bookkeeper_employee_id", "INTEGER"),
         ("recorder_employee_id", "INTEGER"),
+        ("intake_claimant_employee_id", "INTEGER"),
+        ("intake_employee_advance", "BOOLEAN DEFAULT FALSE"),
         ("tax_number", "VARCHAR(40) DEFAULT ''"),
         ("reg_address", "VARCHAR(200) DEFAULT ''"),
         ("phone", "VARCHAR(50) DEFAULT ''"),

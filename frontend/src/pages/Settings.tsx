@@ -50,7 +50,7 @@ const SECTION_FIELDS: Record<'registration' | 'finance' | 'personnel', (keyof Co
   finance: [...FINANCE.map((field) => field.name), 'accounting_standard', 'taxpayer_kind', 'is_small_micro',
     'small_micro_auto', 'restricted_industry'],
   personnel: [...STAFF.map((field) => field.name), 'accountant_employee_id','auditor_employee_id',
-    'bookkeeper_employee_id','recorder_employee_id','large_voucher_threshold'],
+    'bookkeeper_employee_id','recorder_employee_id','large_voucher_threshold','intake_claimant_employee_id','intake_employee_advance'],
 }
 
 export default function Settings({admin}: {admin?:boolean}) {
@@ -193,6 +193,15 @@ export default function Settings({admin}: {admin?:boolean}) {
                 </Form.Item>
               </Col>
             </Row>
+          </>}
+          {section === 'personnel' && <>
+            <Divider orientation="left" plain>智能收集与员工垫付报账</Divider>
+            <Form.Item name="intake_claimant_employee_id" label="默认报账申请人" tooltip="只代表报账申请人，不代表实际垫付人或最终收款人。修改仅用于后续新草稿，已有报销单按各自实际业务修改申请人。">
+              <Select allowClear showSearch optionFilterProp="label" placeholder="选择本账套在职人员" options={(staffOptions?.employees || []).map((e:any)=>({value:e.id,label:e.name+' · '+e.employee_no}))}/>
+            </Form.Item>
+            <Form.Item name="intake_employee_advance" label="默认按员工垫付准备报销草稿" valuePropName="checked"><Switch/></Form.Item>
+            <Alert type="info" showIcon message="仅对本企业购方的有效发票准备报销草稿" description="启用后，智能收集核对时带入申请人、票面金额和明细。申请人与实际垫付人可以不同；实际付款人、代付授权、收款账户、业务用途及审批须按真实资料核验。草稿不代表已付款、已报销、可抵扣或已入账。企业直接付款的单据请勿混用此默认政策；新业务或混合付款可关闭默认，按组指定报销。"/>
+            <Button type="link" onClick={()=>navigate('/personnel')}>维护员工姓名、任职及收款资料</Button>
           </>}
           <Button type="primary" loading={saving} onClick={save}>保存本页</Button>
         </Form>

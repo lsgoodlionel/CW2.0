@@ -32,7 +32,7 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 35
+EXPORT_VERSION = 36
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -687,7 +687,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         company = models.CompanyInfo()
         db.add(company)
     for key, value in (payload.get("company") or {}).items():
-        if key in {'accountant_employee_id','auditor_employee_id','bookkeeper_employee_id','recorder_employee_id'}:
+        if key in {'accountant_employee_id','auditor_employee_id','bookkeeper_employee_id','recorder_employee_id','intake_claimant_employee_id'}:
             continue  # 员工恢复取得新ID后再按备份引用重连。
         if hasattr(company, key):
             setattr(company, key, value)
@@ -888,7 +888,10 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         if unit is not None and parent is not None:
             unit.parent_id = parent.id
     from ..company_staff import STAFF
-    for role in STAFF:setattr(company,role+'_employee_id',None)
+    for role in (*STAFF,'intake_claimant'):setattr(company,role+'_employee_id',None)
+    advance_policy=(payload.get('company') or {}).get('intake_employee_advance',False)
+    if type(advance_policy) is not bool:raise ValueError('员工垫付默认政策须为布尔值')
+    company.intake_employee_advance=advance_policy
     ref_to_emp: dict[int, models.Employee] = {}
     for e in payload.get("employees", []):
         positions = e.get("positions")
@@ -914,7 +917,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         if e.get("ref") is not None:
             ref_to_emp[e["ref"]] = emp
     db.flush()
-    for role in STAFF:
+    for role in (*STAFF, 'intake_claimant'):
         old_ref=(payload.get('company') or {}).get(role+'_employee_id')
         if old_ref is not None:
             if type(old_ref) is not int or old_ref not in ref_to_emp:raise ValueError('企业财务责任人员工引用无效')

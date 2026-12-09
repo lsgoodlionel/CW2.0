@@ -50,6 +50,11 @@ def test_batch_upload_draft_review_post_http():
             again = client.post(f"/api/intake/documents/{document_id}/recognize")
             assert again.status_code == 200
             assert again.json()["extracted_fields"] == uploaded.json()["extracted_fields"]
+            # Ending collection stops uploads, not processing or supplementing unassigned evidence.
+            finished=client.post(f"/api/intake/batches/{batch_id}/finish")
+            assert finished.status_code==200 and finished.json()['grouping_status']=='completed'
+            assert client.post(f"/api/intake/documents/{document_id}/recognize").status_code==200
+            assert client.get(f"/api/intake/batches/{batch_id}").json()['grouping_attempts']==2
             suggestion = client.post(f"/api/intake/documents/{document_id}/account-suggestion",
                                      json={"business_context": "尚未付款"})
             assert suggestion.status_code == 200

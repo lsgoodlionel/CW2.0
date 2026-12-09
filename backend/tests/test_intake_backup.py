@@ -41,6 +41,9 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 source_path = Path(root) / "original.xml"
                 source_path.write_bytes(original)
                 set_current_tenant(1)
+                employee=models.Employee(name='合成报账申请人',employee_no='CLAIM01',status='active')
+                db.add(employee);db.flush()
+                db.add(models.CompanyInfo(name='合成企业',intake_claimant_employee_id=employee.id,intake_employee_advance=True))
                 voucher = models.Voucher(voucher_no="记-202612-001", voucher_date=date(2026, 12, 1),
                                          status="draft")
                 db.add(voucher)
@@ -74,6 +77,9 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                     assert zf.read(payload["intake_documents"][0]["archive_name"]) == original
                     data_io._restore(db, zf, payload)
                 restored = db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 1))
+                restored_company=db.scalar(select(models.CompanyInfo))
+                assert restored_company.intake_employee_advance
+                assert db.get(models.Employee,restored_company.intake_claimant_employee_id).name=='合成报账申请人'
                 assert restored is not None
                 assert Path(restored.stored_path).read_bytes() == original
                 assert restored.extracted_fields["invoice_no"]["value"] == "12345678"
@@ -89,6 +95,8 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 # 旧版备份没有批次和智能制证复核记录，旧文件仍可恢复。
                 legacy_payload = dict(payload)
                 legacy_payload["version"] = 25
+                legacy_payload['company'].pop('intake_claimant_employee_id',None)
+                legacy_payload['company'].pop('intake_employee_advance',None)
                 legacy_payload.pop("intake_batches", None)
                 legacy_payload.pop("intake_posting_reviews", None)
                 legacy_payload["intake_documents"] = [
@@ -98,6 +106,8 @@ def test_intake_backup_restore_preserves_evidence_and_voucher_mapping():
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     data_io._restore(db, zf, legacy_payload)
                 legacy_document = db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 1))
+                assert db.scalar(select(models.CompanyInfo)).intake_claimant_employee_id is None
+                assert not db.scalar(select(models.CompanyInfo)).intake_employee_advance
                 assert legacy_document is not None and legacy_document.batch_id is None
                 set_current_tenant(2)
                 assert db.scalar(select(IntakeDocument).where(IntakeDocument.tenant_id == 2)).id == other.id
@@ -163,7 +173,7 @@ def test_v27_claim_and_approved_financial_rule_roundtrip_with_v26_compatibility(
                 snapshot = data_io.build_backup_zip(db)
                 with zipfile.ZipFile(io.BytesIO(snapshot)) as zf:
                     payload = json.loads(zf.read("data.json"))
-                    assert payload["version"] == 35
+                    assert payload["version"] == 36
                     assert payload["intake_documents"][0]["claim_ref"] == claim.id
                     assert payload["intake_batch_groups"][0]["document_refs"] == [document.id]
                     assert payload["intake_batches"][0]["grouping_status"] == "completed"

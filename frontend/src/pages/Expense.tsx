@@ -40,6 +40,10 @@ export default function Expense() {
   const [detail, setDetail] = useState<ExpenseClaim | null>(null)
   const [draftId, setDraftId] = useState<number | null>(null)
   const [existingAtt, setExistingAtt] = useState<Attachment[]>([])
+  useEffect(()=>{
+    const id=searchParams.get('claim_id')
+    if (id && /^\d+$/.test(id)) http.get<ExpenseClaim>('/expense/claims/'+id).then(r=>setDetail(r.data))
+  },[searchParams])
 
   const load = useCallback(() => {
     setLoading(true)
@@ -228,6 +232,9 @@ export default function Expense() {
               <Input placeholder="如 7月市场部差旅及办公费用" />
             </Form.Item>
           </Space>
+          <Form.Item name="note" label="实际垫付人、代付关系与业务核验说明" extra="申请人不等于实际付款人；如他人代付，请写明实际垫付人、与申请人的关系、付款原件及授权/确认依据。最终收款人按审批和真实收款资料核验。">
+            <Input.TextArea rows={4} placeholder="实际垫付人；代付/统一报账依据；业务用途、履约日期及待补证明。不得仅凭银行卡尾号或登录人判断。"/>
+          </Form.Item>
           <Divider orientation="left" plain>费用明细</Divider>
           <Form.List name="items">
             {(fields, { add, remove }) => (
@@ -285,6 +292,7 @@ export default function Expense() {
               <Tag color={STATUS_COLOR[detail.status]} style={{ marginLeft: 6 }}>{EXPENSE_STATUS_LABEL[detail.status]}</Tag></p>
             <p>事由:{detail.reason || '-'}
               {detail.application_no && <Tag color="geekblue" style={{ marginLeft: 8 }}>关联申请 {detail.application_no}</Tag>}</p>
+            {detail.note && <Alert type="info" showIcon message="垫付与业务核验说明" description={<span style={{whiteSpace:'pre-wrap'}}>{detail.note}</span>}/>}
             <Table rowKey={(_, i) => String(i)} size="small" pagination={false} dataSource={detail.items}
               columns={[
                 { title: '类别', dataIndex: 'category', render: (v: string) => v || '-' },

@@ -48,6 +48,7 @@ http.interceptors.request.use((config) => {
 http.interceptors.response.use(
   (res) => res,
   (err) => {
+    if (axios.isCancel(err)) return Promise.reject(err)
     const status = err?.response?.status
     if (status === 401) {
       clearToken()
