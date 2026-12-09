@@ -333,7 +333,7 @@ def test_wechat_request_signing_and_response_tamper_fail_closed(ledger,keys,monk
     assert seen['url']=='https://api.mch.weixin.qq.com/v3/pay/transactions/native'
     request=json.loads(seen['body']);assert request['amount']['total']==10000 and request['mchid']==MCH
 
-def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(ledger,monkeypatch,tmp_path):
+def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(ledger,keys,monkeypatch,tmp_path):
     import io,zipfile
     from app.routers import data_io
     db,t,_,_=ledger;o=order(ledger);svc.accept(db,o,paid(o),'notify','notice')
@@ -352,3 +352,9 @@ def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(
     monkeypatch.setattr(settings,'auth_secret','another-synthetic-secret-at-least-32')
     payment_backup.restore(db,prepared);db.commit()
     assert all(not c.enabled for c in db.scalars(select(PaymentConfig)))
+    old_count=db.query(PaymentConfig).count()
+    recovered=cfg.save(db,'alipay',dict(enabled=False),{'private_key':keys['material']['private_key']})
+    assert not recovered['enabled'] and not recovered['validation']['ready']
+    assert not recovered['connection_test'] and recovered['material_status']=={'private_key':True}
+    assert db.query(PaymentConfig).count()==old_count+1
+    assert db.query(SubscriptionGrant).count()==1 and db.get(PaymentOrder,o.order_no).state=='paid'

@@ -117,7 +117,13 @@ def public(config):
 
 def save(db,provider,values,material_updates=None):
     previous=get_current(db,provider)
-    original=crypto.unseal(previous.encrypted_material) if previous else {}
+    try:original=crypto.unseal(previous.encrypted_material) if previous else {}
+    except Exception as exc:
+        from fastapi import HTTPException
+        if not isinstance(exc,HTTPException) or exc.status_code!=409:raise
+        # 原AUTH_SECRET丢失时允许超管逐份重新上传到新停用版本；旧密文/订单版本仍保留。
+        # 不把不可解密的材料当成已保存，更不能沿用旧连接测试或直接启用。
+        original={}
     material=dict(original)
     material.update(material_updates or {})
     kwargs={k:values.get(k,getattr(previous,k) if previous else default) for k,default in dict(environment='production',app_id='',merchant_id='',signing_mode='certificate' if provider=='alipay' else 'public_key',encryption_mode='AES' if provider=='alipay' else 'AESGCM',public_origin='',enabled=False).items()}
