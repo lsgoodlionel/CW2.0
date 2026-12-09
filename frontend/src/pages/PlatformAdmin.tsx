@@ -44,6 +44,9 @@ const STATUS_OPTIONS = [
 ]
 
 interface PlatformMember {
+  member_active: boolean
+  global_active: boolean
+  affected_tenants: string[]
   is_platform_operator: boolean
   id: number
   user_id: number
@@ -286,15 +289,18 @@ function MemberTab({focusTenantId,tenants,reload}:MemberTabProps){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台只核对账号隶属，不直接授予企业账务权限" description="空租户可邀请首位负责人，须由本人验证邮箱；已有企业的新增成员及岗位授权由该企业管理员办理。平台仍可撤销异常成员关系，但不得移除最后一位有效管理员。"/>
   <Select style={{width:300}} placeholder="选择租户" value={tenants.some(t=>t.id===selected)?selected:undefined} onChange={setSelected} options={tenants.map(t=>({value:t.id,label:t.name}))}/>
-  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_platform_operator?'历史关联，不赋企业权限':m.is_tenant_admin?'企业管理员':'成员'},{title:'状态',render:(_,m)=>m.is_platform_operator?'无企业权限':m.is_active?'启用':'停用'},{title:'异常处理',render:(_,m)=>m.is_platform_operator?<Tag>平台账号由平台账号页维护</Tag>:<Space><Button size="small" onClick={()=>{setRecovery(m);recoveryForm.setFieldsValue({reason:'',display_name:m.display_name,member_active:m.is_active,is_tenant_admin:m.is_tenant_admin,send_reset:false})}}>特殊维护</Button><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm></Space>}]}/>
+  {selected!=null && <><Table rowKey="id" dataSource={members} pagination={false} columns={[{title:'账号',dataIndex:'username'},{title:'姓名',dataIndex:'display_name'},{title:'身份',render:(_,m)=>m.is_platform_operator?'历史关联，不赋企业权限':m.is_tenant_admin?'企业管理员':'成员'},{title:'状态',render:(_,m)=>m.is_platform_operator?'无企业权限':`全局账号${m.global_active?'启用':'停用'} / 本企业${m.member_active?'启用':'停用'}`},{title:'异常处理',render:(_,m)=>m.is_platform_operator?<Tag>平台账号由平台账号页维护</Tag>:<Space><Button size="small" onClick={()=>{setRecovery(m);recoveryForm.resetFields();recoveryForm.setFieldsValue({reason:'',display_name:m.display_name,member_active:m.member_active,is_tenant_admin:m.is_tenant_admin,send_reset:false})}}>特殊维护</Button><Popconfirm title="撤销本企业成员及岗位授权？其他企业身份保留。" onConfirm={async()=>{await http.delete(`/platform/members/${m.id}`);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);await reload()}}><Button danger size="small">撤销隶属</Button></Popconfirm></Space>}]}/>
    {!members.length && <Space><Input placeholder="负责人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/><Button loading={busy} disabled={!email} onClick={async()=>{setBusy(true);try{await http.post(`/platform/tenants/${selected}/owner-invite`,{email});message.success('邀请已排队，负责人验证后才生效');setEmail('')}finally{setBusy(false)}}}>邀请企业负责人</Button></Space>}
   </>}
-  <Modal title={recovery?`特殊账号维护：${recovery.username} · ${tenants.find(t=>t.id===selected)?.name||''}`:''} open={!!recovery} onCancel={()=>setRecovery(null)} onOk={async()=>{const v=await recoveryForm.validateFields();await http.post(`/platform/users/${recovery!.user_id}/recovery`,{...v,tenant_id:selected});setRecovery(null);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);message.success('已记录原因并撤销旧会话；本人可查收安全通知')}}>
+  <Modal title={recovery?`特殊账号维护：${recovery.username} · ${tenants.find(t=>t.id===selected)?.name||''}`:''} open={!!recovery} onCancel={()=>setRecovery(null)} onOk={async()=>{const v=await recoveryForm.validateFields();await http.post(`/platform/users/${recovery!.user_id}/recovery`,{...v,global_active:v.global_active===''?undefined:v.global_active==='enable'?true:v.global_active==='disable'?false:undefined,tenant_id:selected});setRecovery(null);setMembers((await http.get(`/platform/tenants/${selected}/members`)).data);message.success('已记录原因并撤销旧会话；本人可查收安全通知')}}>
    <Form form={recoveryForm} layout="vertical"><Alert type="warning" showIcon message="仅用于异常恢复；不接管企业账务或代设密码" description="目标必须是本企业既有成员。姓名、成员启停和管理员标志只影响本企业；重设链接只发本人已验证邮箱。"/>
     <Form.Item name="reason" label="异常原因与授权依据（进入平台审计）" rules={[{required:true,min:15}]}><Input.TextArea rows={3}/></Form.Item>
     <Form.Item name="display_name" label="本企业显示姓名"><Input maxLength={60}/></Form.Item>
     <Form.Item name="member_active" label="本企业成员启用" valuePropName="checked"><Switch/></Form.Item>
     <Form.Item name="is_tenant_admin" label="本企业管理员" valuePropName="checked"><Switch/></Form.Item>
+    <Alert type="warning" message={`当前全局账号：${recovery?.global_active?'启用':'停用'}；本企业成员：${recovery?.member_active?'启用':'停用'}`} description={`全局启停影响所有关联企业：${recovery?.affected_tenants.join('、')||'无'}。本次任何特殊维护均撤销此账号所有旧会话。`}/>
+    <Form.Item name="global_active" label="特殊全局账号操作" initialValue=""><Select options={[{value:'',label:'不改变全局账号状态'},{value:'enable',label:'恢复全局账号'},{value:'disable',label:'停用全局账号（影响所有关联企业）'}]}/></Form.Item>
+    <Form.Item noStyle shouldUpdate={(a,b)=>a.global_active!==b.global_active}>{({getFieldValue})=>getFieldValue('global_active')?<Form.Item name="acknowledge_all_tenants" label="我已核对上方所有关联企业并获授权" valuePropName="checked" rules={[{validator:(_,v)=>v?Promise.resolve():Promise.reject(new Error('全局操作须确认全部企业影响'))}]}><Switch/></Form.Item>:null}</Form.Item>
     <Form.Item name="send_reset" label="向本人验证邮箱发送密码重设链接" valuePropName="checked"><Switch/></Form.Item>
    </Form>
   </Modal>

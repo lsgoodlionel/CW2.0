@@ -81,11 +81,13 @@ def _tenant_out(db: Session, t: models.Tenant) -> dict:
     }
 
 
-def _member_out(m: models.TenantMembership, u: models.User) -> dict:
+def _member_out(m: models.TenantMembership, u: models.User, db: Session) -> dict:
     return {
         "id": m.id, "user_id": u.id, "username": u.username,
         "display_name": m.display_name if m.display_name is not None else u.display_name, "is_tenant_admin": m.is_tenant_admin,
         "is_active":m.is_active and u.is_active,
+        "member_active": m.is_active, "global_active": u.is_active,
+        "affected_tenants": list(db.scalars(select(models.Tenant.name).join(models.TenantMembership, models.TenantMembership.tenant_id==models.Tenant.id).where(models.TenantMembership.user_id==u.id).order_by(models.Tenant.id))),
         "is_platform_operator": is_saas() and u.is_super_admin,
     }
 
@@ -222,7 +224,7 @@ def list_members(tenant_id: int, db: Session = Depends(get_db),
         .where(models.TenantMembership.tenant_id == tenant_id)
         .order_by(models.TenantMembership.id)
     ).all()
-    return [_member_out(m, u) for m, u in rows]
+    return [_member_out(m, u, db) for m, u in rows]
 
 
 @router.post("/tenants/{tenant_id}/members", response_model=TenantMemberOut, status_code=201)
@@ -259,7 +261,7 @@ def add_member(tenant_id: int, payload: MemberAddIn, db: Session = Depends(get_d
     db.add(m)
     db.commit()
     db.refresh(m)
-    return _member_out(m, user)
+    return _member_out(m, user, db)
 
 
 @router.put("/members/{membership_id}", response_model=TenantMemberOut)
@@ -274,7 +276,7 @@ def update_member(membership_id: int, payload: MemberUpdateIn, db: Session = Dep
     db.commit()
     db.refresh(m)
     user = db.get(models.User, m.user_id)
-    return _member_out(m, user)
+    return _member_out(m, user, db)
 
 
 @router.delete("/members/{membership_id}", status_code=204)

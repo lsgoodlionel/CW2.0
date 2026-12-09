@@ -123,6 +123,9 @@ class TenantMemberOut(BaseModel):
     is_tenant_admin: bool
     is_active:bool=True
     is_platform_operator:bool=False
+    member_active:bool
+    global_active:bool
+    affected_tenants:list[str]
 
 
 class PlatformUserOut(BaseModel):

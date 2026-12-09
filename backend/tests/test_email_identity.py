@@ -267,3 +267,23 @@ def test_historical_platform_membership_is_marked_without_enterprise_access(conf
   recover(operator.id,RecoveryIn(tenant_id=t.id,reason='历史平台关联只能标识并不得获得企业业务权限',member_active=True),db,operator)
  assert exc.value.status_code==404
  assert db.get(models.TenantMembership,relation.id) is not None
+
+def test_platform_can_restore_global_account_without_changing_member_state(configured):
+ from app.routers.platform import list_members
+ from app.platform_account_recovery import recover,RecoveryIn
+ db,t,operator,_,_,_=configured
+ user=models.User(username='globally-disabled',password_hash='x',is_active=False)
+ db.add(user);db.flush()
+ member=models.TenantMembership(user_id=user.id,tenant_id=t.id,is_active=True)
+ db.add(member);db.commit()
+ row=next(r for r in list_members(t.id,db,operator) if r['user_id']==user.id)
+ assert row['member_active'] and not row['global_active'] and not row['is_active']
+ assert t.name in row['affected_tenants']
+ base=dict(tenant_id=t.id,reason='已核实全部企业授权，恢复被错误停用的全局账号',global_active=True)
+ with pytest.raises(HTTPException) as exc:recover(user.id,RecoveryIn(**base),db,operator)
+ assert exc.value.status_code==422
+ db.rollback()
+ recover(user.id,RecoveryIn(**base,acknowledge_all_tenants=True),db,operator)
+ assert user.is_active and member.is_active
+ row=next(r for r in list_members(t.id,db,operator) if r['user_id']==user.id)
+ assert row['is_active'] and row['member_active'] and row['global_active']

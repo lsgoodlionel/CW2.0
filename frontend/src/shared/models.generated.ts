@@ -2653,6 +2653,9 @@ export interface TenantMemberOut {
   is_tenant_admin: boolean
   is_active: boolean
   is_platform_operator: boolean
+  member_active: boolean
+  global_active: boolean
+  affected_tenants: string[]
 }
 
 /** 平台管理:租户条目(含订阅)。 */
