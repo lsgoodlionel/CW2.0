@@ -12,7 +12,7 @@
 
 微信、银行及其他支付的账户/官方接口信息可预设保存，尚未实现真实企业资金接口适配，保持不可启用；这与已实现的微信平台套餐支付是不同功能。支付宝账单获取只调用官方只读方法，不包含付款、退款或转账接口。原账单文件补充导入须由管理员下载核对哈希及来源后确认，明确标记人工核验，不冒充接口验签。
 
-备份格式 **v38** 增加四张租户交易表，保留原账单二进制、哈希、任务及凭证引用。租户恢复后重映射科目/凭证，连接与自动同步停用、旧复核清空，重新验证后启用；加密材料依赖原 `AUTH_SECRET`。存在交易接入记录的SaaS全平台应用ZIP不支持扁平化恢复，应采用PostgreSQL与附件一致性备份。生产升级首次仅建空表，不自动创建账户、同步真实流水或改旧账。
+备份格式 **v38** 增加四张租户交易表，保留原账单二进制、哈希、任务及凭证引用。租户恢复后重映射科目/凭证，连接与自动同步停用、旧复核清空，重新验证后启用；同原租户恢复的加密材料依赖原 `AUTH_SECRET`；迁入新租户或加密范围不一致时清空材料并要求重新上传。存在交易接入记录的SaaS全平台应用ZIP不支持扁平化恢复，应采用PostgreSQL与附件一致性备份。生产升级首次仅建空表，不自动创建账户、同步真实流水或改旧账。
 
 接口依据：[支付宝资金与交易账单区别](https://help.alipay.com/enterprise/knowledgeDetail.htm?knowledgeId=201603401890)、[官方账务查询模型](https://github.com/alipay/alipay-sdk-python-all/blob/master/alipay/aop/api/domain/AlipayDataBillAccountlogQueryModel.py)、[官方资金账单下载模型](https://github.com/alipay/alipay-sdk-python-all/blob/master/alipay/aop/api/domain/AlipayDataDataserviceBillDownloadurlQueryModel.py)。会计真实性及凭证审核原则在法规目录新增“企业支付资金流水、原账单及待复核凭证”算法说明；接口协议、去重键和调度频率是工程设计，不冒充法规条文。
 

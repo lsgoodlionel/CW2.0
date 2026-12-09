@@ -154,6 +154,9 @@ def test_backup_references_and_disabled_restore(connected):
     assert restored.id!=conn.id and not restored.enabled and not restored.auto_sync and not restored.verified_fingerprint
     assert new_row.voucher_id==old_voucher and not new_row.voucher_fingerprint
     assert cfg.unseal(restored)['private_key']
+    restored.secret_scope=t.id+1
+    with pytest.raises(HTTPException):cfg.unseal(restored)
+    db.rollback()
     with pytest.raises(ValueError):backup.prepare(db,{'version':37,'tenant_id':t.id},t.id)
 
 def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeypatch):
@@ -231,3 +234,14 @@ def test_multiple_funds_rows_bulk_generate_only_ready_and_remain_idempotent(conn
     assert db.query(models.Voucher).count()==2
     assert all(v.status=='draft' for v in db.scalars(select(models.Voucher)))
     svc.generate(db,[row.id for row in rows]);assert db.query(models.Voucher).count()==2
+
+def test_restore_cannot_proxy_decrypt_another_tenants_material(connected):
+    from app import transaction_backup as backup
+    db,t,_,_,conn=connected
+    saved=backup.export(db);saved['connections'][0]['secret_scope']=t.id+1
+    prepared=backup.prepare(db,{'tenant_id':t.id,'tenant_transactions':saved},t.id)
+    accounts={a.code:a for a in db.scalars(select(models.Account))}
+    backup.restore(db,prepared,t.id,{},accounts,{});db.commit()
+    restored=db.scalar(select(TransactionConnection))
+    assert restored.secret_scope==t.id and restored.encrypted_material=='' and cfg.unseal(restored)=={}
+    assert not restored.enabled and not restored.verified_fingerprint

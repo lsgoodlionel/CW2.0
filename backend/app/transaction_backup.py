@@ -64,6 +64,9 @@ def restore(db,value,scope,tenant_refs,accounts,vouchers):
                 row['settings_json']=settings
                 row['rules']=[{**r,'account_id':accounts[rule_codes.get(r['key'])].id if rule_codes.get(r['key']) in accounts else None} for r in row['rules']]
                 row['secret_scope']=row.get('secret_scope') or old_tid
+                if row['secret_scope']!=row['tenant_id']:
+                    # 业务备份可迁至新账套，但不得借恢复接口代解其他租户密文。
+                    row['encrypted_material']='';row['secret_scope']=row['tenant_id']
                 row.update(enabled=False,auto_sync=False,auto_draft=False,lease_until=None,verified_fingerprint='',validation={'ok':False,'message':'恢复后须重新核账户、科目与权限并验证接口；原始账单保留'})
             else:
                 conn=refs['connections'].get(row['connection_id'])

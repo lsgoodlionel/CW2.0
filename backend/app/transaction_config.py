@@ -22,6 +22,8 @@ def vault(tid):
 
 def seal(tid,material):return vault(tid).encrypt(json.dumps(material,ensure_ascii=False).encode()).decode()
 def unseal(conn):
+    if conn.secret_scope is not None and conn.secret_scope!=conn.tenant_id:
+        raise HTTPException(409,'交易材料属于另一租户的加密范围，请在当前企业重新上传；禁止跨企业解密复用')
     try:return json.loads(vault(conn.secret_scope or conn.tenant_id).decrypt(conn.encrypted_material.encode())) if conn.encrypted_material else {}
     except (InvalidToken,ValueError,TypeError):raise HTTPException(409,'交易接入材料无法解密，请恢复原AUTH_SECRET或重新上传；连接保持停用') from None
 
