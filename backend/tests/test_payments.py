@@ -353,8 +353,10 @@ def test_full_zip_preserves_paid_payment_grant_and_wrong_secret_disables_config(
     payment_backup.restore(db,prepared);db.commit()
     assert all(not c.enabled for c in db.scalars(select(PaymentConfig)))
     old_count=db.query(PaymentConfig).count()
+    empty_recovery=cfg.save(db,'alipay',dict(enabled=False))
+    assert not empty_recovery['connection_test'] and not empty_recovery['validation']['ready']
     recovered=cfg.save(db,'alipay',dict(enabled=False),{'private_key':keys['material']['private_key']})
     assert not recovered['enabled'] and not recovered['validation']['ready']
     assert not recovered['connection_test'] and recovered['material_status']=={'private_key':True}
-    assert db.query(PaymentConfig).count()==old_count+1
+    assert db.query(PaymentConfig).count()==old_count+2
     assert db.query(SubscriptionGrant).count()==1 and db.get(PaymentOrder,o.order_no).state=='paid'

@@ -117,13 +117,14 @@ def public(config):
 
 def save(db,provider,values,material_updates=None):
     previous=get_current(db,provider)
+    readable=True
     try:original=crypto.unseal(previous.encrypted_material) if previous else {}
     except Exception as exc:
         from fastapi import HTTPException
         if not isinstance(exc,HTTPException) or exc.status_code!=409:raise
         # 原AUTH_SECRET丢失时允许超管逐份重新上传到新停用版本；旧密文/订单版本仍保留。
         # 不把不可解密的材料当成已保存，更不能沿用旧连接测试或直接启用。
-        original={}
+        original={};readable=False
     material=dict(original)
     material.update(material_updates or {})
     kwargs={k:values.get(k,getattr(previous,k) if previous else default) for k,default in dict(environment='production',app_id='',merchant_id='',signing_mode='certificate' if provider=='alipay' else 'public_key',encryption_mode='AES' if provider=='alipay' else 'AESGCM',public_origin='',enabled=False).items()}
@@ -137,7 +138,7 @@ def save(db,provider,values,material_updates=None):
     config=PaymentConfig(provider=provider,**kwargs)
     result=validate(config,material)
     if config.enabled and not result['ready']:raise ValueError('校验未通过，不能启用收款；请先保存停用配置查看逐项结果')
-    same=previous and material==original and all(getattr(previous,k)==v for k,v in kwargs.items() if k!='enabled')
+    same=readable and previous and material==original and all(getattr(previous,k)==v for k,v in kwargs.items() if k!='enabled')
     config.connection_test=previous.connection_test if same else {}
     if config.enabled and not (config.connection_test or {}).get('ok'):raise ValueError('请先保存停用配置并通过官方网关连接校验，再启用收款')
     config.encrypted_material=crypto.seal(material);config.validation=result
