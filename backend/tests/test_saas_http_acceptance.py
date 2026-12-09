@@ -86,7 +86,8 @@ def test_platform_and_expiry_checked_through_actual_http(site):
     with sessions() as db:
         db.get(models.Tenant,2).status='expired';db.commit()
     assert client.get('/api/tax/filings',headers={'Authorization':'Bearer '+t2}).status_code==403
-    assert login(client,'syn-t2',2).status_code==403
+    renewed=login(client,'syn-t2',2)
+    assert renewed.status_code==200 and renewed.json()['user']['billing_only']
 
 
 def test_restart_preserves_membership_scope_and_default_tenant_subscription(site):
@@ -201,7 +202,7 @@ def test_platform_plan_backup_is_global_and_tenant_restore_cannot_write_it(site,
         set_current_tenant(None)
         archive=build_backup_zip(db)
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
-            payload=json.loads(z.read('data.json'));assert payload['version']==36
+            payload=json.loads(z.read('data.json'));assert payload['version']==37
             assert payload['platform_plans'][0]['code']=='synthetic'
             db.get(models.PlatformPlan,'synthetic').name='changed';db.commit()
             _restore(db,z,payload)

@@ -56,6 +56,7 @@ def _user_info(db: Session, user: models.User, tenant_id: int | None,
         "tenant_name": tenant.name if tenant else None,
         "is_tenant_admin": is_tenant_admin,
         "is_saas": is_saas(),
+        "billing_only": bool(is_saas() and not user.is_super_admin and is_tenant_admin and subscription.usable_reason(tenant)),
     }
 
 
@@ -64,7 +65,9 @@ def _issue(db: Session, user: models.User, tenant_id: int, is_tenant_admin: bool
     # SaaS 订阅管控:非超管登录到期/停用租户直接拒绝(超管豁免,可进后台处理)
     if is_saas() and not user.is_super_admin:
         reason = subscription.usable_reason(db.get(models.Tenant, tenant_id))
-        if reason is not None:
+        tenant=db.get(models.Tenant,tenant_id)
+        renewal_only=bool(is_tenant_admin and tenant and tenant.is_active and tenant.status!='suspended')
+        if reason is not None and not renewal_only:
             raise HTTPException(status_code=403, detail=reason)
     set_current_tenant(tenant_id)        # 使 user.roles/权限按该租户过滤
     db.refresh(user)                     # 重新加载 roles(应用租户过滤)
@@ -262,7 +265,8 @@ def available_tenants(request: Request, db: Session = Depends(get_db)):
     else:
         rows = _memberships(db, user)
     return [{"id": t.id, "name": t.name, "is_tenant_admin": admin,
-             "unavailable_reason": None if user.is_super_admin else subscription.usable_reason(t)}
+             "unavailable_reason": None if user.is_super_admin else subscription.usable_reason(t),
+             "renewal_available":bool(admin and t.is_active and t.status!='suspended')}
             for t, admin in rows]
 
 

@@ -1,0 +1,170 @@
+"""套餐订单及一次性权益发放；金额以分持久化，客户端不决定价格或配额。"""
+import calendar
+import hashlib
+import uuid
+import json
+from datetime import date,datetime,timedelta,timezone
+from decimal import Decimal,InvalidOperation
+from sqlalchemy import select
+from fastapi import HTTPException
+from . import models,subscription,payment_crypto as crypto,payment_config as configs,payment_providers as gateways
+from .payment_models import PaymentOrder,PaymentConfig,PaymentEvent,SubscriptionGrant
+
+def now():return datetime.now(timezone.utc).replace(tzinfo=None)
+def today():return (now()+timedelta(hours=8)).date()
+def snapshot(tenant):return {k:getattr(tenant,k) for k in ('plan','status','expires_at','max_users','is_active')}
+def lock(db):
+    if db.get_bind().dialect.name=='sqlite':
+        c=db.connection()
+        if not c.connection.driver_connection.in_transaction:c.exec_driver_sql('BEGIN IMMEDIATE')
+
+def current_config(db,provider,enabled=True):
+    config=configs.get_current(db,provider)
+    if config is None:raise HTTPException(409,'该支付通道尚未配置')
+    material=crypto.unseal(config.encrypted_material)
+    if not configs.validate(config,material)['ready'] or enabled and not config.enabled:
+        raise HTTPException(409,'支付通道未启用或校验未通过，请联系平台管理员')
+    return config,material
+
+def effective_config(db,order):
+    saved=db.get(PaymentConfig,order.config_id)
+    if saved is None:raise HTTPException(409,'订单关联支付配置缺失')
+    latest=configs.get_current(db,order.provider)
+    # 同主体/环境的新证书或私钥版本可以接续旧订单；不能把旧订单转给其他收款主体。
+    if latest and (latest.app_id,latest.merchant_id,latest.environment)==(saved.app_id,saved.merchant_id,saved.environment):
+        material=crypto.unseal(latest.encrypted_material)
+        if configs.validate(latest,material)['ready']:return latest,material
+    material=crypto.unseal(saved.encrypted_material)
+    if not configs.validate(saved,material)['ready']:raise HTTPException(409,'订单支付证书已失效，请补充同主体的新版本后核对')
+    return saved,material
+
+def quote(db,tenant,plan_code):
+    from .routers.platform import plan_catalog
+    plan=next((p for p in plan_catalog(db) if p['code']==plan_code and p['is_active']),None)
+    if not plan or plan['billing_cycle'] not in {'month','year'}:raise HTTPException(409,'仅启用且有月/年计费周期的套餐可在线购买')
+    amount=Decimal(str(plan['price']))*100
+    if not amount.is_finite() or amount!=amount.to_integral_value() or not 1<=amount<=100000000:
+        raise HTTPException(409,'在线支付套餐价格须为0.01至100万元；免费或人工报价套餐不进入收银台')
+    if plan['max_users'] and plan['max_users']<subscription.user_count(db,tenant.id):raise HTTPException(409,'所选套餐人数上限低于现有成员数，请先调整成员或选择更高套餐')
+    if not tenant.is_active or tenant.status=='suspended':raise HTTPException(409,'租户已停用，付款不会自动解除停用，请联系平台管理员')
+    replace=tenant.plan!='trial' and (not tenant.expires_at or tenant.expires_at>=today().isoformat()) and (tenant.plan!=plan_code or not tenant.expires_at)
+    token=hashlib.sha256(json.dumps({'tenant_id':tenant.id,'subscription':snapshot(tenant),'plan':plan['code'],'name':plan['name'],'amount':int(amount),'max_users':plan['max_users'],'cycle':plan['billing_cycle']},sort_keys=True).encode()).hexdigest()
+    return dict(quote_token=token,plan={**{k:plan[k] for k in ('code','name','max_users','billing_cycle')},'price':format(Decimal(str(plan['price'])),'.2f')},amount_fen=int(amount),currency='CNY',
+        current=snapshot(tenant),requires_replace_confirmation=replace,
+        policy='同套餐有效期续费顺延；到期/试用从付款日开始。变更套餐或把人工不限期改为付费周期：立即替换，从付款日计新周期，不折算旧剩余时长、不自动退款，须明确确认。')
+
+def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replace,quote_token=None):
+    lock(db)
+    tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==tenant.id).with_for_update().execution_options(populate_existing=True))
+    existing=db.scalar(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.idempotency_key==idempotency_key))
+    if existing:
+        if existing.provider!=provider or existing.plan_code!=plan_code:raise HTTPException(409,'重复请求标识已用于其他支付订单')
+        return existing
+    config,_=current_config(db,provider)
+    q=quote(db,tenant,plan_code)
+    if quote_token is not None and quote_token!=q['quote_token']:raise HTTPException(409,'报价或当前订阅已变化，请刷新报价并重新确认；未创建付款订单')
+    if q['requires_replace_confirmation'] and not accept_replace:raise HTTPException(409,'请先确认替换旧套餐服务期的规则，再创建支付订单')
+    if db.scalar(select(PaymentOrder.order_no).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.state=='pending',PaymentOrder.expires_at>now())):
+        raise HTTPException(409,'已有待支付订单，请先继续支付或等待其到期后再购买，避免重复付款')
+    order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
+        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
+        tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key)
+    db.add(order);db.commit();return order
+
+def order_out(order):
+    return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now())}
+
+def checkout(db,order):
+    if order.state!='pending' or order.expires_at<=now():raise HTTPException(409,'订单已处理或收银台已过期，请核对订单状态后创建新订单')
+    tenant=db.get(models.Tenant,order.tenant_id)
+    if not tenant or not tenant.is_active or tenant.status=='suspended':raise HTTPException(409,'租户已停用，不再发起付款，请联系平台管理员')
+    config,material=effective_config(db,order)
+    current=configs.get_current(db,order.provider)
+    if not current or not current.enabled:raise HTTPException(409,'支付通道已停用，不再打开新收银台；已付款结果仍可核验')
+    if (current.app_id,current.merchant_id,current.environment)!=(config.app_id,config.merchant_id,config.environment):raise HTTPException(409,'收款主体或环境已变更，本订单只可核对已发生的付款，不再打开收银台')
+    if order.checkout_data:return {**order.checkout_data,'environment':config.environment}
+    result=gateways.checkout(config,material,order)
+    order.checkout_data=result;db.commit()
+    return {**result,'environment':config.environment}
+
+def extend(start,months):
+    m=start.month-1+months;y=start.year+m//12;m=m%12+1
+    return date(y,m,min(start.day,calendar.monthrange(y,m)[1]))-timedelta(days=1)
+
+def apply_entitlement(db,order):
+    if db.get(SubscriptionGrant,order.order_no):return
+    tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==order.tenant_id).with_for_update().execution_options(populate_existing=True))
+    config=db.get(PaymentConfig,order.config_id)
+    if config.environment=='sandbox':order.fulfillment='sandbox_verified';order.issue='沙箱支付已核验，不改变正式租户权益';return
+    p=order.plan_snapshot;before=snapshot(tenant)
+    issue=''
+    if not order.paid_at:issue='支付时间缺失，须核对网关原始记录后再维护服务期'
+    elif not tenant.is_active or tenant.status=='suspended':issue='租户已停用，已收款但不自动解除停用'
+    elif p['max_users'] and p['max_users']<subscription.user_count(db,tenant.id):issue='现有成员数超过订单套餐配额'
+    elif tenant.plan!=order.tenant_snapshot['plan']:issue='下单后租户套餐已变更，请核验并人工处理本次权益'
+    elif p['replace_confirmed'] and before!=order.tenant_snapshot:issue='已确认替换的原订阅发生变化，请重新核验，未覆盖新设置'
+    elif tenant.plan!='trial' and not tenant.expires_at and not p['replace_confirmed']:issue='当前为人工不限期订阅，未确认替换服务期'
+    if issue:order.fulfillment='needs_review';order.issue=issue;return
+    start=(order.paid_at+timedelta(hours=8)).date()
+    if tenant.plan==order.plan_code and tenant.expires_at and tenant.expires_at>=start.isoformat() and not p['replace_confirmed']:
+        start=date.fromisoformat(tenant.expires_at)+timedelta(days=1)
+    tenant.plan=order.plan_code;tenant.status='active';tenant.expires_at=extend(start,p['months']).isoformat();tenant.max_users=p['max_users']
+    db.add(SubscriptionGrant(order_no=order.order_no,before=before,after=snapshot(tenant)))
+    order.fulfillment='applied';order.issue=''
+    db.add(models.OperationLog(tenant_id=tenant.id,action_type='user',action='套餐支付权益生效',method='POST',path='/api/payments',
+        summary=order.order_no+'；已验签收款，按下单快照一次性更新套餐及期限',status_code=200))
+
+def accept(db,order,data,source,raw_digest):
+    """仅调用方验签后使用；回调与主动查单汇入同一持久化状态机。"""
+    lock(db)
+    order=db.scalar(select(PaymentOrder).where(PaymentOrder.order_no==order.order_no).with_for_update().execution_options(populate_existing=True))
+    config=db.get(PaymentConfig,order.config_id)
+    if data.get('out_trade_no')!=order.order_no:raise gateways.PaymentError('商户订单号不一致')
+    if order.provider=='alipay':
+        if source=='notify' and (data.get('app_id')!=config.app_id or data.get('seller_id')!=config.merchant_id):raise gateways.PaymentError('通知应用或收款方不匹配')
+        if data.get('seller_id') and data['seller_id']!=config.merchant_id:raise gateways.PaymentError('收款方不匹配')
+        status=data.get('trade_status','')
+        if status not in {'TRADE_SUCCESS','TRADE_FINISHED','TRADE_CLOSED'}:return order
+        try:money=Decimal(str(data['total_amount']))*100
+        except (KeyError,InvalidOperation):raise gateways.PaymentError('通知缺少有效订单金额') from None
+        trade=data.get('trade_no','');paid=status in {'TRADE_SUCCESS','TRADE_FINISHED'}
+    else:
+        if data.get('appid')!=config.app_id or data.get('mchid')!=config.merchant_id:raise gateways.PaymentError('微信应用或收款商户不匹配')
+        status=data.get('trade_state','')
+        if status not in {'SUCCESS','CLOSED','REVOKED','REFUND'}:return order
+        a=data.get('amount',{})
+        if a.get('currency')!='CNY' or type(a.get('total')) is not int:raise gateways.PaymentError('微信金额或币种无效')
+        money=Decimal(a['total']);trade=data.get('transaction_id','');paid=status=='SUCCESS'
+    if not money.is_finite() or money!=order.amount_fen or not isinstance(trade,str) or not trade or len(trade)>100:raise gateways.PaymentError('支付金额、币种或交易编号与订单不一致')
+    digest=hashlib.sha256(raw_digest.encode()).hexdigest()
+    if not db.scalar(select(PaymentEvent.id).where(PaymentEvent.order_no==order.order_no,PaymentEvent.digest==digest)):
+        db.add(PaymentEvent(order_no=order.order_no,source=source,digest=digest,result=status))
+    if paid:
+        if order.provider_trade_no and order.provider_trade_no!=trade:raise gateways.PaymentError('已记录的交易编号发生冲突')
+        order.provider_trade_no=trade
+        if order.state!='paid':
+            raw_time=data.get('gmt_payment') or data.get('send_pay_date') if order.provider=='alipay' else data.get('success_time')
+            try:
+                moment=datetime.fromisoformat(raw_time.replace('Z','+00:00'))
+                if moment.tzinfo is None:moment=moment.replace(tzinfo=timezone(timedelta(hours=8)))
+                moment=moment.astimezone(timezone.utc).replace(tzinfo=None)
+                if moment>now()+timedelta(minutes=5) or moment<order.created_at-timedelta(minutes=5):raise ValueError()
+                order.paid_at=moment
+            except (ValueError,TypeError,AttributeError):order.paid_at=None
+            order.state='paid';apply_entitlement(db,order)
+    elif order.state=='paid':order.issue='网关显示交易关闭或退款，请人工核对退款及服务权益';order.fulfillment='needs_review'
+    else:order.state='closed';order.issue='网关确认交易已关闭'
+    db.commit();return order
+
+def refresh(db,order):
+    if order.last_query_at and (now()-order.last_query_at).total_seconds()<5:return order
+    config,material=effective_config(db,order)
+    result=gateways.query(config,material,order.order_no)
+    order.last_query_at=now()
+    if config.provider=='alipay' and result.get('code')!='10000':
+        if result.get('sub_code')!='ACQ.TRADE_NOT_EXIST':raise gateways.PaymentError('支付宝查询未成功，请核对产品权限及通道配置')
+        db.commit();return order
+    if config.provider=='wechat' and result.get('code'):
+        if result['code']!='ORDER_NOT_EXIST':raise gateways.PaymentError('微信查询未成功，请核对产品权限及通道配置')
+        db.commit();return order
+    return accept(db,order,result,'query',str(result))

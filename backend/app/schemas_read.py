@@ -86,6 +86,7 @@ class AuthUserOut(BaseModel):
     is_tenant_admin: bool = False
     #: 是否多租户 SaaS 部署(前端据此显隐平台管理界面;私有化为 false)
     is_saas: bool = False
+    billing_only: bool = False
 
 
 class TenantBriefOut(BaseModel):

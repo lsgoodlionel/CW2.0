@@ -65,7 +65,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         }
       ],
@@ -465,17 +465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 90,
+          "line": 105,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 125,
+          "line": 140,
           "kind": "history"
         },
         {
@@ -500,32 +500,32 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
@@ -628,7 +628,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 544,
+          "line": 556,
           "kind": "history"
         }
       ],
@@ -670,7 +670,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -717,7 +717,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 580,
+          "line": 592,
           "kind": "history"
         }
       ],
@@ -765,7 +765,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 546,
+          "line": 558,
           "kind": "history"
         }
       ],
@@ -893,12 +893,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 572,
+          "line": 584,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 652,
+          "line": 664,
           "kind": "history"
         }
       ],
@@ -939,12 +939,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 90,
+          "line": 105,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -964,22 +964,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
@@ -1035,7 +1035,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 618,
+          "line": 630,
           "kind": "history"
         }
       ],
@@ -1081,7 +1081,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 230,
+          "line": 242,
           "kind": "history"
         }
       ],
@@ -1127,7 +1127,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 621,
+          "line": 633,
           "kind": "history"
         }
       ],
@@ -1168,7 +1168,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         }
       ],
@@ -1256,7 +1256,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 538,
+          "line": 550,
           "kind": "history"
         }
       ],
@@ -1302,7 +1302,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 230,
+          "line": 242,
           "kind": "history"
         }
       ],
@@ -1354,7 +1354,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 622,
+          "line": 634,
           "kind": "history"
         }
       ],
@@ -1436,7 +1436,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 522,
+          "line": 534,
           "kind": "history"
         }
       ],
@@ -1477,7 +1477,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 61,
+          "line": 76,
           "kind": "history"
         },
         {
@@ -1487,12 +1487,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         }
       ],
@@ -1533,7 +1533,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 538,
+          "line": 550,
           "kind": "history"
         }
       ],
@@ -1579,7 +1579,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 338,
+          "line": 350,
           "kind": "history"
         }
       ],
@@ -1661,7 +1661,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 125,
+          "line": 140,
           "kind": "history"
         },
         {
@@ -1671,12 +1671,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
@@ -1845,7 +1845,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 544,
+          "line": 556,
           "kind": "history"
         }
       ],
@@ -1892,12 +1892,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 523,
+          "line": 535,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 572,
+          "line": 584,
           "kind": "history"
         }
       ],
@@ -1950,7 +1950,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 620,
+          "line": 632,
           "kind": "history"
         }
       ],
@@ -2067,7 +2067,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 125,
+          "line": 140,
           "kind": "history"
         },
         {
@@ -2077,12 +2077,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 158,
+          "line": 170,
           "kind": "history"
         },
         {
@@ -2128,7 +2128,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 338,
+          "line": 350,
           "kind": "history"
         }
       ],
@@ -2169,7 +2169,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         }
       ],
@@ -2210,7 +2210,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 252,
+          "line": 264,
           "kind": "history"
         }
       ],
@@ -2251,12 +2251,12 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 451,
+          "line": 463,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 479,
+          "line": 491,
           "kind": "history"
         }
       ],
@@ -2818,7 +2818,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 90,
+          "line": 105,
           "kind": "history"
         },
         {
@@ -2858,12 +2858,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
@@ -3059,12 +3059,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 351,
+          "line": 363,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 714,
+          "line": 726,
           "kind": "history"
         },
         {
@@ -3115,7 +3115,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 635,
+          "line": 647,
           "kind": "history"
         }
       ],
@@ -3239,7 +3239,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 479,
+          "line": 491,
           "kind": "history"
         }
       ],
@@ -3280,7 +3280,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -3290,12 +3290,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
@@ -3382,7 +3382,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 523,
+          "line": 535,
           "kind": "history"
         }
       ],
@@ -3423,7 +3423,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 522,
+          "line": 534,
           "kind": "history"
         }
       ],
@@ -3465,17 +3465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 74,
+          "line": 89,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 107,
+          "line": 119,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 107,
+          "line": 119,
           "kind": "history"
         }
       ],
@@ -3516,7 +3516,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 264,
+          "line": 276,
           "kind": "history"
         }
       ],
@@ -3562,7 +3562,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 580,
+          "line": 592,
           "kind": "history"
         }
       ],
@@ -3692,7 +3692,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 61,
+          "line": 76,
           "kind": "history"
         },
         {
@@ -3702,12 +3702,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         }
       ],
@@ -3895,7 +3895,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         }
       ],
@@ -3976,12 +3976,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 351,
+          "line": 363,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 714,
+          "line": 726,
           "kind": "history"
         },
         {
@@ -4109,7 +4109,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 61,
+          "line": 76,
           "kind": "history"
         },
         {
@@ -4119,12 +4119,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 94,
+          "line": 106,
           "kind": "history"
         }
       ],
@@ -4165,7 +4165,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 390,
+          "line": 402,
           "kind": "history"
         }
       ],
@@ -4206,7 +4206,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -4336,7 +4336,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 451,
+          "line": 463,
           "kind": "history"
         }
       ],
@@ -4377,7 +4377,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 190,
+          "line": 202,
           "kind": "history"
         }
       ],
@@ -4418,7 +4418,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -4428,12 +4428,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
@@ -4485,12 +4485,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 90,
+          "line": 105,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -4505,22 +4505,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
@@ -4746,7 +4746,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 572,
+          "line": 584,
           "kind": "history"
         }
       ],
@@ -4929,7 +4929,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 619,
+          "line": 631,
           "kind": "history"
         }
       ],
@@ -5058,7 +5058,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         }
       ],
@@ -5145,7 +5145,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 652,
+          "line": 664,
           "kind": "history"
         }
       ],
@@ -5186,7 +5186,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 544,
+          "line": 556,
           "kind": "history"
         }
       ],
@@ -5237,12 +5237,12 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 338,
+          "line": 350,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 572,
+          "line": 584,
           "kind": "history"
         },
         {
@@ -5294,7 +5294,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 564,
+          "line": 576,
           "kind": "history"
         }
       ],
@@ -5341,7 +5341,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 264,
+          "line": 276,
           "kind": "history"
         }
       ],
@@ -5475,7 +5475,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 90,
+          "line": 105,
           "kind": "history"
         },
         {
@@ -5495,12 +5495,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 123,
+          "line": 135,
           "kind": "history"
         },
         {
@@ -5548,7 +5548,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 623,
+          "line": 635,
           "kind": "history"
         }
       ],
@@ -5589,7 +5589,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 982,
+          "line": 997,
           "kind": "history"
         },
         {
@@ -5599,7 +5599,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 522,
+          "line": 534,
           "kind": "history"
         }
       ],
@@ -5693,7 +5693,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 108,
+          "line": 123,
           "kind": "history"
         },
         {
@@ -5708,12 +5708,12 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 141,
+          "line": 153,
           "kind": "history"
         },
         {
@@ -6198,7 +6198,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 635,
+          "line": 647,
           "kind": "history"
         }
       ],
@@ -6286,7 +6286,7 @@
       "locations": [
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 252,
+          "line": 264,
           "kind": "history"
         }
       ],
@@ -6379,7 +6379,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -6424,7 +6424,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -6463,7 +6463,7 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -6513,22 +6513,22 @@
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 338,
+          "line": 350,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 390,
+          "line": 402,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 584,
+          "line": 596,
           "kind": "history"
         }
       ],
@@ -6587,22 +6587,22 @@
         },
         {
           "path": "docs/CW2-MULTI-AGENT-PLAN.md",
-          "line": 351,
+          "line": 363,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 230,
+          "line": 242,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 340,
+          "line": 352,
           "kind": "history"
         },
         {
           "path": "docs/CW2-UPGRADE-PLAN.md",
-          "line": 714,
+          "line": 726,
           "kind": "history"
         },
         {

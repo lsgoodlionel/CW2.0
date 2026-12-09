@@ -6,6 +6,8 @@ import {
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http } from '../api'
+import PlatformPayments from './PlatformPayments'
+import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
 interface PlatformTenant {
@@ -86,7 +88,9 @@ interface MemberFormValues {
 
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
-  const [activeTab, setActiveTab] = useState('tenants')
+  const [query,setQuery]=useSearchParams()
+  const activeTab=['tenants','members','super-admins','plans','payments'].includes(query.get('tab') || '') ? query.get('tab')! : 'tenants'
+  const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>([])
   const load = useCallback(async () => {
@@ -99,7 +103,7 @@ export default function PlatformAdmin() {
   const manageMembers = useCallback((tenantId: number) => {
     setFocusTenantId(tenantId)
     setActiveTab('members')
-  }, [])
+  }, [setActiveTab])
 
   return (
     <Card>
@@ -108,7 +112,7 @@ export default function PlatformAdmin() {
         <p>平台超级管理员：全局账号身份，管理全部租户、套餐和超管授权；可显式切换至任意租户处理业务，业务列表不混合多个租户。</p>
         <p>租户管理员：成员关系上的身份，仅在该租户全权；无权进入平台或授予平台超管。普通成员：由该租户“用户与权限”配置岗位角色。</p>
         <p>一个账号可关联多个租户，在每个租户可有不同身份和角色；身份随租户切换重新计算。平台超管无需隶属租户即可管理平台，参与企业任职时可另加成员关系。</p>
-        <p>开通顺序：新建租户 → 创建或关联管理员 → 设置套餐与订阅 → 管理员填写企业信息、配置成员岗位。费用为人工维护参考，不自动扣款或开票。</p>
+        <p>开通顺序：新建租户 → 创建或关联管理员 → 设置套餐与支付通道 → 租户管理员在“套餐与支付”购买/续费。仅已启用、有月/年周期及正数价格的套餐可在线付款；不开通自动续扣，不自动开票。</p>
       </> }]} />
       <Tabs
         activeKey={activeTab}
@@ -118,6 +122,7 @@ export default function PlatformAdmin() {
           { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
           { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
           { key: 'plans', label: '套餐设置', children: <PlanTab plans={plans} reload={load} /> },
+          { key: 'payments', label: '支付管理', children: <PlatformPayments /> },
         ]}
       />
     </Card>
@@ -485,7 +490,7 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
     setEditing(value); form.resetFields(); form.setFieldsValue(value)
   }
   return <>
-    <Alert type="info" showIcon message="套餐是订阅参考目录；人数、停用及到期限制实际生效。价格仅作人工报价，不自动收款。修改目录不追溯改变已开通租户；在租户编辑中选择套餐并确认配额后生效。停用套餐阻止新选择，保留既有订阅。" style={{ marginBottom: 12 }} />
+    <Alert type="info" showIcon message="月/年周期且价格大于0的启用套餐可在线购买；人工约定或0元套餐不进入收银台。价格、人数、周期在下单时冻结，目录改价不追溯改旧订单/订阅。支付管理配置并启用通道后，租户管理员可在“套餐与支付”购买。停用套餐阻止新选择，保留既有订单与订阅。" style={{ marginBottom: 12 }} />
     <Button onClick={() => open()} style={{ marginBottom: 12 }}>新增套餐</Button>
     <Table rowKey="code" dataSource={plans} pagination={false} columns={[
       { title: '编码', dataIndex: 'code' }, { title: '名称', dataIndex: 'name' },

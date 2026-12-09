@@ -10,7 +10,7 @@ from tests.test_reporting_reference_backup import source,db,payload_from,packed
 @pytest.mark.parametrize('legacy',[False,True])
 def test_tax_item_restore_preserves_scope_or_defaults_legacy(source,legacy):
     source.add(models.TaxFiling(tax_type='stamp',tax_item='营业账簿',taxpayer_type='enterprise',period='2026',tax_amount='.14',paid_amount=0,status='pending',note='SYN'))
-    source.commit();payload=payload_from(source);assert payload['version']==36
+    source.commit();payload=payload_from(source);assert payload['version']==37
     assert payload['tax_filings'][0]['tax_item']=='营业账簿'
     if legacy:
         payload['version']=33

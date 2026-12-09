@@ -1,0 +1,55 @@
+import {useEffect,useRef,useState} from 'react'
+import {Alert,Button,Card,Checkbox,Descriptions,message,Modal,QRCode,Select,Space,Table,Tag,Typography} from 'antd'
+import {useSearchParams} from 'react-router-dom'
+import {http} from '../api'
+import {paymentStates,fulfillmentStates} from './PlatformPayments'
+
+export default function Subscription(){
+ const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
+ const retry=useRef(crypto.randomUUID()),[params]=useSearchParams()
+ async function load(){const r=await http.get('/billing');setData(r.data);return r.data}
+ useEffect(()=>{void load()},[])
+ useEffect(()=>{let ignore=false;setQuote(null);setReplace(false);retry.current=crypto.randomUUID();if(plan)http.post('/billing/quote',{plan_code:plan}).then(r=>{if(!ignore)setQuote(r.data)}).catch(()=>undefined);return()=>{ignore=true}},[plan])
+ useEffect(()=>{const number=params.get('order');if(number && /^CW[a-z0-9]{32}$/.test(number))http.post('/billing/orders/'+number+'/refresh',{}, {timeout:15000}).then(r=>{setSelected(r.data);void load()}).catch(()=>undefined)},[params])
+ useEffect(()=>{
+   if(!selected || selected.state!=='pending' || selected.checkout_expired)return
+   let active=true
+   const timer=setInterval(()=>{http.post('/billing/orders/'+selected.order_no+'/refresh',{}, {timeout:15000}).then(r=>{if(active){setSelected(r.data);if(r.data.state!=='pending' || r.data.checkout_expired){setCheckout(null);void load()}}}).catch(()=>undefined)},10000)
+   return()=>{active=false;clearInterval(timer)}
+ },[selected?.order_no,selected?.state,selected?.checkout_expired])
+ async function pay(order:any){setBusy(true);try{const r=await http.post('/billing/orders/'+order.order_no+'/checkout');setSelected(order);setCheckout(r.data)}finally{setBusy(false)}}
+ async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token});await load();await pay(r.data)}finally{setBusy(false)}}
+ return <Space direction="vertical" style={{width:'100%'}}>
+  <Alert type="info" showIcon message="当前租户的套餐与支付" description="仅本租户管理员可操作。价格、配额和周期由服务端核定，支付完成后由验签回调或主动查单确认；收银台返回页面、付款截图不能作为已到账依据。"/>
+  <Card title="当前订阅" extra={<Button onClick={()=>void load()}>刷新</Button>}><Descriptions column={2}>
+    <Descriptions.Item label="套餐">{data?.plans.find((p:any)=>p.code===data.current.plan)?.name || data?.current.plan}</Descriptions.Item>
+    <Descriptions.Item label="有效期至">{data?.current.expires_at || '人工不限期'}</Descriptions.Item>
+    <Descriptions.Item label="人数上限">{data?.current.max_users || '不限'}</Descriptions.Item>
+    <Descriptions.Item label="状态">{({trial:'试用',active:'有效',expired:'已到期',suspended:'已停用'} as any)[data?.current.status]}</Descriptions.Item>
+  </Descriptions></Card>
+  <Card title="购买或续费">
+   <Space direction="vertical" style={{width:'100%'}}>
+    <Select style={{width:350,maxWidth:'100%'}} placeholder="选择付费套餐" value={plan} onChange={setPlan} options={(data?.plans || []).filter((p:any)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0).map((p:any)=>({value:p.code,label:p.name+' · ¥'+p.price+'/'+(p.billing_cycle==='month'?'月':'年')}))}/>
+    <Select style={{width:350,maxWidth:'100%'}} placeholder="选择已开通支付方式" value={provider} onChange={v=>{setProvider(v);retry.current=crypto.randomUUID()}} options={(data?.channels || []).map((c:any)=>({value:c.provider,label:c.label+(c.environment==='sandbox'?'（沙箱，不改正式权益）':'')}))}/>
+    {!data?.channels.length && <Alert type="warning" message="尚无已启用且验证通过的支付通道，请联系平台管理员配置支付管理。"/>}
+    {quote && <><Descriptions column={1}><Descriptions.Item label="本次应付"><Typography.Text strong>¥{(quote.amount_fen/100).toFixed(2)}（人民币）</Typography.Text></Descriptions.Item><Descriptions.Item label="服务期规则">{quote.policy}</Descriptions.Item></Descriptions>
+     {quote.requires_replace_confirmation && <Alert type="warning" showIcon message="本次会替换现有套餐或人工不限期订阅" description={<Checkbox checked={replace} onChange={e=>setReplace(e.target.checked)}>我已核对旧有效期，确认本次从实际付款日起按新周期计费，不折算旧剩余时长，不自动退款。</Checkbox>}/>}</>}
+    <Button type="primary" loading={busy} disabled={!quote || !provider || quote.requires_replace_confirmation && !replace} onClick={()=>void create()}>创建订单并打开收银台</Button>
+   </Space>
+  </Card>
+  {selected?.state==='paid' && <Alert type={selected.fulfillment==='applied'?'success':'warning'} showIcon message={fulfillmentStates[selected.fulfillment]} description={<Space><span>{selected.issue || '付款已验签核对，套餐已按订单快照处理。'}</span>{selected.fulfillment==='applied' && <Button onClick={()=>window.location.assign('/')}>重新载入系统权益</Button>}</Space>}/>}
+  <Card title="本租户支付订单"><Table<any> rowKey="order_no" size="small" dataSource={data?.orders || []} pagination={{pageSize:10}} scroll={{x:800}} columns={[
+    {title:'订单号',dataIndex:'order_no'},{title:'套餐',render:(_,o)=>o.plan_snapshot.name},{title:'应付金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
+    {title:'支付状态',dataIndex:'state',render:(v,o)=>o.checkout_expired?'收银台已过期，到账待核':paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
+    {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
+  ]}/></Card>
+  <Modal title="套餐支付收银台" open={!!checkout} onCancel={()=>setCheckout(null)} footer={null}>
+    {checkout && <Space direction="vertical" style={{width:'100%'}}>
+      <Alert type={checkout.environment==='sandbox'?'warning':'info'} message={checkout.environment==='sandbox'?'当前为沙箱支付，不变更正式租户权益':'请核对支付宝/微信收银台显示的商户和金额后，由本人确认付款'}/>
+      <Typography.Text copyable>{selected?.order_no}</Typography.Text><Typography.Text strong>¥{((selected?.amount_fen || 0)/100).toFixed(2)}</Typography.Text>
+      {checkout.kind==='qrcode'?<QRCode value={checkout.url} size={220}/>:<Button type="primary" href={checkout.url} target="_blank" rel="noopener noreferrer">前往支付宝收银台</Button>}
+      <Typography.Paragraph type="secondary">页面每10秒主动核对。关闭页面不丢失订单；可从订单列表继续核对。请勿重复付款，网络中断不代表支付失败。</Typography.Paragraph>
+    </Space>}
+  </Modal>
+ </Space>
+}

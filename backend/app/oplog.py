@@ -241,8 +241,11 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
         summary, submitted = ("", None)
         before = None
         if rule is not None:
-            summary, submitted = await _parse_body(request, method)
-            before = _before_snapshot(method, path)
+            if path.startswith('/api/platform/payments'):
+                summary='支付配置/订单操作；敏感字段不采集'
+            else:
+                summary, submitted = await _parse_body(request, method)
+                before = _before_snapshot(method, path)
 
         start = time.perf_counter()
         response = await call_next(request)

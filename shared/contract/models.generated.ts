@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 287 个类型。
+ * 共 290 个类型。
  */
 /* eslint-disable */
 
@@ -219,6 +219,7 @@ export interface AuthUserOut {
   tenant_name: string | null
   is_tenant_admin: boolean
   is_saas: boolean
+  billing_only: boolean
 }
 
 export interface AuthorizationDecision {
@@ -1601,6 +1602,11 @@ export interface ManualReportIn {
   note?: string
 }
 
+export interface ManualResolution {
+  reason: string
+  expected_subscription: Record<string, unknown>
+}
+
 export interface ManualSelection {
   document_ids: number[]
   reason: string
@@ -1681,6 +1687,14 @@ export interface OpsSummaryOut {
   contracts_total: number
   tax_pending: number
   vouchers_total: number
+}
+
+export interface OrderIn {
+  plan_code: string
+  provider: 'alipay' | 'wechat'
+  idempotency_key: string
+  accept_replace_period?: boolean
+  quote_token: string
 }
 
 export interface OrgUnitCreate {
@@ -1960,6 +1974,10 @@ export interface ProposalSelection {
   confirmed_date?: string | null
   gross_expense_confirmed?: boolean
   business_context?: string
+}
+
+export interface QuoteIn {
+  plan_code: string
 }
 
 export interface RankItem {

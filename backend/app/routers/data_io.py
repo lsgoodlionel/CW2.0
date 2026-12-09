@@ -31,8 +31,9 @@ from ..intake_feedback import AccountSuggestionFeedback
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
+from .. import payment_models  # Register platform tables before isolated Base.metadata.create_all.
 
-EXPORT_VERSION = 36
+EXPORT_VERSION = 37
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -94,6 +95,7 @@ def build_backup_zip(db: Session) -> bytes:
     # 无上下文(命令行/平台全量)导出全部。Tenant/TenantMembership/User 非租户隔离表,直查全量后按作用域筛选。
     from ..tenant import get_current_tenant
     scope_tid = get_current_tenant()
+    from .. import payment_backup
     all_tenants = db.scalars(select(models.Tenant).order_by(models.Tenant.id)).all()
     tenants = [t for t in all_tenants if scope_tid is None or t.id == scope_tid]
     scope_tenant_ids = {t.id for t in tenants}
@@ -111,6 +113,7 @@ def build_backup_zip(db: Session) -> bytes:
 
     payload = {
         "version": EXPORT_VERSION,
+        "platform_payments": payment_backup.export(db) if scope_tid is None else None,
         "exported_at": datetime.now().isoformat(),
         "tenant_id": scope_tid,
         "tenant_name": scope_tenant_name,
@@ -611,6 +614,11 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     新账号一律非超管,成员关系只增不删,其他租户与平台账号不受影响。
     """
     scope_tid = _restore_scope(payload)
+    from ..config import is_saas
+    if scope_tid is None and is_saas() and isinstance(payload.get('platform_payments'),dict) and payload['platform_payments'].get('orders'):
+        raise ValueError('SaaS平台含支付台账的全量恢复须使用停机PostgreSQL一致性备份；账套内ZIP恢复不覆盖平台支付及订阅')
+    from .. import payment_backup
+    payment_rows=payment_backup.prepare_restore(db,payload,scope_tid)
     workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
     intake_files: list[tuple[dict, bytes]] = []
@@ -1488,6 +1496,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             manifest_json=entry["manifest_json"], stored_path=str(stored),
             sha256=entry["sha256"], size_bytes=len(content)))
 
+    payment_backup.restore(db,payment_rows)
     # 显式 id 插入 Tenant 后同步 Postgres 自增序列,避免后续新建租户主键冲突
     if scope_tid is None and db.get_bind().dialect.name == "postgresql":
         db.execute(text(

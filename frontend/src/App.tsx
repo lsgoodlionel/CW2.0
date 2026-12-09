@@ -33,6 +33,7 @@ import Tax from './pages/Tax'
 import About from './pages/About'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import Subscription from './pages/Subscription'
 import { http, getToken, clearToken, setToken, AuthUser, hasPerm } from './api'
 
 const { Sider, Header, Content } = Layout
@@ -69,6 +70,7 @@ const SYSTEM_PAGES: MenuItemDef[] = [
 ]
 
 const MENU: MenuItemDef[] = [
+  { key: '/subscription', icon: <CalculatorOutlined />, label: '套餐与支付', module: '', adminOnly: true, saasOnly: true },
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', module: '' },
   { key: '/intake', icon: <InboxOutlined />, label: '智能收集', module: 'voucher' },
   { key: '/vouchers', icon: <FileTextOutlined />, label: '记账凭证', module: 'voucher' },
@@ -90,7 +92,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [pwOpen, setPwOpen] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
-  const [tenantOptions, setTenantOptions] = useState<{id:number; name:string; is_tenant_admin:boolean; unavailable_reason:string | null}[]>([])
+  const [tenantOptions, setTenantOptions] = useState<{id:number; name:string; is_tenant_admin:boolean; unavailable_reason:string | null; renewal_available?:boolean}[]>([])
   const [targetTenant, setTargetTenant] = useState<number>()
   const [switching, setSwitching] = useState(false)
   useEffect(() => {
@@ -127,7 +129,7 @@ export default function App() {
   if (loading) return <Spin style={{ display: 'block', marginTop: '20vh' }} size="large" />
 
   if (location.pathname === '/login' || location.pathname === '/register' || !user) {
-    const enterSystem = (u: AuthUser) => { setUser(u); navigate('/') }
+    const enterSystem = (u: AuthUser) => { setUser(u); navigate(u.billing_only?'/subscription':'/') }
     return (
       <Routes>
         <Route path="/register" element={<Register onSuccess={enterSystem} onBackToLogin={() => navigate('/login')} />} />
@@ -137,6 +139,7 @@ export default function App() {
   }
 
   const canSeePage = (m: MenuItemDef) => {
+    if(user.billing_only)return m.key==='/subscription'
     // 仅 SaaS 项:私有化部署隐藏(如平台管理)
     if (m.saasOnly && !user.is_saas) return false
     // 仅超管项:非超管隐藏(如平台管理、运行诊断)
@@ -201,7 +204,7 @@ export default function App() {
             onChange={(key) => navigate(key)}
             items={(activeGroup === '/approval-management' ? visibleApproval : visibleSystem)
               .map(({ key, label }) => ({ key, label }))} />}
-          <Routes>
+          {user.billing_only ? <Subscription/> : <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/intake" element={<Intake />} />
             <Route path="/ai-settings" element={user.is_super_admin || user.is_tenant_admin ? <AISettings /> : <Navigate to="/" replace />} />
@@ -227,9 +230,10 @@ export default function App() {
             <Route path="/users" element={<UsersAdmin />} />
             <Route path="/settings/*" element={<Settings admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
             <Route path="/platform" element={user.is_super_admin && user.is_saas ? <PlatformAdmin /> : <Navigate to="/" replace />} />
+            <Route path="/subscription" element={user.is_saas && (user.is_super_admin || user.is_tenant_admin) ? <Subscription/> : <Navigate to="/" replace />} />
             <Route path="/diagnostics" element={<Diagnostics />} />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          </Routes>}
         </Content>
       </Layout>
 
@@ -242,7 +246,7 @@ export default function App() {
         } finally { setSwitching(false) }
       }}>
         <Alert type="warning" message="切换后重新载入业务页面；请先保存未提交内容。同浏览器其他标签页会同步刷新到新身份。" style={{ marginBottom: 12 }} />
-        <Select style={{ width: '100%' }} value={targetTenant} onChange={setTargetTenant} options={tenantOptions.map(t => ({ value: t.id, disabled: !!t.unavailable_reason,
+        <Select style={{ width: '100%' }} value={targetTenant} onChange={setTargetTenant} options={tenantOptions.map(t => ({ value: t.id, disabled: !!t.unavailable_reason && !t.renewal_available,
           label: `${t.name} · ${user.is_super_admin ? '平台超管访问' : t.is_tenant_admin ? '租户管理员' : '成员'}${t.unavailable_reason ? ' · ' + t.unavailable_reason : ''}` }))} />
       </Modal>
       <Modal title="修改密码" open={pwOpen} onOk={changePassword} onCancel={() => setPwOpen(false)} okText="确认">

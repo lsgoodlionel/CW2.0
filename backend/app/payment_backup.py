@@ -1,0 +1,66 @@
+"""支付配置/台账仅属于平台全量备份；租户财务恢复不能改支付或订阅。"""
+from datetime import datetime
+from sqlalchemy import select,delete
+from .payment_models import PaymentConfig,PaymentChannel,PaymentOrder,PaymentEvent,SubscriptionGrant
+from . import models,payment_crypto as crypto,payment_config as configs
+
+TABLES={'configs':PaymentConfig,'channels':PaymentChannel,'orders':PaymentOrder,'events':PaymentEvent,'grants':SubscriptionGrant}
+
+def export(db):
+    result={}
+    names={u.id:u.username for u in db.scalars(select(models.User))}
+    for key,cls in TABLES.items():
+        rows=[]
+        for item in db.scalars(select(cls)):
+            row={c.name:getattr(item,c.name) for c in cls.__table__.columns}
+            for name,value in row.items():
+                if isinstance(value,datetime):row[name]=value.isoformat()
+            if key=='orders':row['creator_username']=names.get(row.pop('creator_id'), '')
+            rows.append(row)
+        result[key]=rows
+    return result
+
+def prepare_restore(db,payload,scope):
+    value=payload.get('platform_payments')
+    if scope is not None:
+        if value and (not isinstance(value,dict) or any(value.values())):raise ValueError('租户备份不得包含或覆盖平台支付配置和台账')
+        return None
+    if value is None:
+        if db.scalar(select(PaymentOrder.order_no).limit(1)):
+            raise ValueError('当前已有平台支付台账，旧备份不含支付数据，禁止整站覆盖；请使用完整平台备份或停机PostgreSQL一致性恢复')
+        return None
+    if not isinstance(value,dict) or set(value)!=set(TABLES) or any(not isinstance(v,list) for v in value.values()):
+        raise ValueError('平台支付备份结构不完整')
+    for key,cls in TABLES.items():
+        allowed=set(cls.__table__.columns.keys())|({'creator_username'} if key=='orders' else set())
+        for row in value[key]:
+            if not isinstance(row,dict) or set(row)-allowed:raise ValueError('平台支付备份字段无效')
+    for cls in (SubscriptionGrant,PaymentEvent,PaymentOrder,PaymentChannel,PaymentConfig):db.execute(delete(cls))
+    return value
+
+def restore(db,value):
+    if value is None:return
+    names={u.username:u.id for u in db.scalars(select(models.User))}
+    tids={t.id for t in db.scalars(select(models.Tenant))}
+    restored={}
+    for key,cls in TABLES.items():
+        restored[key]=[]
+        for source in value[key]:
+            row=dict(source)
+            if key=='orders':
+                row['creator_id']=names.get(row.pop('creator_username',''))
+                if row.get('tenant_id') not in tids:raise ValueError('支付订单引用不存在的租户')
+                if type(row.get('amount_fen')) is not int or not 1<=row['amount_fen']<=100000000 or row.get('currency')!='CNY':raise ValueError('支付订单金额或币种无效')
+            for column in cls.__table__.columns:
+                if column.type.python_type is datetime and row.get(column.name):row[column.name]=datetime.fromisoformat(row[column.name])
+            item=cls(**row)
+            if key=='configs':
+                try:
+                    item.validation=configs.validate(item,crypto.unseal(item.encrypted_material))
+                    item.enabled=bool(item.enabled and item.validation['ready'])
+                except Exception:item.enabled=False;item.validation={'ready':False,'checks':[{'label':'恢复凭据核验','ok':False,'message':'需要原AUTH_SECRET或重新配置支付凭据'}]}
+            db.add(item);restored[key].append(item)
+        db.flush()
+    config_ids={c.id for c in restored['configs']};order_ids={o.order_no for o in restored['orders']}
+    if any(c.config_id not in config_ids for c in restored['channels']) or any(o.config_id not in config_ids for o in restored['orders']) or any(e.order_no not in order_ids for k in ('events','grants') for e in restored[k]):
+        raise ValueError('支付备份的配置、订单或发放引用缺失')

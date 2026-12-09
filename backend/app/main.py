@@ -109,6 +109,8 @@ app.include_router(about.router)
 app.include_router(contracts.router)
 app.include_router(tax.router)
 app.include_router(platform.router)
+from . import payment_router
+app.include_router(payment_router.router)
 app.include_router(diag.router)
 app.include_router(intake_router.router)
 app.include_router(llm_settings.router)

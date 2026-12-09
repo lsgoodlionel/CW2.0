@@ -20,6 +20,7 @@ import type { AuthUser as AuthUserBase, UserRow as UserRowBase } from './shared'
 export type AuthUser = AuthUserBase & {
   is_saas: boolean
   is_tenant_admin: boolean
+  billing_only?: boolean
 }
 
 /**
