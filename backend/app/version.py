@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 APP_NAME = "CW2.0 财务记账系统"
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 RELEASE_DATE = "2026-12-09"
 DESCRIPTION = (
     "面向小微企业、基于《小企业会计准则》的完整财务记账系统:复式记账、"
