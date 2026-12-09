@@ -17,6 +17,8 @@ from . import models
 
 # (方法正则, 路径正则, 类型, 行为模板)  —— {id} 由第一个捕获组填充
 _RULES: list[tuple[str, str, str, str]] = [
+    (r"POST", r"^/api/auth/switch-tenant$", "user", "切换租户业务身份"),
+    (r"POST|PUT|DELETE", r"^/api/platform/.*$", "user", "平台租户、成员、账号或套餐维护"),
     (r"POST", r"^/api/vouchers/(\d+)/attachments$", "attachment", "上传附件(凭证#{id})"),
     (r"POST", r"^/api/vouchers/(\d+)/reverse$", "voucher", "生成红字冲销(凭证#{id})"),
     (r"POST", r"^/api/vouchers/(\d+)/links$", "voucher", "添加凭证关联(凭证#{id})"),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag, Tabs } from 'antd'
+import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag, Tabs, Select, Alert } from 'antd'
 import {
   DashboardOutlined, FileTextOutlined, ProfileOutlined, BarChartOutlined,
   SettingOutlined, BookOutlined, HistoryOutlined, TeamOutlined, IdcardOutlined,
@@ -33,7 +33,7 @@ import Tax from './pages/Tax'
 import About from './pages/About'
 import Login from './pages/Login'
 import Register from './pages/Register'
-import { http, getToken, clearToken, AuthUser, hasPerm } from './api'
+import { http, getToken, clearToken, setToken, AuthUser, hasPerm } from './api'
 
 const { Sider, Header, Content } = Layout
 
@@ -89,6 +89,15 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [pwOpen, setPwOpen] = useState(false)
+  const [switchOpen, setSwitchOpen] = useState(false)
+  const [tenantOptions, setTenantOptions] = useState<{id:number; name:string; is_tenant_admin:boolean; unavailable_reason:string | null}[]>([])
+  const [targetTenant, setTargetTenant] = useState<number>()
+  const [switching, setSwitching] = useState(false)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => { if (e.key === 'cw_token') window.location.reload() }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
   const [pwForm] = Form.useForm()
 
   useEffect(() => {
@@ -173,12 +182,16 @@ export default function App() {
           <span style={{ fontSize: 18, fontWeight: 600 }}>
             {visibleMenu.find((m) => m.key === selectedKey)?.label}
           </span>
-          <Dropdown menu={{ items: [
+          <Dropdown trigger={['click']} menu={{ items: [
+            ...(user.is_saas ? [{ key: 'tenant', label: '切换租户 / 查看身份', onClick: async () => {
+              const r = await http.get('/auth/tenants'); setTenantOptions(r.data); setTargetTenant(user.tenant_id ?? undefined); setSwitchOpen(true)
+            } }] : []),
             { key: 'pw', icon: <KeyOutlined />, label: '修改密码', onClick: () => { pwForm.resetFields(); setPwOpen(true) } },
             { key: 'out', icon: <LogoutOutlined />, label: '退出登录', onClick: logout },
           ] }}>
             <span style={{ cursor: 'pointer' }}>
               <UserOutlined /> {user.display_name || user.username}
+              {user.is_saas && <Tag color="blue" style={{ marginLeft: 6 }}>{user.tenant_name || '未选租户'} · {user.is_super_admin ? '平台超级管理员' : user.is_tenant_admin ? '租户管理员' : '成员'}</Tag>}
               {user.is_super_admin && <Tag color="red" style={{ marginLeft: 6 }}>超管</Tag>}
             </span>
           </Dropdown>
@@ -213,13 +226,25 @@ export default function App() {
             <Route path="/logs" element={<Logs />} />
             <Route path="/users" element={<UsersAdmin />} />
             <Route path="/settings/*" element={<Settings admin={!!(user.is_super_admin || user.is_tenant_admin)} />} />
-            <Route path="/platform" element={<PlatformAdmin />} />
+            <Route path="/platform" element={user.is_super_admin && user.is_saas ? <PlatformAdmin /> : <Navigate to="/" replace />} />
             <Route path="/diagnostics" element={<Diagnostics />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Content>
       </Layout>
 
+      <Modal title="切换租户 / 业务身份" open={switchOpen} confirmLoading={switching} onCancel={() => setSwitchOpen(false)} onOk={async () => {
+        if (!targetTenant) return
+        setSwitching(true)
+        try {
+          const r = await http.post('/auth/switch-tenant', { tenant_id: targetTenant })
+          setToken(r.data.token); window.location.assign('/')
+        } finally { setSwitching(false) }
+      }}>
+        <Alert type="warning" message="切换后重新载入业务页面；请先保存未提交内容。同浏览器其他标签页会同步刷新到新身份。" style={{ marginBottom: 12 }} />
+        <Select style={{ width: '100%' }} value={targetTenant} onChange={setTargetTenant} options={tenantOptions.map(t => ({ value: t.id, disabled: !!t.unavailable_reason,
+          label: `${t.name} · ${user.is_super_admin ? '平台超管访问' : t.is_tenant_admin ? '租户管理员' : '成员'}${t.unavailable_reason ? ' · ' + t.unavailable_reason : ''}` }))} />
+      </Modal>
       <Modal title="修改密码" open={pwOpen} onOk={changePassword} onCancel={() => setPwOpen(false)} okText="确认">
         <Form form={pwForm} layout="vertical">
           <Form.Item name="old_password" label="原密码" rules={[{ required: true }]}><Input.Password /></Form.Item>

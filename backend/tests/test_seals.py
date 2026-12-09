@@ -54,7 +54,7 @@ def test_seals_are_cropped_printed_and_backed_up():
         backup = data_io.build_backup_zip(db)
         with zipfile.ZipFile(io.BytesIO(backup)) as zf:
             payload = json.loads(zf.read("data.json"))
-            assert payload["version"] == 34
+            assert payload["version"] == 35
             assert zf.read("seals/1/finance.png") == finance
             assert zf.read("seals/1/company.png") == company
         db.close()

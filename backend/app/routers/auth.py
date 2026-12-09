@@ -88,7 +88,7 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     admin_map = {t.id: adm for t, adm in members}
 
     # 平台超管:无成员关系时允许进入(可指定租户,否则默认租户)——跨租户管理属阶段三
-    if user.is_super_admin and not members:
+    if user.is_super_admin:
         tid = payload.tenant_id or DEFAULT_TENANT_ID
         if db.get(models.Tenant, tid) is None:
             raise HTTPException(status_code=400, detail="指定租户不存在")
@@ -245,3 +245,41 @@ def change_password(payload: ChangePwIn, request: Request, db: Session = Depends
 @router.get("/permission-catalog", response_model=list[PermissionModuleOut])
 def permission_catalog():
     return auth_svc.catalog()
+
+
+class SwitchTenantIn(BaseModel):
+    tenant_id: int
+
+
+@router.get("/tenants")
+def available_tenants(request: Request, db: Session = Depends(get_db)):
+    actor = current_user(request)
+    if actor is None:
+        raise HTTPException(401, "未登录")
+    user = db.get(models.User, actor.id)
+    if user.is_super_admin:
+        rows = [(t, True) for t in db.scalars(select(models.Tenant).order_by(models.Tenant.id))]
+    else:
+        rows = _memberships(db, user)
+    return [{"id": t.id, "name": t.name, "is_tenant_admin": admin,
+             "unavailable_reason": None if user.is_super_admin else subscription.usable_reason(t)}
+            for t, admin in rows]
+
+
+@router.post("/switch-tenant", response_model=LoginOut)
+def switch_tenant(payload: SwitchTenantIn, request: Request, db: Session = Depends(get_db)):
+    if not is_saas():
+        raise HTTPException(409, "私有化模式不支持切换租户")
+    actor = current_user(request)
+    if actor is None:
+        raise HTTPException(401, "未登录")
+    user = db.get(models.User, actor.id)
+    tenant = db.get(models.Tenant, payload.tenant_id)
+    if tenant is None:
+        raise HTTPException(404, "租户不存在")
+    admin = db.scalar(select(models.TenantMembership.is_tenant_admin).where(
+        models.TenantMembership.user_id == user.id,
+        models.TenantMembership.tenant_id == tenant.id))
+    if not user.is_super_admin and admin is None:
+        raise HTTPException(403, "不是目标租户成员")
+    return _issue(db, user, tenant.id, bool(user.is_super_admin or admin))

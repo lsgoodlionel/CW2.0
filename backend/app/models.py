@@ -33,6 +33,18 @@ class Tenant(Base):
     max_users: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class PlatformPlan(Base):
+    """全局套餐目录；租户保存配额快照，目录编辑不追溯改变既有订阅。"""
+    __tablename__ = "platform_plans"
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    max_users: Mapped[int] = mapped_column(Integer, default=0)
+    price: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    billing_cycle: Mapped[str] = mapped_column(String(20), default="manual")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
 class TenantMembership(Base):
     """用户↔租户成员关系(登录选租户);is_tenant_admin 标识该租户管理员。"""
     __tablename__ = "tenant_memberships"

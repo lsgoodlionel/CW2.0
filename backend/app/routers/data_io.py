@@ -32,7 +32,7 @@ from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
-EXPORT_VERSION = 34
+EXPORT_VERSION = 35
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出
@@ -334,6 +334,8 @@ def build_backup_zip(db: Session) -> bytes:
              "role_names": [r.name for r in u.roles]}
             for u in export_users
         ],
+        "platform_plans": [{c.name: _json_safe(getattr(p, c.name)) for c in p.__table__.columns}
+                           for p in db.scalars(select(models.PlatformPlan))] if scope_tid is None else [],
         "tenants": [
             {"ref": t.id, "name": t.name, "code": t.code,
              "is_active": t.is_active, "note": t.note or "",
@@ -704,6 +706,21 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         db.add(models.CompanySeal(kind=item["kind"], image_data=content,
                                   sha256=item["sha256"],
                                   tenant_id=scope_tid or item.get("tenant_id") or 1))
+
+    # 平台目录仅全局恢复可写；租户备份不能修改套餐。
+    if scope_tid is None and "platform_plans" in payload:
+        from .platform import PlanIn
+        plans = []
+        import re
+        for item in payload["platform_plans"]:
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,19}", item.get("code", "")):
+                raise ValueError("套餐编码无效")
+            values = PlanIn(**item).model_dump()
+            if values["billing_cycle"] not in {"manual", "month", "year"}:
+                raise ValueError("套餐计费周期无效")
+            plans.append(models.PlatformPlan(code=item["code"], **values))
+        db.execute(delete(models.PlatformPlan))
+        db.add_all(plans)
 
     # 2b. 租户(保留原 id,使业务数据 tenant_id 与成员关系可对齐)
     from ..config import DEFAULT_TENANT_ID

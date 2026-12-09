@@ -6,7 +6,9 @@
 - 企业信息由 provision_tenant 按租户初始化；主键不作为租户归属依据。
 """
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from datetime import date
+from decimal import Decimal
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 
@@ -30,9 +32,10 @@ def require_super_admin(request: Request) -> models.User:
 
 
 class TenantCreateIn(BaseModel):
-    name: str
-    code: str = ""
+    name: str = Field(min_length=1, max_length=200)
+    code: str = Field(default="", max_length=40)
     note: str = ""
+    plan: str = "standard"
     admin_username: str | None = None
     admin_password: str | None = None
     admin_display_name: str | None = None
@@ -45,7 +48,7 @@ class TenantUpdateIn(BaseModel):
     plan: str | None = None
     status: str | None = None          # trial/active/expired/suspended
     expires_at: str | None = None      # ISO 日期字符串,""=不限
-    max_users: int | None = None       # 0=不限
+    max_users: int | None = Field(default=None, ge=0)       # 0=不限
 
 
 class MemberAddIn(BaseModel):
@@ -117,8 +120,11 @@ def create_tenant(payload: TenantCreateIn, db: Session = Depends(get_db),
     code = payload.code.strip()
     if code and db.scalar(select(models.Tenant).where(models.Tenant.code == code)):
         raise HTTPException(status_code=409, detail=f"租户编码 {code} 已存在")
+    plan = next((p for p in plan_catalog(db) if p["code"] == payload.plan and p["is_active"]), None)
+    if plan is None:
+        raise HTTPException(400, "请选择启用中的套餐")
     tenant = models.Tenant(name=name, code=code, note=payload.note or "", is_active=True,
-                           plan="standard", status="active", expires_at="", max_users=0)
+                           plan=payload.plan, status="trial" if payload.plan == "trial" else "active", expires_at="", max_users=plan["max_users"])
     db.add(tenant)
     db.flush()                           # 取得 tenant.id
 
@@ -174,6 +180,21 @@ def update_tenant(tenant_id: int, payload: TenantUpdateIn, db: Session = Depends
         tenant.note = data["note"]
     if "is_active" in data and data["is_active"] is not None:
         tenant.is_active = data["is_active"]
+    if data.get("status") is not None and data["status"] not in {"trial", "active", "expired", "suspended"}:
+        raise HTTPException(400, "订阅状态无效")
+    if data.get("expires_at"):
+        try:
+            date.fromisoformat(data["expires_at"])
+        except ValueError:
+            raise HTTPException(400, "到期日期必须为 YYYY-MM-DD")
+    if data.get("plan") and data["plan"] != tenant.plan:
+        plan = next((p for p in plan_catalog(db) if p["code"] == data["plan"] and p["is_active"]), None)
+        if plan is None:
+            raise HTTPException(400, "请选择启用中的套餐")
+        if data["plan"] != tenant.plan and "max_users" not in data:
+            data["max_users"] = plan["max_users"]
+    if data.get("max_users", 0) and data["max_users"] < _member_count(db, tenant.id):
+        raise HTTPException(409, "用户上限不能低于当前成员数")
     for f in ("plan", "status", "expires_at", "max_users"):
         if f in data and data[f] is not None:
             setattr(tenant, f, data[f])
@@ -282,12 +303,109 @@ def set_super_admin(user_id: int, payload: SuperAdminIn, db: Session = Depends(g
     user = db.get(models.User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在")
-    if not payload.is_super_admin and user.is_super_admin:
+    if payload.is_super_admin and not user.is_active:
+        raise HTTPException(409, "请先启用用户再授予平台超级管理员")
+    if not payload.is_super_admin and user.is_super_admin and user.is_active:
         remaining = db.scalar(select(func.count()).select_from(models.User)
-                              .where(models.User.is_super_admin.is_(True)))
+                              .where(models.User.is_super_admin.is_(True), models.User.is_active.is_(True)))
         if (remaining or 0) <= 1:
             raise HTTPException(status_code=400, detail="至少保留一个平台超级管理员")
     user.is_super_admin = payload.is_super_admin
     db.commit()
     db.refresh(user)
     return _platform_user_out(db, user)
+
+
+DEFAULT_PLANS = [
+    dict(code="trial", name="试用套餐", max_users=3, price="0", billing_cycle="manual", is_active=True, note="默认参考配额，可修改；到期日由租户订阅单独维护"),
+    dict(code="standard", name="标准套餐", max_users=0, price="0", billing_cycle="manual", is_active=True, note="默认不限人数，价格待平台维护"),
+    dict(code="pro", name="专业套餐", max_users=0, price="0", billing_cycle="manual", is_active=True, note="价格待平台维护"),
+    dict(code="enterprise", name="企业套餐", max_users=0, price="0", billing_cycle="manual", is_active=True, note="价格待平台维护"),
+]
+
+
+class PlanIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    max_users: int = Field(default=0, ge=0)
+    price: Decimal = Field(default=0, ge=0, max_digits=18, decimal_places=2)
+    billing_cycle: str = "manual"
+    is_active: bool = True
+    note: str = ""
+
+
+def plan_catalog(db):
+    result = {p["code"]: dict(p) for p in DEFAULT_PLANS}
+    for p in db.scalars(select(models.PlatformPlan)):
+        result[p.code] = {c.name: getattr(p, c.name) for c in p.__table__.columns}
+    return list(result.values())
+
+
+@router.get("/plans")
+def list_plans(db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+    return plan_catalog(db)
+
+
+@router.put("/plans/{code}")
+def save_plan(code: str, payload: PlanIn, db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+    import re
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,19}", code):
+        raise HTTPException(400, "套餐编码须为小写字母开头的20位以内字母数字、横线或下划线")
+    if payload.billing_cycle not in {"manual", "month", "year"}:
+        raise HTTPException(400, "计费周期无效")
+    row = db.get(models.PlatformPlan, code)
+    if row is None:
+        row = models.PlatformPlan(code=code)
+        db.add(row)
+    for k, v in payload.model_dump().items():
+        setattr(row, k, v.strip() if isinstance(v, str) else v)
+    if not row.name:
+        raise HTTPException(400, "套餐名称不能为空")
+    db.commit()
+    return next(p for p in plan_catalog(db) if p["code"] == code)
+
+
+class PlatformUserCreateIn(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=6)
+    display_name: str = ""
+    is_super_admin: bool = False
+
+
+@router.post("/users", response_model=PlatformUserOut, status_code=201)
+def create_platform_user(payload: PlatformUserCreateIn, db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+    username = payload.username.strip()
+    if not username:
+        raise HTTPException(400, "用户名不能为空")
+    if db.scalar(select(models.User).where(models.User.username == username)):
+        raise HTTPException(409, "用户名已存在，请在列表调整身份或在成员管理关联")
+    row = models.User(username=username, display_name=payload.display_name.strip() or username,
+                      password_hash=auth_svc.hash_password(payload.password),
+                      is_active=True, is_super_admin=payload.is_super_admin)
+    db.add(row); db.commit(); db.refresh(row)
+    return _platform_user_out(db, row)
+
+
+class PlatformUserUpdateIn(BaseModel):
+    display_name: str | None = Field(default=None, max_length=100)
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=6)
+
+
+@router.put("/users/{user_id}", response_model=PlatformUserOut)
+def update_platform_user(user_id: int, payload: PlatformUserUpdateIn, db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+    row = db.get(models.User, user_id)
+    if row is None:
+        raise HTTPException(404, "用户不存在")
+    if row.is_super_admin and row.is_active and payload.is_active is False:
+        others = db.scalar(select(func.count()).select_from(models.User).where(
+            models.User.is_super_admin.is_(True), models.User.is_active.is_(True), models.User.id != row.id))
+        if not others:
+            raise HTTPException(409, "至少保留一个启用的平台超级管理员")
+    if payload.display_name is not None:
+        row.display_name = payload.display_name.strip()
+    if payload.is_active is not None:
+        row.is_active = payload.is_active
+    if payload.password is not None:
+        row.password_hash = auth_svc.hash_password(payload.password)
+    db.commit(); db.refresh(row)
+    return _platform_user_out(db, row)
