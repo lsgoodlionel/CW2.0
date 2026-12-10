@@ -47,6 +47,8 @@ def tick():
     challenge=db.get(EmailChallenge,row.event_key.removeprefix('verify:'))
     if not challenge or challenge.used_at or challenge.expires_at<=mail.now():
      row.state='canceled';row.last_error='验证已完成或过时，不再发送，请按需要重新申请';db.commit();continue
+   if row.event_type=='platform_event' and not db.scalar(select(models.User.id).where(models.User.is_active.is_(True),models.User.is_super_admin.is_(True),models.User.email==row.recipient,models.User.email_verified_at.is_not(None))):
+    row.state='canceled';row.last_error='平台收件账号已停用、降权或邮箱已变化，取消旧通知';db.commit();continue
    if row.tenant_id and row.event_type not in {'verify','activated','password_changed','email_changed','account_recovery','test'} and row.recipient not in mail.recipients(db,row.tenant_id):
     row.state='canceled';row.last_error='收件身份或本企业通知地址已变化，取消旧队列投递';db.commit();continue
    row.state='sending';row.lease_until=mail.now()+timedelta(seconds=60);row.attempts+=1;number=row.id;db.commit()

@@ -88,6 +88,7 @@ def checkout(db,order):
     if not current or not current.enabled:raise HTTPException(409,'支付通道已停用，不再打开新收银台；已付款结果仍可核验')
     if (current.app_id,current.merchant_id,current.environment)!=(config.app_id,config.merchant_id,config.environment):raise HTTPException(409,'收款主体或环境已变更，本订单只可核对已发生的付款，不再打开收银台')
     if order.checkout_data:return {**order.checkout_data,'environment':config.environment}
+    if order.provider=='stripe':order.expires_at=max(order.expires_at,now()+timedelta(minutes=30,seconds=5))
     result=gateways.checkout(config,material,order)
     order.checkout_data=result;db.commit()
     return {**result,'environment':config.environment}
@@ -155,6 +156,13 @@ def accept(db,order,data,source,raw_digest):
         try:money=Decimal(str(data['total_amount']))*100
         except (KeyError,InvalidOperation):raise gateways.PaymentError('通知缺少有效订单金额') from None
         trade=data.get('trade_no','');paid=status in {'TRADE_SUCCESS','TRADE_FINISHED'}
+    elif order.provider=='stripe':
+        if data.get('session_id')!=order.checkout_data.get('session_id'):raise gateways.PaymentError('Stripe会话与订单保存的收银台不一致')
+        if data.get('account_id')!=config.merchant_id or data.get('currency')!=order.currency:raise gateways.PaymentError('Stripe收款账户或币种不一致')
+        status=data.get('trade_status','')
+        if status not in {'PAID','CLOSED'}:return order
+        if type(data.get('amount')) is not int:raise gateways.PaymentError('Stripe订单金额无效')
+        money=Decimal(data['amount']);trade=data.get('trade_no','');paid=status=='PAID'
     else:
         if data.get('appid')!=config.app_id or data.get('mchid')!=config.merchant_id:raise gateways.PaymentError('微信应用或收款商户不匹配')
         status=data.get('trade_state','')
@@ -175,7 +183,14 @@ def accept(db,order,data,source,raw_digest):
         recover_time=(not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME
                       and not db.get(SubscriptionGrant,order.order_no))
         if first_payment or recover_time:
-            order.paid_at=verified_payment_time(order,data)
+            if order.provider=='stripe':
+                try:
+                    stamp=data.get('paid_timestamp')
+                    if type(stamp) is not int:raise ValueError()
+                    order.paid_at=datetime.fromtimestamp(stamp,timezone.utc).replace(tzinfo=None)
+                    if order.paid_at<order.created_at.replace(microsecond=0) or order.paid_at>now()+timedelta(minutes=5):raise ValueError()
+                except (ValueError,OverflowError,OSError):raise gateways.PaymentError('Stripe实际支付时间不合法，未发放服务期') from None
+            else:order.paid_at=verified_payment_time(order,data)
             order.state='paid'
             # 生产会话 autoflush=False；下面的 populate_existing 查重会重新载入订单。
             # 必须先写入当前事务，避免已验签状态/时间被旧 pending 行覆盖。
@@ -199,14 +214,19 @@ def accept(db,order,data,source,raw_digest):
         event='billing_issue' if order.fulfillment=='needs_review' else 'payment_paid' if order.state=='paid' else None
         if event:
             mail_service.notify(db,event,'payment:'+order.order_no+':'+event,order.tenant_id,dict(order_no=order.order_no,amount=format(Decimal(order.amount_fen)/100,'.2f'),plan_name=order.plan_snapshot['name'],result=order.issue or '已按下单快照确认服务权益'))
-            db.commit()
+            from .billing_notifications import emit
+        if event:
+            title='订阅付款已核验' if event=='payment_paid' else '订阅订单需核验'
+            emit(db,'payment:'+order.order_no+':'+event,title,order.issue or '原订阅付款已核验，请在本企业订单页查看服务期',order.tenant_id,send_email=False)
+            emit(db,'payment:'+order.order_no+':'+event,title,'租户编号 '+str(order.tenant_id)+' 的订阅订单 '+order.order_no+' 已核验；'+(order.issue or '权益已按原订单处理'))
+        db.commit()
     except Exception:db.rollback()
     return order
 
 def refresh(db,order):
     if order.last_query_at and (now()-order.last_query_at).total_seconds()<5:return order
     config,material=effective_config(db,order)
-    result=gateways.query(config,material,order.order_no)
+    result=gateways.query(config,material,order.order_no,session_id=order.checkout_data.get('session_id')) if order.provider=='stripe' else gateways.query(config,material,order.order_no)
     order.last_query_at=now()
     if config.provider=='alipay' and result.get('code')!='10000':
         if result.get('sub_code')!='ACQ.TRADE_NOT_EXIST':raise gateways.PaymentError('支付宝查询未成功，请核对产品权限及通道配置')

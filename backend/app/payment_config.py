@@ -8,9 +8,9 @@ from cryptography.x509.oid import NameOID
 from .payment_models import PaymentConfig,PaymentChannel
 from . import payment_crypto as crypto
 
-PROVIDERS={'alipay':'支付宝','wechat':'微信支付','apple':'Apple支付（预留）','bank':'银行直接付款（预留）'}
+PROVIDERS={'alipay':'支付宝','wechat':'微信支付','apple':'Apple支付（预留）','stripe':'Stripe银行卡 / 信用卡','bank':'银行直接付款（历史预留）'}
 MATERIALS={'private_key','aes_key','app_cert','alipay_cert','root_cert','alipay_public_key',
-           'merchant_cert','wechat_public_key','api_v3_key','wechat_public_key_id'}
+           'merchant_cert','wechat_public_key','api_v3_key','wechat_public_key_id','stripe_secret_key','stripe_webhook_secret'}
 
 def get_current(db,provider):
     channel=db.get(PaymentChannel,provider)
@@ -31,6 +31,17 @@ def origin(value):
     return value.strip().rstrip('/')
 
 def validate(config,material):
+    if config.provider=='stripe':
+        env='live' if config.environment=='production' else 'test'
+        checks=[dict(label='Stripe环境',ok=config.environment in {'production','sandbox'},message='',required=True),
+            dict(label='收款账户ID',ok=bool(re.fullmatch(r'acct_[A-Za-z0-9]+',config.merchant_id)),message='Stripe账户ID，不是银行卡号',required=True),
+            dict(label='公开密钥与环境',ok=bool(re.fullmatch('pk_'+env+r'_[A-Za-z0-9]+',config.app_id)),message='只在托管页面使用，不收集卡号',required=True),
+            dict(label='服务端密钥与环境',ok=bool(re.fullmatch(r'(sk|rk)_'+env+r'_[A-Za-z0-9]+',material.get('stripe_secret_key',''))),message='加密保存，不向租户回显',required=True),
+            dict(label='Webhook签名密钥',ok=bool(re.fullmatch(r'whsec_[A-Za-z0-9]+',material.get('stripe_webhook_secret',''))),message='须来自本系统回调地址的事件端点',required=True)]
+        try:origin(config.public_origin);ok=True
+        except ValueError:ok=False
+        checks.append(dict(label='HTTPS公网地址',ok=ok,message='',required=True))
+        return dict(ready=all(c['ok'] for c in checks),checks=checks,certificates={},serials={},merchant_candidate='')
     checks=[];metadata={};serials={};merchant_candidate=''
     def check(label,ok,message='',required=True):
         checks.append(dict(label=label,ok=bool(ok),message=message,required=required))
@@ -87,7 +98,7 @@ def validate(config,material):
             check('商户证书有效期及私钥配对',crypto.current(cert) and bool(key and key.public_key().public_numbers()==cert.public_key().public_numbers()))
             check('商户证书商户号绑定',config.merchant_id in [a.value for a in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)])
             serials['merchant_cert']=format(cert.serial_number,'X')
-            metadata['merchant_cert']=[dict(serial=serials['merchant_cert'],expires_at=cert.not_valid_after_utc.isoformat(),fingerprint=cert.fingerprint(hashes.SHA256()).hex())]
+            metadata['merchant_cert']=[dict(serial=serials['merchant_cert'],expires_at=cert.not_valid_after_utc.isoformat(),fingerprint=cert.fingerprint(hashes.SHA256()).hex(),valid_now=crypto.current(cert))]
         except Exception:check('商户证书',False,'须上传商户API证书并配套私钥')
         if config.signing_mode=='public_key':
             try:crypto.public_key(material.get('wechat_public_key',''));check('微信支付公钥',True)
@@ -127,10 +138,10 @@ def save(db,provider,values,material_updates=None):
         original={};readable=False
     material=dict(original)
     material.update(material_updates or {})
-    kwargs={k:values.get(k,getattr(previous,k) if previous else default) for k,default in dict(environment='production',app_id='',merchant_id='',signing_mode='certificate' if provider=='alipay' else 'public_key',encryption_mode='AES' if provider=='alipay' else 'AESGCM',public_origin='',enabled=False).items()}
+    kwargs={k:values.get(k,getattr(previous,k) if previous else default) for k,default in dict(environment='production',app_id='',merchant_id='',signing_mode='certificate' if provider=='alipay' else 'public_key',encryption_mode='AES' if provider=='alipay' else 'none' if provider=='stripe' else 'AESGCM',public_origin='',enabled=False).items()}
     if kwargs['environment'] not in {'production','sandbox'} or provider=='wechat' and kwargs['environment']!='production':raise ValueError('环境选项不支持')
     if kwargs['signing_mode'] not in {'certificate','public_key'}:raise ValueError('加签方式不支持')
-    if kwargs['encryption_mode'] not in ({'AES','none'} if provider=='alipay' else {'AESGCM'}):raise ValueError('内容加密方式不支持')
+    if kwargs['encryption_mode'] not in ({'AES','none'} if provider=='alipay' else {'none'} if provider=='stripe' else {'AESGCM'}):raise ValueError('内容加密方式不支持')
     if type(kwargs['enabled']) is not bool:raise ValueError('启用状态须为布尔值')
     if any(not isinstance(v,str) or len(v)>300 for k,v in kwargs.items() if k!='enabled'):raise ValueError('配置字段格式或长度无效')
     for name in ('app_id','merchant_id','public_origin'):kwargs[name]=kwargs[name].strip()

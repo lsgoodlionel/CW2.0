@@ -12,6 +12,7 @@ from .seed_financial_accounts import seed_financial_account_presets
 from . import subaccounts_svc
 from . import report_disclosures  # Register persistent annual disclosure facts before create_all.
 from . import report_workspace  # Saved report inputs and immutable review history.
+from . import billing_models  # Platform subscription aftercare storage.
 from . import payment_models  # Global platform payment ledger; no startup payment or entitlement mutation.
 from . import transaction_models  # Tenant-owned source ledger; no startup sync without explicit enable.
 

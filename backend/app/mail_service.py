@@ -18,6 +18,8 @@ PROVIDERS={
  'other':dict(label='其他邮箱（预设）',host='',port=465,tls='ssl',auth_mode='password'),
 }
 TEMPLATES={
+ 'platform_event':dict(label='平台收款/接口/开票运营通知',subject='【{platform_name}】运营事项提醒',body='{result}\n请登录平台管理核对：{link}',enabled=True),
+ 'subscription_event':dict(label='租户订阅/退款/发票状态通知',subject='【{platform_name}】订阅办理进度',body='账套：{tenant_name}\n{result}\n请登录原订阅订单查看：{link}\n消息不代替付款、退款或税务发票的正式核验。',enabled=True),
  'account_recovery':dict(label='特殊账号维护',subject='【{platform_name}】账号维护通知',body='账套：{tenant_name}。平台维护了账号设置：{result}。旧登录会话已撤销；如非本人知悉，请及时联系运营人员。{link}',enabled=True),
  'verify':dict(label='邮箱验证/邀请',subject='【{platform_name}】邮箱验证',body='本次操作：{result}\n账套/身份：{tenant_name}\n请在{minutes}分钟内使用验证码：{code}\n或打开：{link}\n如非本人申请，请忽略，不要把验证码交给他人。',enabled=True),
  'activated':dict(label='注册与激活成功',subject='【{platform_name}】账号已激活',body='您的邮箱已验证，可使用邮箱登录。账套：{tenant_name}。\n登录：{link}',enabled=True),

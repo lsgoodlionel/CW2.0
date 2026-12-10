@@ -9,7 +9,7 @@
   · 形状开放的响应(账簿的行随账簿种类变化)只用 `responses={200: {"model": ...}}`
     做文档标注,不参与序列化,避免动态字段被裁掉。
 """
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # ---------- 通用 ----------
@@ -29,6 +29,7 @@ class AboutOut(BaseModel):
     released: str
     description: str
     developer: str
+    operator: dict[str, str] = Field(default_factory=dict)
     repo_url: str
     feedback_url: str
     contact: str

@@ -31,9 +31,11 @@ async def lifespan(app: FastAPI):
     stop,worker=start()
     from .mail_worker import start as start_mail
     mail_stop,mail_thread=start_mail()
+    from .billing_notifications import start as start_messages
+    message_stop,message_thread=start_messages()
     try:yield
     finally:
-        stop.set();mail_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2)
+        stop.set();mail_stop.set();message_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2);message_thread.join(timeout=2)
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
@@ -132,6 +134,10 @@ app.include_router(tax.router)
 app.include_router(platform.router)
 from . import payment_router
 app.include_router(payment_router.router)
+from . import billing_router
+app.include_router(billing_router.router)
+from . import billing_notifications
+app.include_router(billing_notifications.router)
 app.include_router(diag.router)
 app.include_router(intake_router.router)
 app.include_router(llm_settings.router)

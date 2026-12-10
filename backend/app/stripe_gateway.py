@@ -1,0 +1,88 @@
+"""Stripe托管卡支付：固定官方API，CW不接收卡号；验签后仍核原订单金额。"""
+import hashlib,hmac,json,time
+from datetime import timezone
+from urllib.parse import urlencode,quote,urlsplit
+from .payment_providers import transport,PaymentError
+from . import payment_crypto as crypto
+
+API='https://api.stripe.com/v1'
+
+
+def call(material,method,path,data=None,key=None):
+    headers={'Authorization':'Bearer '+material['stripe_secret_key'],'Content-Type':'application/x-www-form-urlencoded'}
+    if key:headers['Idempotency-Key']=key
+    raw,_=transport(method,API+path,urlencode(data).encode() if data is not None else None,headers)
+    try:result=crypto.json_unique(raw)
+    except Exception:raise PaymentError('Stripe响应格式无效，未确认支付') from None
+    if not isinstance(result,dict) or result.get('error'):raise PaymentError('Stripe接口未完成，请核对账号权限、币种与测试/生产环境；未据此认定付款失败')
+    return result
+
+
+def verify_account(config,material):
+    account=call(material,'GET','/account')
+    if account.get('id')!=config.merchant_id:raise PaymentError('Stripe账户与所填收款账户ID不一致')
+    if not account.get('charges_enabled'):raise PaymentError('Stripe收款账户尚未具备收款能力，请在官方平台补全开通信息')
+    return dict(ok=True,message='Stripe官方网关账户核对通过；未创建付款。Webhook密钥与真实支付仍须独立验收')
+
+
+def checkout(config,material,order):
+    account=call(material,'GET','/account')
+    if account.get('id')!=config.merchant_id or not account.get('charges_enabled'):raise PaymentError('Stripe收款账户身份或收款权限已变化')
+    result=call(material,'POST','/checkout/sessions',{
+        'mode':'payment','payment_method_types[0]':'card','client_reference_id':order.order_no,
+        'metadata[cw_order_no]':order.order_no,'payment_intent_data[metadata][cw_order_no]':order.order_no,
+        'line_items[0][price_data][currency]':order.currency.lower(),
+        'line_items[0][price_data][unit_amount]':order.amount_fen,
+        'line_items[0][price_data][product_data][name]':order.plan_snapshot['name'],
+        'line_items[0][quantity]':1,'expires_at':int(order.expires_at.replace(tzinfo=timezone.utc).timestamp()),
+        'success_url':config.public_origin+'/settings/subscription?order='+order.order_no,
+        'cancel_url':config.public_origin+'/settings/subscription?order='+order.order_no,
+    },key=order.order_no)
+    url=result.get('url','');p=urlsplit(url)
+    if not isinstance(result.get('id'),str) or not result['id'].startswith('cs_') or p.scheme!='https' or p.hostname!='checkout.stripe.com':raise PaymentError('Stripe未返回有效官方托管收银台地址')
+    if bool(result.get('livemode'))!=(config.environment=='production'):raise PaymentError('Stripe支付环境与配置不一致')
+    return dict(kind='redirect',url=url,session_id=result['id'])
+
+
+def query(config,material,session_id):
+    if not isinstance(session_id,str) or not session_id.startswith('cs_') or len(session_id)>200:raise PaymentError('订单尚无Stripe收银台会话，请先创建收银台')
+    result=call(material,'GET','/checkout/sessions/'+quote(session_id,safe='')+'?expand%5B0%5D=payment_intent.latest_charge')
+    if result.get('id')!=session_id:raise PaymentError('Stripe会话编号与原订单不一致')
+    return normalized(config,result)
+
+
+def normalized(config,session):
+    if session.get('mode')!='payment' or bool(session.get('livemode'))!=(config.environment=='production'):raise PaymentError('Stripe收银台模式或测试/生产环境不匹配')
+    intent=session.get('payment_intent')
+    # webhook中的会话常只有支付意向ID，调用方先用同账户官方API重取完整状态。
+    if session.get('payment_status')=='paid':
+        if not isinstance(intent,dict) or intent.get('status')!='succeeded':raise PaymentError('Stripe支付意向未确认成功')
+        if intent.get('amount_received')!=session.get('amount_total') or intent.get('currency')!=session.get('currency'):raise PaymentError('Stripe支付意向金额/币种与会话不一致')
+        charges=intent.get('latest_charge')
+        if not isinstance(charges,dict) or charges.get('status')!='succeeded' or charges.get('paid') is not True or charges.get('payment_intent')!=intent.get('id') or charges.get('currency')!=session.get('currency') or charges.get('amount')!=session.get('amount_total') or charges.get('refunded') or charges.get('amount_refunded',0):raise PaymentError('Stripe实际扣款状态、金额或退款情况未通过核对')
+        if intent.get('metadata',{}).get('cw_order_no')!=session.get('client_reference_id'):raise PaymentError('Stripe支付意向与原商户订单不一致')
+        paid_at=charges.get('created')
+        if not paid_at:
+            # PaymentIntent.created是创建时间，不能充当实际支付时间。
+            raise PaymentError('Stripe实际扣款时间未取到，请核对原支付意向；不使用创建时间代替')
+    else:paid_at=None
+    return dict(out_trade_no=session.get('client_reference_id'),account_id=config.merchant_id,
+        trade_status='PAID' if session.get('payment_status')=='paid' else 'CLOSED' if session.get('status')=='expired' else 'PENDING',
+        amount=session.get('amount_total'),currency=str(session.get('currency','')).upper(),
+        trade_no=intent.get('id') if isinstance(intent,dict) else intent or (session.get('id') if session.get('status')=='expired' else None),paid_timestamp=paid_at,
+        session_id=session.get('id'))
+
+
+def verified_event(material,raw,header):
+    try:
+        parts={}
+        for pair in header.split(','):
+            k,v=pair.split('=',1);parts.setdefault(k,[]).append(v)
+        stamp=parts['t'][0]
+        if len(parts['t'])!=1 or abs(time.time()-int(stamp))>300:raise ValueError()
+        expected=hmac.new(material['stripe_webhook_secret'].encode(),stamp.encode()+b'.'+raw,hashlib.sha256).hexdigest()
+        if not any(hmac.compare_digest(expected,s) for s in parts.get('v1',[])):raise ValueError()
+        event=crypto.json_unique(raw.decode())
+        if not isinstance(event.get('id'),str) or not event['id'].startswith('evt_'):raise ValueError()
+        return event
+    except Exception:raise PaymentError('Stripe通知签名或时间校验未通过') from None

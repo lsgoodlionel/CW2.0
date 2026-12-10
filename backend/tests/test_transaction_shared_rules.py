@@ -153,7 +153,7 @@ def test_catalog_and_reference_are_tenant_scoped_and_backup_keeps_stable_keys(co
     cfg.save(db,'alipay',dict(expected_revision=conn.revision,rules=[binding]))
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==41
+        payload=json.loads(archive.read('data.json'));assert payload['version']==42
         data_io._restore(db,archive,payload)
     from app.transaction_models import TransactionConnection
     restored=db.scalar(select(TransactionConnection))

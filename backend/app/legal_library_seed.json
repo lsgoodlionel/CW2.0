@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.8-tax-legal-workflow-3",
+  "version": "2026.12.10-billing-evidence-1",
   "documents": [
     {
       "id": "accounting_software",
@@ -9288,6 +9288,50 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/alipay_invoicing.py",
+      "sha256": "3ffcc5ca36b129b10c72b6e1ab132fabe2b11d55af44e07b19eaea6cf4c5d28a",
+      "symbols": [
+        {
+          "name": "settings",
+          "line": 15
+        },
+        {
+          "name": "fingerprint",
+          "line": 18
+        },
+        {
+          "name": "ready",
+          "line": 22
+        },
+        {
+          "name": "public",
+          "line": 27
+        },
+        {
+          "name": "save",
+          "line": 34
+        },
+        {
+          "name": "test",
+          "line": 56
+        },
+        {
+          "name": "request",
+          "line": 74
+        },
+        {
+          "name": "submit",
+          "line": 98
+        },
+        {
+          "name": "query",
+          "line": 121
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
       "path": "backend/app/approval_doc.py",
       "sha256": "e7aa1b775ade66820a4af7f9c757317d74e387ce986d8f63d486859ed8c8af15",
       "symbols": [
@@ -9563,6 +9607,186 @@
         65
       ],
       "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/billing_aftercare.py",
+      "sha256": "b26e2fb39de372d53b0f326c1a3d45932ebb82cdc689f1db74220235313c1219",
+      "symbols": [
+        {
+          "name": "config",
+          "line": 11
+        },
+        {
+          "name": "audit",
+          "line": 16
+        },
+        {
+          "name": "refund_out",
+          "line": 20
+        },
+        {
+          "name": "invoice_out",
+          "line": 24
+        },
+        {
+          "name": "locked_order",
+          "line": 28
+        },
+        {
+          "name": "request_refund",
+          "line": 36
+        },
+        {
+          "name": "_refund_identity",
+          "line": 52
+        },
+        {
+          "name": "_refund_entitlement",
+          "line": 64
+        },
+        {
+          "name": "process_refund",
+          "line": 79
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/billing_notifications.py",
+      "sha256": "eaf4f99e8fee304313c291faec254fd7e0ac6bd33c51b621b9633dd57adf49ad",
+      "symbols": [
+        {
+          "name": "admins",
+          "line": 34
+        },
+        {
+          "name": "emit",
+          "line": 40
+        },
+        {
+          "name": "both",
+          "line": 57
+        },
+        {
+          "name": "notice_scope",
+          "line": 62
+        },
+        {
+          "name": "inbox",
+          "line": 70
+        },
+        {
+          "name": "read_notice",
+          "line": 79
+        },
+        {
+          "name": "messages",
+          "line": 86
+        },
+        {
+          "name": "receive",
+          "line": 95
+        },
+        {
+          "name": "route",
+          "line": 127
+        },
+        {
+          "name": "tick",
+          "line": 153
+        },
+        {
+          "name": "start",
+          "line": 170
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/billing_router.py",
+      "sha256": "aeaee624c473e5f2e31010f49b6c69b474aa7f14cb43b819ddd9cd60e2d569fa",
+      "symbols": [
+        {
+          "name": "operator_public",
+          "line": 20
+        },
+        {
+          "name": "OperatorIn",
+          "line": 24
+        },
+        {
+          "name": "business_read",
+          "line": 41
+        },
+        {
+          "name": "business_save",
+          "line": 47
+        },
+        {
+          "name": "RefundIn",
+          "line": 63
+        },
+        {
+          "name": "RefundDecision",
+          "line": 69
+        },
+        {
+          "name": "aftercare",
+          "line": 77
+        },
+        {
+          "name": "refund_request",
+          "line": 89
+        },
+        {
+          "name": "platform_aftercare",
+          "line": 95
+        },
+        {
+          "name": "refund_decide",
+          "line": 101
+        },
+        {
+          "name": "InvoiceSettingsIn",
+          "line": 117
+        },
+        {
+          "name": "invoice_settings",
+          "line": 130
+        },
+        {
+          "name": "invoice_settings_save",
+          "line": 136
+        },
+        {
+          "name": "invoice_settings_test",
+          "line": 142
+        },
+        {
+          "name": "InvoiceIn",
+          "line": 147
+        },
+        {
+          "name": "invoice_request",
+          "line": 156
+        },
+        {
+          "name": "invoice_query",
+          "line": 164
+        },
+        {
+          "name": "InvoiceAction",
+          "line": 173
+        },
+        {
+          "name": "platform_invoice_action",
+          "line": 181
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
       "path": "backend/app/company_staff.py",
@@ -13569,6 +13793,38 @@
         112
       ],
       "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/stripe_gateway.py",
+      "sha256": "6719d81ffa66d57c3af7c2315e55cd178402d7ab3c0b3acdda43e53a61a79c9b",
+      "symbols": [
+        {
+          "name": "call",
+          "line": 11
+        },
+        {
+          "name": "verify_account",
+          "line": 21
+        },
+        {
+          "name": "checkout",
+          "line": 28
+        },
+        {
+          "name": "query",
+          "line": 47
+        },
+        {
+          "name": "normalized",
+          "line": 54
+        },
+        {
+          "name": "verified_event",
+          "line": 76
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
       "path": "backend/app/subaccounts_svc.py",

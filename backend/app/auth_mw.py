@@ -14,7 +14,7 @@ import re
 
 # 无需登录即可访问
 _OPEN = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/register-open",
-         "/api/auth/setup", "/api/auth/setup-state", "/api/payments/alipay/notify", "/api/payments/wechat/notify"}
+         "/api/auth/setup", "/api/auth/setup-state", "/api/payments/alipay/notify", "/api/payments/wechat/notify", "/api/payments/stripe/notify", "/api/payments/alipay/messages"}
 _OPEN.update({'/api/auth/email/request','/api/auth/email/state','/api/auth/email/complete'})
 
 
@@ -105,9 +105,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
             # 包括升级前携带tid的旧超管令牌；不能靠旧会话或改URL继续访问账务。
             tid=None;request.state.tenant_id=None;tenant_ctx.set_current_tenant(None)
             safe=path.startswith('/api/platform/') or path in {
-                '/api/about','/api/auth/me','/api/auth/change-password',
+                '/api/about','/api/notifications','/api/auth/me','/api/auth/change-password',
                 '/api/auth/tenants','/api/auth/switch-tenant','/api/auth/permission-catalog',
-            } or path.startswith('/api/auth/email/')
+            } or path.startswith('/api/auth/email/') or path.startswith('/api/notifications/')
             if not safe:return JSONResponse({'detail':'平台管理员仅管理运营平台，不能访问企业资料、账务、原件或租户支付账户；请使用独立的企业账号'},status_code=403)
         if user is not None and is_saas() and not user.is_super_admin:
             role = _membership_role(uid, tid) if tid is not None else None
@@ -124,7 +124,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # 3b) SaaS 订阅管控:租户到期/停用则拦截(超管豁免)
         if user is not None and is_saas() and not user.is_super_admin and tid is not None:
             reason = _tenant_block_reason(tid)
-            if reason is not None and not (path == '/api/billing' or path.startswith('/api/billing/') or path.startswith('/api/auth/email/')) and path not in {"/api/auth/me", "/api/auth/tenants", "/api/auth/switch-tenant", "/api/auth/change-password",'/api/company/notifications','/api/company/notifications/confirm'}:
+            if reason is not None and not (path == '/api/billing' or path.startswith('/api/billing/') or path.startswith('/api/auth/email/') or path.startswith('/api/notifications')) and path not in {"/api/auth/me", "/api/auth/tenants", "/api/auth/switch-tenant", "/api/auth/change-password",'/api/company/notifications','/api/company/notifications/confirm'}:
                 return JSONResponse({"detail": reason}, status_code=403)
 
         if user is not None and not user.is_super_admin:

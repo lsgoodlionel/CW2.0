@@ -1,0 +1,137 @@
+"""订阅售后与运营公开资料；合成数据，不发起真实资金操作。"""
+import hashlib,hmac,json,time
+from types import SimpleNamespace
+from sqlalchemy import select
+from fastapi import HTTPException
+import pytest
+from tests.test_payments import keys,ledger,order,paid
+from app import payment_service as payments,payment_config as cfg,payment_providers as gateway,billing_aftercare as service,stripe_gateway as stripe
+from app.billing_models import PaymentRefund,SubscriptionInvoice
+from app.payment_models import SubscriptionGrant
+from app.billing_router import business_save,OperatorIn
+from app.routers.about import about
+
+
+def paid_order(ledger):
+    db,t,u,_=ledger;o=order(ledger);payments.accept(db,o,paid(o),'query','synthetic-paid');return o
+
+
+def success(order,row,query=False):
+    result=dict(code='10000',trade_no=order.provider_trade_no,out_trade_no=order.order_no)
+    if query:result.update(out_request_no=row.id,refund_amount='100.00',refund_status='REFUND_SUCCESS')
+    else:result.update(refund_fee='100.00',fund_change='Y')
+    return result
+
+
+def test_full_refund_once_restores_unchanged_subscription(ledger,monkeypatch):
+    db,t,u,_=ledger;before=payments.snapshot(t);o=paid_order(ledger)
+    r=service.request_refund(db,o.order_no,t,u,'合成测试不再使用服务','request-key-1')
+    assert service.request_refund(db,o.order_no,t,u,'相同申请无需再退','request-key-1').id==r.id
+    calls=[];monkeypatch.setattr(gateway,'alipay_call',lambda *a:(calls.append(a[-1]) or success(o,r)))
+    service.process_refund(db,r.id,u,True,'合成运营审核确认全额退款')
+    assert r.state=='succeeded' and r.entitlement=='restored' and payments.snapshot(t)==before
+    service.process_refund(db,r.id,u,True,'重复请求不得重新退款')
+    assert len(calls)==1 and calls[0]['out_request_no']==r.id and o.fulfillment=='refunded'
+    payments.accept(db,o,paid(o),'query','replayed-paid')
+    assert payments.snapshot(t)==before and len(list(db.scalars(select(SubscriptionGrant))))==1
+
+
+def test_unknown_refund_uses_original_query(ledger,monkeypatch):
+    db,t,u,_=ledger;o=paid_order(ledger);r=service.request_refund(db,o.order_no,t,u,'网络中断等待原单核对','request-key-2')
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:(_ for _ in ()).throw(gateway.PaymentError('合成网络未完成')))
+    service.process_refund(db,r.id,u,True,'合成运营审核确认全额退款');assert r.state=='unknown'
+    with pytest.raises(HTTPException):service.process_refund(db,r.id,u,True,'不能换新号再次退款')
+    calls=[];monkeypatch.setattr(gateway,'alipay_call',lambda *a:(calls.append(a[-2:]) or success(o,r,True)))
+    service.process_refund(db,r.id,u,False)
+    assert r.state=='succeeded' and calls[0][0]=='alipay.trade.fastpay.refund.query' and calls[0][1]['out_request_no']==r.id
+
+
+def test_refund_changed_period_not_overwritten_wrong_tenant_hidden(ledger,monkeypatch):
+    db,t,u,_=ledger;o=paid_order(ledger)
+    with pytest.raises(HTTPException) as ex:service.request_refund(db,o.order_no,SimpleNamespace(id=t.id+10),u,'跨租户请求无权办理','request-key-3')
+    assert ex.value.status_code==404
+    r=service.request_refund(db,o.order_no,t,u,'合成订阅申请全额退回','request-key-3');t.expires_at='2099-01-01';db.commit()
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:success(o,r))
+    service.process_refund(db,r.id,u,True,'合成运营审核确认全额退款')
+    assert r.state=='succeeded' and r.entitlement=='needs_review' and t.expires_at=='2099-01-01'
+    from app.billing_models import UserNotice
+    assert all('needs_review' not in n.message for n in db.scalars(select(UserNotice)))
+
+
+def test_invoice_blocks_refund(ledger):
+    db,t,u,_=ledger;o=paid_order(ledger)
+    db.add(SubscriptionInvoice(order_no=o.order_no,tenant_id=t.id,amount_fen=o.amount_fen,buyer={'name':'合成买方'}));db.commit()
+    with pytest.raises(HTTPException):service.request_refund(db,o.order_no,t,u,'先核发票红冲状态','request-key-4')
+
+
+def test_operator_info_revision_and_urls(ledger):
+    db,t,u,_=ledger
+    result=business_save(OperatorIn(expected_revision=0,company_name='合成软件运营企业',website_name='合成网站',icp_number='合成备案'),db,u)
+    assert result['revision']==1 and about(db)['developer']=='合成软件运营企业'
+    with pytest.raises(HTTPException):business_save(OperatorIn(expected_revision=0,company_name='不能覆盖新资料'),db,u)
+    with pytest.raises(HTTPException):business_save(OperatorIn(expected_revision=1,website_url='javascript:alert(1)'),db,u)
+
+
+def test_stripe_secrets_private_and_environment_bound(ledger):
+    db,t,u,_=ledger
+    result=cfg.save(db,'stripe',dict(app_id='pk_test_synthetic',merchant_id='acct_synthetic',public_origin='https://billing.example.test',environment='sandbox',encryption_mode='none'),dict(stripe_secret_key='sk_test_syntheticsecret',stripe_webhook_secret='whsec_syntheticsecret'))
+    assert result['validation']['ready'] and 'sk_test_syntheticsecret' not in json.dumps(result)
+    c=cfg.get_current(db,'stripe');assert not cfg.validate(c,dict(stripe_secret_key='sk_live_wrong',stripe_webhook_secret='whsec_test'))['ready']
+    with pytest.raises(ValueError):cfg.save(db,'stripe',dict(enabled=True))
+
+
+def test_stripe_signature_and_freshness():
+    material={'stripe_webhook_secret':'whsec_syntheticsecret'};stamp=str(int(time.time()));raw=b'{"id":"evt_synthetic","type":"checkout.session.completed"}'
+    sig=hmac.new(material['stripe_webhook_secret'].encode(),stamp.encode()+b'.'+raw,hashlib.sha256).hexdigest()
+    assert stripe.verified_event(material,raw,'t='+stamp+',v1='+sig)['id']=='evt_synthetic'
+    for body,header in [(raw+b' ','t='+stamp+',v1='+sig),(raw,'t=1,v1='+sig),(raw,'t='+stamp+',t='+stamp+',v1='+sig)]:
+        with pytest.raises(gateway.PaymentError):stripe.verified_event(material,body,header)
+
+
+def test_stripe_paid_requires_charge_time():
+    c=SimpleNamespace(environment='sandbox',merchant_id='acct_synthetic')
+    data=dict(id='cs_test_synthetic',mode='payment',livemode=False,client_reference_id='CWsynthetic',payment_status='paid',amount_total=500,currency='cny',payment_intent=dict(id='pi_synthetic',status='succeeded',amount_received=500,currency='cny',metadata={'cw_order_no':'CWsynthetic'},latest_charge={'created':int(time.time()),'status':'succeeded','paid':True,'payment_intent':'pi_synthetic','currency':'cny','amount':500}))
+    assert stripe.normalized(c,data)['trade_status']=='PAID'
+    data['payment_intent']['latest_charge']='ch_synthetic'
+    with pytest.raises(gateway.PaymentError):stripe.normalized(c,data)
+
+
+def test_stripe_http_checkout_webhook_exactly_once(ledger,monkeypatch):
+    from tests.test_payments import http_app
+    from app import auth_svc,models
+    from app.payment_models import PaymentOrder
+    db,t,u,engine=ledger;u.is_super_admin=False;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
+    cfg.save(db,'stripe',dict(app_id='pk_live_synthetic',merchant_id='acct_synthetic',public_origin='https://billing.example.test',environment='production',encryption_mode='none'),dict(stripe_secret_key='sk_live_syntheticsecret',stripe_webhook_secret='whsec_syntheticsecret'))
+    c=cfg.get_current(db,'stripe');c.connection_test={'ok':True};db.commit();cfg.save(db,'stripe',dict(enabled=True))
+    calls=[];state={'paid':False,'expired':False}
+    def fake_call(material,method,path,data=None,key=None):
+        calls.append((method,path,data,key))
+        if path=='/account':return dict(id='acct_synthetic',charges_enabled=True)
+        if path=='/checkout/sessions':
+            state['number']=data['client_reference_id'];return dict(id='cs_synthetic',url='https://checkout.stripe.com/c/pay/cs_synthetic',livemode=True)
+        if path.startswith('/checkout/sessions/'):
+            return dict(id='cs_synthetic',mode='payment',livemode=True,client_reference_id=state['number'],payment_status='paid' if state['paid'] else 'unpaid',status='expired' if state['expired'] else 'complete' if state['paid'] else 'open',amount_total=10000,currency='cny',payment_intent=dict(id='pi_synthetic',status='succeeded',amount_received=10000,currency='cny',metadata={'cw_order_no':state['number']},latest_charge=dict(status='succeeded',paid=True,payment_intent='pi_synthetic',currency='cny',amount=10000,created=int(time.time()))) if state['paid'] else None)
+        raise AssertionError('Unexpected Stripe API path')
+    monkeypatch.setattr(stripe,'call',fake_call)
+    client=http_app(ledger,monkeypatch);h={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    q=client.post('/api/billing/quote',headers=h,json={'plan_code':'standard'}).json()
+    result=client.post('/api/billing/orders',headers=h,json=dict(plan_code='standard',provider='stripe',idempotency_key='stripe-http-synthetic',quote_token=q['quote_token']))
+    assert result.status_code==201,result.text
+    number=result.json()['order_no']
+    assert client.post('/api/billing/orders/'+number+'/checkout',headers=h).status_code==200
+    assert len([c for c in calls if c[0]=='POST'])==1
+    state['paid']=True
+    event=json.dumps(dict(id='evt_http_synthetic',type='checkout.session.completed',livemode=True,data={'object':{'id':'cs_synthetic','client_reference_id':number}})).encode()
+    stamp=str(int(time.time()));sig=hmac.new(b'whsec_syntheticsecret',stamp.encode()+b'.'+event,hashlib.sha256).hexdigest();headers={'stripe-signature':'t='+stamp+',v1='+sig}
+    assert client.post('/api/payments/stripe/notify',content=event,headers=headers).status_code==200
+    assert client.post('/api/payments/stripe/notify',content=event,headers=headers).status_code==200
+    db.expire_all();o=db.get(PaymentOrder,number)
+    assert o.state=='paid' and o.fulfillment=='applied' and len(list(db.scalars(select(SubscriptionGrant))))==1
+    assert client.post('/api/payments/stripe/notify',content=event+b' ',headers=headers).status_code==400
+    assert len(list(db.scalars(select(SubscriptionGrant))))==1
+
+
+def test_stripe_closed_unpaid_session_has_stable_identity():
+    c=SimpleNamespace(environment='sandbox',merchant_id='acct_synthetic')
+    result=stripe.normalized(c,dict(id='cs_expired',mode='payment',livemode=False,client_reference_id='CWexpired',payment_status='unpaid',status='expired',amount_total=500,currency='cny',payment_intent=None))
+    assert result['trade_status']=='CLOSED' and result['trade_no']=='cs_expired' and result['paid_timestamp'] is None

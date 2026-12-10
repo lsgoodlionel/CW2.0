@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from .database import get_db
 from . import models,payment_config as configs,payment_service as service,payment_crypto as crypto,payment_providers as gateways
 from .payment_models import PaymentConfig,PaymentOrder,SubscriptionGrant
+from . import billing_models  # Register subscription aftercare/notice tables for isolated sessions.
 from .transaction_models import TransactionConnection  # Register event-subscriber storage before test/standalone create_all.
 from .routers.platform import require_super_admin,plan_catalog
 from .auth_mw import current_user
@@ -19,7 +20,7 @@ from .tenant import set_current_tenant
 from .config import is_saas
 
 router=APIRouter(tags=['payments'])
-Provider=Literal['alipay','wechat','apple','bank']
+Provider=Literal['alipay','wechat','stripe','apple','bank']
 
 async def bounded_body(request,limit):
     chunks=[];size=0
@@ -48,7 +49,7 @@ def order_for(db,number,tenant):
 
 @router.get('/api/platform/payments')
 def settings_list(db:Session=Depends(get_db),_=Depends(require_super_admin)):
-    return [dict(provider=k,label=v,implemented=k in {'alipay','wechat'},settings=configs.public(configs.get_current(db,k))) for k,v in configs.PROVIDERS.items()]
+    return [dict(provider=k,label=v,implemented=k in {'alipay','wechat','stripe'},settings=configs.public(configs.get_current(db,k))) for k,v in configs.PROVIDERS.items()]
 
 @router.put('/api/platform/payments/{provider}')
 async def settings_save(provider:Provider,request:Request,db:Session=Depends(get_db),_=Depends(require_super_admin)):
@@ -86,6 +87,9 @@ async def material_upload(provider:Provider,kind:str,file:UploadFile=File(...),e
 def connection_test(provider:Provider,db:Session=Depends(get_db),_=Depends(require_super_admin)):
     config,material=service.current_config(db,provider,enabled=False)
     try:
+        if provider=='stripe':
+            from .stripe_gateway import verify_account
+            config.connection_test={**verify_account(config,material),'at':service.now().isoformat()};db.commit();return config.connection_test
         result=gateways.query(config,material,'CWPROBE'+uuid.uuid4().hex)
         expected=result.get('sub_code')=='ACQ.TRADE_NOT_EXIST' if provider=='alipay' else result.get('code')=='ORDER_NOT_EXIST'
         outcome=dict(ok=expected,message='官方网关响应验签通过，合成测试订单不存在（预期）；未创建真实付款、未更改套餐' if expected else '响应已验签，但返回非预期结果；请核对产品权限、环境与收款主体')
@@ -141,7 +145,7 @@ def manual_resolution(number:str,payload:ManualResolution,db:Session=Depends(get
 @router.get('/api/billing')
 def billing(include_archived:bool=False,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
     channels=[]
-    for provider in ('alipay','wechat'):
+    for provider in ('alipay','wechat','stripe'):
         c=configs.get_current(db,provider)
         if c:
             p=configs.public(c)
@@ -154,7 +158,7 @@ class QuoteIn(BaseModel):
     plan_code:str=Field(max_length=20)
 class OrderIn(QuoteIn):
     replacement_for:str|None=Field(default=None,max_length=64)
-    provider:Literal['alipay','wechat']
+    provider:Literal['alipay','wechat','stripe']
     idempotency_key:str=Field(min_length=8,max_length=64,pattern=r'^[A-Za-z0-9_-]+$')
     accept_replace_period:bool=Field(default=False,strict=True)
     quote_token:str=Field(pattern=r'^[0-9a-f]{64}$')
@@ -195,12 +199,31 @@ def order_refresh(number:str,db:Session=Depends(get_db),tenant=Depends(tenant_ad
     except gateways.PaymentError as exc:raise HTTPException(409,str(exc)) from None
 
 @router.post('/api/payments/{provider}/notify')
-async def notify(provider:Literal['alipay','wechat'],request:Request,db:Session=Depends(get_db)):
+async def notify(provider:Literal['alipay','wechat','stripe'],request:Request,db:Session=Depends(get_db)):
     set_current_tenant(None)
     raw=await bounded_body(request,65536)
     if len(raw)>65536:return PlainTextResponse('failure',status_code=413)
     try:
         text=raw.decode('utf-8')
+        if provider=='stripe':
+            from . import stripe_gateway
+            verified_event=None;matching_config=None
+            for candidate_config in db.scalars(select(PaymentConfig).where(PaymentConfig.provider=='stripe').order_by(PaymentConfig.created_at.desc()).limit(100)):
+                try:
+                    event=stripe_gateway.verified_event(crypto.unseal(candidate_config.encrypted_material),raw,request.headers.get('stripe-signature',''))
+                    if bool(event.get('livemode'))!=(candidate_config.environment=='production'):continue
+                    verified_event=event;matching_config=candidate_config;break
+                except (ValueError,HTTPException):continue
+            if verified_event is None:raise ValueError()
+            if verified_event.get('type') not in {'checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired'}:return JSONResponse({'received':True})
+            session=verified_event.get('data',{}).get('object',{})
+            order=db.get(PaymentOrder,session.get('client_reference_id',''))
+            saved=db.get(PaymentConfig,order.config_id) if order and order.provider=='stripe' else None
+            if not saved or (saved.merchant_id,saved.environment)!=(matching_config.merchant_id,matching_config.environment) or session.get('id')!=order.checkout_data.get('session_id'):raise ValueError()
+            config,material=service.effective_config(db,order)
+            data=stripe_gateway.query(config,material,session['id'])
+            service.accept(db,order,data,'stripe_notify',verified_event['id'])
+            return JSONResponse({'received':True})
         if provider=='alipay':
             pairs=parse_qsl(text,keep_blank_values=True,max_num_fields=100)
             data=dict(pairs)

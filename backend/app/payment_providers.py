@@ -121,6 +121,9 @@ def wechat_notify(config,material,raw,headers):
     except Exception:raise PaymentError('微信回调解密或事件类型校验未通过') from None
 
 def checkout(config,material,order):
+    if config.provider=='stripe':
+        from .stripe_gateway import checkout as stripe_checkout
+        return stripe_checkout(config,material,order)
     subject='CW2.0 '+order.plan_snapshot['name']
     notify=config.public_origin+'/api/payments/'+config.provider+'/notify'
     if config.provider=='alipay':
@@ -136,6 +139,9 @@ def checkout(config,material,order):
         raise PaymentError('微信未返回有效Native收款码，请检查产品开通和商户配置')
     return dict(kind='qrcode',url=result['code_url'])
 
-def query(config,material,order_no):
+def query(config,material,order_no,session_id=None):
+    if config.provider=='stripe':
+        from .stripe_gateway import query as stripe_query
+        return stripe_query(config,material,session_id)
     if config.provider=='alipay':return alipay_call(config,material,'alipay.trade.query',dict(out_trade_no=order_no))
     return wechat_call(config,material,'GET','/v3/pay/transactions/out-trade-no/'+quote(order_no,safe='')+'?'+urlencode({'mchid':config.merchant_id}))
