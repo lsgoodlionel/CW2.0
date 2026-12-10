@@ -54,6 +54,10 @@ def settlement_plan(document_id:int,payload:SettlementRequest,db:Session=Depends
 def settlement_confirm(document_id:int,payload:SettlementConfirmation,db:Session=Depends(get_db),user=Depends(current_user)):
     from .intake_router import _guard, _tenant_id, _save_reconciled_draft
     _guard(user,'view');_guard(user,'create');_tenant_id()
+    # SQLite 的 FOR UPDATE 不加锁。先取得写事务，避免预览重算沿用并发提交前的原件缓存。
+    connection = db.connection()
+    if connection.dialect.name == 'sqlite' and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql('BEGIN IMMEDIATE')
     docs=_load_documents(db,payload.document_ids)
     if document_id not in payload.document_ids:raise HTTPException(422,'当前原件须包含在本次资料中')
     linked={d.voucher_id for d in docs}
