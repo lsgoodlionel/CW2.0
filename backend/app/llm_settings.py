@@ -115,6 +115,26 @@ def read_settings(db: Session = Depends(get_db)):
     return _out(_get(db))
 
 
+def model_error(exc):
+    """Classify without persisting gateway bodies, URLs, keys or exception text."""
+    from .intake_llm import ModelResponseError
+    if isinstance(exc, HTTPError):
+        code = exc.code
+        reason = {401:'密钥无效',403:'没有模型调用权限',404:'推理端点或模型不存在',429:'额度不足或请求限流'}.get(code, '网关拒绝推理请求' if code < 500 else '上游服务异常')
+        return dict(code='http_'+str(code), message=f'HTTP {code}：{reason}；请核对推理接口、模型及网关日志')
+    if isinstance(exc, TimeoutError) or isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError):
+        return dict(code='timeout', message='推理超时；请核对模型负载及配置的单次超时')
+    if isinstance(exc, ModelResponseError):
+        code = str(exc)
+        labels = dict(response_too_large='响应超出安全大小限制', truncated='模型输出被截断', refused='模型拒绝回答', empty_response='模型返回空内容', invalid_json_object='响应不是JSON对象', invalid_candidate='返回了候选范围外的科目', invalid_response='推理响应缺少有效choices/message字段')
+        return dict(code=code, message=labels.get(code,'模型响应不符合契约'))
+    if isinstance(exc, json.JSONDecodeError):
+        return dict(code='invalid_json', message='网关或模型返回内容不是有效JSON')
+    if isinstance(exc, (KeyError, IndexError, TypeError)):
+        return dict(code='invalid_response', message='推理响应缺少有效choices/message或字段类型错误')
+    return dict(code='network_error', message='网络或TLS连接失败，请核对网关可达性')
+
+
 @router.post('/evaluate', dependencies=[Depends(require_admin)])
 def evaluate_saved_model(db: Session = Depends(get_db)):
     """仅以发行版公开案例测试真实推理，不发送当前企业原件，不写财务账。"""
@@ -147,22 +167,27 @@ def evaluate_saved_model(db: Session = Depends(get_db)):
         start = time.monotonic()
         predicted = None
         status = 'abstained'
+        diagnostic = None
         try:
             answer = _ask_model(row.base_url, row.model, key, '；'.join(sample['model_signals']),
                 f"role={sample['expected_role']};event={sample['expected_event']}",
                 [dict(account_id=a.id, code=a.code, category=a.category, direction=a.direction) for a in allowed],
-                timeout_seconds=row.timeout_seconds or 20)
+                timeout_seconds=row.timeout_seconds or 20, diagnostics=True)
             if answer:
                 matches = [a for a in allowed if type(answer.get('account_id')) is int and a.id == answer['account_id']]
                 confidence = answer.get('confidence')
                 if matches and type(confidence) in (int,float) and 0 <= confidence <= 1:
                     predicted = matches[0].code
                     status = 'correct' if predicted == sample['expected_account_code'] else 'incorrect'
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+                else:
+                    status = 'error'
+                    diagnostic = dict(code='invalid_candidate', message='模型候选科目或置信度无效；请核对模型输出契约')
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             status = 'error'
+            diagnostic = model_error(exc)
         results.append(dict(case_id=sample['id'], answer_kind=sample['answer_kind'], source_url=sample['source_url'],
             expected_account_code=sample['expected_account_code'], predicted_account_code=predicted,
-            status=status, latency_ms=round((time.monotonic()-start)*1000)))
+            status=status, diagnostic=diagnostic, latency_ms=round((time.monotonic()-start)*1000)))
         if len(results) == 4:
             break
     total = len(results)
@@ -219,9 +244,16 @@ def test_settings(db: Session = Depends(get_db)):
         model_ids = [item.get("id") for item in data.get("data", []) if isinstance(item, dict)]
         if row.model and row.model not in model_ids:
             return TestResult(ok=False, message="连接成功，但模型列表未包含所选模型")
-        return TestResult(ok=True, message="连接成功，模型可用" if row.model else "连接成功")
-    except (HTTPError, URLError, TimeoutError, ValueError, KeyError):
-        return TestResult(ok=False, message="连接失败，请检查接口地址、密钥和模型权限")
+        if not row.model:
+            return TestResult(ok=False, message="模型目录连接成功；请先选择模型再验证推理")
+        from .intake_llm import _ask_model
+        answer = _ask_model(row.base_url, row.model, key, '办公用品', 'role=buyer;event=expense',
+                            [dict(account_id=1, code='6602')], timeout_seconds=row.timeout_seconds or 20, diagnostics=True)
+        if not answer or type(answer.get('confidence')) not in (int, float) or not 0 <= answer['confidence'] <= 1:
+            return TestResult(ok=False, message="模型目录连接成功，但推理未返回有效候选；请运行公开案例评估")
+        return TestResult(ok=True, message="模型目录与单次公开输入推理均通过；科目准确性请运行公开案例评估")
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        return TestResult(ok=False, message=model_error(exc)["message"])
 
 
 class _NoRedirect(HTTPRedirectHandler):

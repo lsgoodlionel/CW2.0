@@ -272,3 +272,11 @@ def test_subscription_prediction_does_not_invent_fulfillment_or_tax(connected):
     p=svc.proposal(db,row)
     assert p['scenario']['key']=='subscription' and not p['ready'] and not p['entries']
     assert '履约' in p['scenario']['require']
+
+
+def test_app_registration_follows_only_current_online_fingerprint(connected):
+ db,_,_,_,conn=connected
+ def registration():return next(c for c in cfg.public(db,conn)['validation']['checks'] if c['label']=='应用证书与AppID平台登记关系')
+ assert registration()['ok']
+ conn.settings_json={**conn.settings_json,'app_id':'2026000000000001'}
+ assert not registration()['ok']

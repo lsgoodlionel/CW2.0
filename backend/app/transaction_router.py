@@ -97,7 +97,13 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
         if not row.voucher_id:
             p=svc.proposal(db,row);item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
         items.append(item)
-    return dict(total=total,items=items,runs=[run_out(r) for r in db.scalars(select(TransactionRun).where(TransactionRun.tenant_id==get_current_tenant()).order_by(TransactionRun.created_at.desc()).limit(30))])
+    runs_query=select(TransactionRun).where(TransactionRun.tenant_id==get_current_tenant())
+    counts_query=select(ExternalTransaction.state,func.count()).where(ExternalTransaction.tenant_id==get_current_tenant())
+    if connection_id:
+        runs_query=runs_query.where(TransactionRun.connection_id==connection_id)
+        counts_query=counts_query.where(ExternalTransaction.connection_id==connection_id)
+    counts=dict(db.execute(counts_query.group_by(ExternalTransaction.state)).all())
+    return dict(total=total,items=items,state_counts=counts,runs=[run_out(r) for r in db.scalars(runs_query.order_by(TransactionRun.created_at.desc(),TransactionRun.id.desc()).limit(30))])
 
 @router.get('/api/transaction-feed/{number}/preview')
 def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):

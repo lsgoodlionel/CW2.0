@@ -287,3 +287,61 @@ def test_platform_can_restore_global_account_without_changing_member_state(confi
  assert user.is_active and member.is_active
  row=next(r for r in list_members(t.id,db,operator) if r['user_id']==user.id)
  assert row['is_active'] and row['member_active'] and row['global_active']
+
+
+def test_saved_verified_contact_visible_before_confirmer_login_email_binding(configured):
+ from app.email_router import company_notifications
+ db,t,u,_,_,_=configured
+ u.is_super_admin=False;u.email='';u.email_verified_at=None
+ db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True))
+ t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=u.id;db.commit()
+ set_current_tenant(t.id)
+ try:
+  out=company_notifications(db,u)
+  assert out['email']=='billing@example.test' and out['address_verified'] and out['verified_at']
+  assert not out['verified'] and '本人邮箱验证' in out['status_reason']
+  assert mail.recipients(db,t.id)==[]
+  u.email='owner@example.test';u.email_verified_at=mail.now();db.commit()
+  assert company_notifications(db,u)['verified']
+ finally:set_current_tenant(None)
+
+
+def test_platform_super_admin_has_no_current_tenant_and_plan_code_is_server_generated(configured,monkeypatch):
+ from app.routers import platform
+ db,t,u,_,_,_=configured
+ monkeypatch.setattr(platform,'is_saas',lambda:True)
+ u.is_super_admin=True;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id));db.commit()
+ assert platform._platform_user_out(db,u)['tenants']==[]
+ one=platform.create_plan(platform.PlanIn(name='合成月套餐',billing_cycle='month',price=10),db,u)
+ two=platform.create_plan(platform.PlanIn(name='合成月套餐',billing_cycle='month',price=10),db,u)
+ assert one['code']!=two['code'] and one['code'].startswith('p')
+ saved=platform.save_plan(one['code'],platform.PlanIn(name='改名'),db,u)
+ assert saved['code']==one['code']
+
+
+def test_http_existing_employee_position_then_company_selection_and_notifications(configured,monkeypatch):
+ from app.routers import personnel,company,platform
+ from app.email_router import router as email_router
+ db,t,u,_,_,_=configured
+ u.is_super_admin=False;u.email='owner@example.test';u.email_verified_at=mail.now()
+ db.add_all([models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True),models.CompanyInfo(tenant_id=t.id,name='合成企业',tax_number='SYNTHETIC')]);db.commit()
+ client=http_app(configured[:4],monkeypatch)
+ for router in (personnel.router,company.router,email_router,platform.router):client.app.include_router(router)
+ headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+ r=client.post('/api/personnel/employees',headers=headers,json={'name':'合成员工','status':'active','positions':[]})
+ assert r.status_code==201,r.text
+ employee=r.json();ident=employee['id']
+ options=client.get('/api/company/staff-options',headers=headers).json()
+ role=next(r for r in options['roles'] if r['key']=='bookkeeper')
+ assert not role['candidates'] and '会计' in role['required_positions']
+ employee['positions']=[{'role_type':'staff','position':'会计','org_unit_id':None}]
+ assert client.put('/api/personnel/employees/'+str(ident),headers=headers,json=employee).status_code==200
+ options=client.get('/api/company/staff-options',headers=headers).json()
+ assert next(r for r in options['roles'] if r['key']=='bookkeeper')['candidates'][0]['id']==ident
+ payload=client.get('/api/company',headers=headers).json();payload['bookkeeper_employee_id']=ident
+ r=client.put('/api/company',headers=headers,json=payload);assert r.status_code==200,r.text
+ assert client.get('/api/company',headers=headers).json()['bookkeeper_employee_id']==ident
+ assert len(client.get('/api/personnel/employees',headers=headers).json())==1
+ t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=u.id;db.commit()
+ r=client.get('/api/company/notifications',headers=headers);assert r.status_code==200 and r.json()['email']=='billing@example.test' and r.json()['verified']
+ assert client.get('/api/platform/users',headers=headers).status_code==403

@@ -62,6 +62,11 @@ def public(db,conn):
         material=unseal(conn);validation=identity(conn,material).validation if conn.provider=='alipay' else dict(ready=False,checks=[dict(label='通道状态',ok=False,message='仅预设配置，取得官方资料并实现银行/微信协议后才能启用')])
         material_status={k:bool(v) for k,v in material.items()}
     except HTTPException:validation={'ready':False,'checks':[dict(label='材料解密',ok=False,message='需要原AUTH_SECRET或重新上传材料')]};material_status={}
+    online = bool(conn.validation.get('ok') and conn.verified_fingerprint == signature(conn)
+                  and conn.company_fingerprint == company_stamp(company(db)))
+    for check in validation.get('checks', []):
+        if check['label'] == '应用证书与AppID平台登记关系' and online:
+            check.update(ok=True, message='当前配置已通过官方只读接口响应验签，登记关系已在线确认；证书CN不必是AppID')
     return dict(id=conn.id,provider=conn.provider,revision=conn.revision,settings=conn.settings_json,enabled=conn.enabled,auto_sync=conn.auto_sync,auto_draft=conn.auto_draft,
         rules=conn.rules,validation=validation,material_status=material_status,connection_test=conn.validation,last_sync_at=conn.last_sync_at,
         company_matches=conn.company_fingerprint==company_stamp(company(db)),notify_path='/api/transaction-feed/alipay/notify/'+conn.id)

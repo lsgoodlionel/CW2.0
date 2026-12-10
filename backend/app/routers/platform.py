@@ -102,7 +102,7 @@ def _platform_user_out(db: Session, u: models.User) -> dict:
     return {
         "id": u.id, "username": u.username, "display_name": u.display_name,
         "is_super_admin": u.is_super_admin, "is_active": u.is_active,
-        "tenants": list(names),
+        "tenants": [] if is_saas() and u.is_super_admin else list(names),
     }
 
 
@@ -360,6 +360,16 @@ def plan_catalog(db):
 @router.get("/plans")
 def list_plans(db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
     return plan_catalog(db)
+
+
+@router.post("/plans", status_code=201)
+def create_plan(payload: PlanIn, db: Session = Depends(get_db), actor: models.User = Depends(require_super_admin)):
+    from uuid import uuid4
+    # 服务端分配稳定编号，不受客户端名称/列表顺序影响。
+    code = "p" + uuid4().hex[:19]
+    while any(p["code"] == code for p in plan_catalog(db)):
+        code = "p" + uuid4().hex[:19]
+    return save_plan(code, payload, db, actor)
 
 
 @router.put("/plans/{code}")

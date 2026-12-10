@@ -35,8 +35,12 @@ class AccountSuggestion:
     feedback_status: str | None = None
 
 
+class ModelResponseError(ValueError):
+    """Only safe, fixed diagnostic codes may cross the API/audit boundary."""
+
+
 def _ask_model(base_url: str, model: str, api_key: str, description: str,
-               context: str, allowed_accounts: list[dict], *, timeout_seconds: int = 8) -> dict | None:
+               context: str, allowed_accounts: list[dict], *, timeout_seconds: int = 8, diagnostics: bool = False) -> dict | None:
     # 网关仅看到本次请求的临时序号和 CW 公共目录，不发送账套数据库 ID 或自定义名称、编码。
     identifiers = {}
     choices = []
@@ -78,14 +82,29 @@ def _ask_model(base_url: str, model: str, api_key: str, description: str,
     with build_opener(_NoRedirect()).open(request, timeout=timeout_seconds) as response:
         raw = response.read(16_385)
     if len(raw) > 16_384:
-        return None
+        raise ModelResponseError('response_too_large')
     response_data = json.loads(raw)
-    content = response_data["choices"][0]["message"]["content"]
+    if not isinstance(response_data, dict) or not isinstance(response_data.get('choices'), list) or not response_data['choices']:
+        raise ModelResponseError('invalid_response')
+    choice = response_data['choices'][0]
+    if not isinstance(choice, dict) or not isinstance(choice.get('message'), dict):
+        raise ModelResponseError('invalid_response')
+    if choice.get('finish_reason') == 'length':
+        raise ModelResponseError('truncated')
+    if choice['message'].get('refusal'):
+        raise ModelResponseError('refused')
+    content = choice["message"].get("content")
+    if not content:
+        raise ModelResponseError('empty_response')
     answer = json.loads(content) if isinstance(content, str) else None
     if not isinstance(answer, dict):
-        return None
+        raise ModelResponseError('invalid_json_object')
     index = answer.get("account_id")
+    if index is None:
+        return None
     if type(index) is not int or index not in identifiers:
+        if diagnostics:
+            raise ModelResponseError('invalid_candidate')
         return None
     return {"account_id": identifiers[index], "reason": answer.get("reason"),
             "confidence": answer.get("confidence")}

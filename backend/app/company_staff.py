@@ -57,7 +57,7 @@ def apply_staff(db, company, values):
 def options(db,company):
     employees=candidates(db)
     return dict(employees=[dict(id=e.id,name=e.name,employee_no=e.employee_no) for e in employees],roles=[dict(key=role,label=LABELS[role],employee_id=resolve(db,company,role).id if resolve(db,company,role) else None,
-        matched=bool(resolve(db,company,role)),legacy_name=getattr(company,role),
+        matched=bool(resolve(db,company,role)),legacy_name=getattr(company,role),required_positions=sorted(TITLES[role]),
         candidates=[dict(id=e.id,name=e.name,employee_no=e.employee_no,positions=sorted(titles(e)))
                     for e in employees if titles(e)&TITLES[role]]) for role in STAFF],
         guidance='按本账套在职员工及任职匹配；同名须显式选择，离职或岗位不匹配不能签收。会计主管须绑定登录账号。')
