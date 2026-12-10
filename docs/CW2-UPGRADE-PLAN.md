@@ -881,7 +881,7 @@ Chrome只读核实：现有支付宝返回“服务费”与“交易”，旧�
 - [x] 平台维护运营企业/网站/备案信息，关于系统显示开发者企业；系统信息采用紧凑响应式布局。支付证书显示中文有效状态、序号/指纹摘要及复制，不展示密钥。
 - [x] 备份v42将新增5张全局表纳入全站恢复，兼容旧v41（新增部分默认为空）；不进入企业ZIP。恢复后开票配置停用/待验证，待处理FROM消息暂停，人员通知按稳定账号重映射，不自动续办资金或税务操作。
 - [x] 合成Chrome已验证租户退款/发票申请、平台审核退款、开票提交/查询、个人消息；均为假网关/假SMTP。Stripe真实HTTP合成回调重复两次只发放一次，篡改签名拒绝；未知退款/开票不重复发起、跨企业拒绝、邮箱/配置变更失效、v42全局恢复/企业导出隔离已有专项。
-- [x] 最终CI同路径全量1173通过/7既有跳过，独立模块全部通过；浏览器后补断言专项19通过，PostgreSQL新增19及相关68共87通过；最终前端构建、306类型契约、法规12项/代码指纹、版本/备份v42、Compose/部署脚本与diff检查通过。无真实退款、开票、卡支付或SMTP投递。
+- [x] CI同路径首轮全量1173通过/7既有跳过，独立模块全部通过；后补开票并发终态保护20项通过（FROM先确认开具时，迟到受理/早期查询不覆盖正式发票），PostgreSQL新增19及相关68共87通过；最终前端构建、306类型契约、法规12项/代码指纹、版本/备份v42、Compose/部署脚本与diff检查通过。无真实退款、开票、卡支付或SMTP投递。
 - [ ] 固定SHA的CI、自动补丁版本、双镜像、三平台包与Release全部通过后交运维；正式网关HTTP接入、真实商户开票/退款及Stripe真实卡支付仍须部署后分项验收。
 
 **支付宝接入依据及实际边界：** [FROM官方接入说明](https://opendocs.alipay.com/common/02km9j)、[乐企正向开票流程](https://opendocs.alipay.com/open/0hkkqm?pathHash=156200d4)、[开票申请](https://opendocs.alipay.com/mini/031f9074_alipay.commerce.ec.industryinvoice.invoiceapply.create)、[原申请查询](https://opendocs.alipay.com/mini/45168e10_alipay.commerce.ec.industryinvoice.invoiceapply.query)、[企业产品查询](https://opendocs.alipay.com/mini/a52ef6fc_alipay.commerce.ec.industryinvoice.company.query)。上述为接口协议，不代替税务分类和法律判断。已见权限集主要是产品开通/状态查询，不能仅凭支付证书证明正向开票产品及默认商品已就绪；保存后须由正式在线只读验证确认销售主体、产品和默认商品。乐企无沙箱，开发只用假网关；红字开票/失败重开不自动执行，异常交官方平台核验。

@@ -164,3 +164,23 @@ def test_platform_v42_backup_and_tenant_export_isolation(ready_invoice,monkeypat
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         private=json.loads(z.read('data.json'));assert not private.get('platform_payments')
     set_current_tenant(None)
+
+
+def test_issued_invoice_not_downgraded_by_late_create_or_query(ready_invoice,monkeypatch):
+    from sqlalchemy import update
+    from sqlalchemy.orm import Session
+    db,t,platform,owner,engine,o,buyer,_=ready_invoice
+    row=invoice.request(db,o.order_no,t,buyer,True)
+    row.state='requested';row.provider_apply_id='';db.commit()
+    def late_create(*args):
+        with Session(engine) as other:
+            other.execute(update(SubscriptionInvoice).where(SubscriptionInvoice.id==row.id).values(state='issued',provider_apply_id='2026000000000000000000000001',invoice_no='SYNTHETIC_FINAL',file_url='https://files.alipay.net/synthetic.pdf',result='合成通知已核验正式发票'))
+            other.commit()
+        return dict(code='10000',invoice_apply_id='2026000000000000000000000001')
+    monkeypatch.setattr(gateway,'alipay_call',late_create)
+    invoice.submit(db,row.id);db.refresh(row)
+    assert row.state=='issued' and row.invoice_no=='SYNTHETIC_FINAL'
+    result=query_result(row,o);result['invoice_status']='INVOICE_SUBMIT'
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:result)
+    invoice.query(db,row.id);db.refresh(row)
+    assert row.state=='issued' and row.invoice_no=='SYNTHETIC_FINAL' and '较早办理状态' in row.result

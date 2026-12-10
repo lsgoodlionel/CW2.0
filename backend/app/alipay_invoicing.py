@@ -113,8 +113,15 @@ def submit(db,ident):
     try:
         data=gateway.alipay_call(config,material,PREFIX+'invoiceapply.create',biz)
         if data.get('code')!='10000' or not isinstance(data.get('invoice_apply_id'),str) or not data['invoice_apply_id']:raise gateway.PaymentError('乐企尚未确认开票申请，请核对权限/产品/额度；勿重新创建，先按原申请号查询')
-        row.provider_apply_id=data['invoice_apply_id'];row.state='submitted';row.result='开票申请已提交，尚未取得正式发票；等待通知或查询'
-    except gateway.PaymentError as exc:row.state='unknown';row.result=str(exc)[:500]
+        # FROM通知可能在create返回前已查到正式发票；重新锁定读取，不让迟到受理覆盖终态。
+        care.locked_order(db,row.order_no)
+        row=db.scalar(select(SubscriptionInvoice).where(SubscriptionInvoice.id==ident).with_for_update().execution_options(populate_existing=True))
+        if row.state=='processing':
+            row.provider_apply_id=data['invoice_apply_id'];row.state='submitted';row.result='开票申请已提交，尚未取得正式发票；等待通知或查询'
+    except gateway.PaymentError as exc:
+        db.rollback();row=db.get(SubscriptionInvoice,ident);care.locked_order(db,row.order_no)
+        row=db.scalar(select(SubscriptionInvoice).where(SubscriptionInvoice.id==ident).with_for_update().execution_options(populate_existing=True))
+        if row.state=='processing':row.state='unknown';row.result=str(exc)[:500]
     row.updated_at=payments.now();db.commit();return row
 
 
@@ -138,8 +145,12 @@ def query(db,ident):
             p=urlsplit(str(data.get('pdf_file_url','')))
             if p.scheme!='https' or p.username or p.password or not p.hostname or not any(p.hostname==d or p.hostname.endswith('.'+d) for d in ('alipay.com','alipay.net','alipayobjects.com')):raise gateway.PaymentError('发票文件地址非官方HTTPS地址，请运营方核验，不自动下载或跳转')
             row.state='issued';row.invoice_no=str(data['invoice_no'])[:100];row.file_url=data['pdf_file_url'];row.result='官方网关验签及抬头、税号、原申请、金额核对通过，发票已开具'
-        elif status in {'INIT','INVOICE_SUBMIT'}:row.state='submitted';row.result='乐企已接收，发票尚在办理，请稍后查询'
-        else:row.state='failed';row.result='乐企开票未完成；错误码 '+str(data.get('invoice_fail_code','待核'))[:64]+'。请核开票员授权、商品、额度或税务状态，不自动另建申请'
+        elif status in {'INIT','INVOICE_SUBMIT'}:
+            if row.state!='issued':row.state='submitted';row.result='乐企已接收，发票尚在办理，请稍后查询'
+            else:row.result='原正式发票已核验；本次返回较早办理状态，保留原发票，请运营方核原申请'
+        else:
+            if row.state!='issued':row.state='failed'
+            row.result='乐企开票状态需核验；错误码 '+str(data.get('invoice_fail_code','待核'))[:64]+'。请核开票员授权、商品、额度或税务状态，不自动另建申请'
         row.provider_apply_id=str(data.get('invoice_apply_id',''))[:100];row.updated_at=payments.now();db.commit()
     except (gateway.PaymentError,InvalidOperation) as exc:
         db.rollback();row=db.get(SubscriptionInvoice,ident);row.result=str(exc)[:500] if isinstance(exc,gateway.PaymentError) else '发票金额格式异常，请核原申请';row.updated_at=payments.now();db.commit()
