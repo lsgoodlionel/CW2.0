@@ -116,10 +116,54 @@ def test_sync_empty_is_not_failure_and_page_dedup(connected,monkeypatch):
     db,_,_,_,conn=connected
     monkeypatch.setattr(provider,'account_logs',lambda *a:([],b'[]'))
     run=svc.sync(db,conn,'2026-12-08');assert run.status=='no_data' and db.query(ExternalTransaction).count()==0
-    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash()],b'raw-synthetic-verified'))
+    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash(trans_amount='-2.50')],b'raw-synthetic-verified'))
     first=svc.sync(db,conn,'2026-12-08');second=svc.sync(db,conn,'2026-12-08')
     assert first.imported==1 and second.duplicate==1 and db.query(ExternalTransaction).count()==1
     assert db.query(models.Voucher).count()==0
+
+@pytest.mark.parametrize('direction,amount', [('收入','-5.00'),('支出','0.03'),('收入','0'),('unknown','-0.03'),('','5.00')])
+def test_signed_accountlog_rejects_missing_direction_zero_and_conflicting_sign(direction,amount):
+    with pytest.raises(ValueError):
+        parser.normalized(cash(direction=direction,trans_amount=amount),source=parser.ALIPAY_ACCOUNTLOG)
+
+def test_signed_accountlog_keeps_fee_and_receipt_separate_and_deduplicates(connected,monkeypatch):
+    db,_,user,_,conn=connected
+    rows=[cash(direction='支出',trans_amount='-0.03'),
+          cash(account_log_id='RECEIPT',direction='收入',trans_amount='+5.00',type='交易收款')]
+    raw=json.dumps(rows,ensure_ascii=False).encode()
+    monkeypatch.setattr(provider,'account_logs',lambda *a:(rows,raw))
+    conn.auto_draft=True;db.commit()
+    first=svc.sync(db,conn,'2026-12-08')
+    assert (first.status,first.imported,first.duplicate)==('completed',2,0)
+    records=list(db.scalars(select(ExternalTransaction).order_by(ExternalTransaction.id)))
+    assert [(r.direction,r.amount_fen) for r in records]==[('out',3),('in',500)]
+    assert records[0].raw['trans_amount']=='-0.03'
+    assert db.scalar(select(TransactionStatement)).content==raw
+    # 费用生成待复核草稿；收款不凭资金到账推定履约收入，也不净额为4.97元。
+    fee,receipt=records
+    voucher=db.get(models.Voucher,fee.voucher_id)
+    assert voucher.status=='draft' and str(voucher.total_debit)=='0.03'
+    assert not receipt.voucher_id and not svc.proposal(db,receipt)['ready']
+    with pytest.raises(HTTPException):svc.ensure_postable(db,voucher)
+    svc.review(db,fee,user.id);svc.ensure_postable(db,voucher)
+    second=svc.sync(db,conn,'2026-12-08')
+    assert (second.status,second.imported,second.duplicate)==('completed',0,2)
+    assert db.query(ExternalTransaction).count()==2 and db.query(models.Voucher).count()==1
+
+def test_signed_accountlog_conflict_rolls_back_entire_batch(connected,monkeypatch):
+    db,_,_,_,conn=connected
+    rows=[cash(direction='收入',trans_amount='5.00'),cash(account_log_id='BAD',direction='收入',trans_amount='-0.03')]
+    monkeypatch.setattr(provider,'account_logs',lambda *a:(rows,b'synthetic rejected batch'))
+    run=svc.sync(db,conn,'2026-12-08')
+    assert run.status=='failed' and run.imported==0
+    assert db.query(TransactionStatement).count()==db.query(ExternalTransaction).count()==0
+
+def test_manual_file_cannot_opt_into_verified_signed_api(connected):
+    db,_,_,_,conn=connected
+    run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='upload',period='2026-12-08')
+    with pytest.raises(ValueError):
+        svc.ingest(db,conn,run,b'[]',[cash(trans_amount='-0.03')],'manual.json','application/json',False,source=parser.ALIPAY_ACCOUNTLOG)
+    assert db.query(TransactionStatement).count()==db.query(ExternalTransaction).count()==0
 
 def test_http_notify_signature_identity_and_no_double_cash(connected,ledger,keys,monkeypatch):
     db,t,_,_,conn=connected;client=http_app(ledger,monkeypatch);client.app.include_router(router)
@@ -171,7 +215,7 @@ def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeyp
     second=client.post('/api/company/transaction-connections/'+conn.id+'/sync',headers=headers,json={'day':'2026-12-08'})
     assert first.status_code==202 and first.json()['id']==second.json()['id']
     monkeypatch.setattr(worker,'SessionLocal',sessionmaker(bind=engine))
-    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash()],b'verified synthetic source'))
+    monkeypatch.setattr(provider,'account_logs',lambda *a:([cash(trans_amount='-2.50')],b'verified synthetic source'))
     worker.tick();set_current_tenant(t.id);db.expire_all()
     row=db.scalar(select(ExternalTransaction));voucher=db.get(models.Voucher,row.voucher_id)
     assert voucher and voucher.status=='draft' and db.query(models.Voucher).count()==1

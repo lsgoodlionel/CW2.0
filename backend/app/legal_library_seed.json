@@ -14008,27 +14008,27 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "b3a14c37620affab60c9bc54b5adc55600684f7fc76c346d4a2bd3550a3ad279",
+      "sha256": "cd10c9fc37b163bb43ce893368543865bb63a83b4fd3950ab2602f87f505ca7b",
       "symbols": [
         {
           "name": "fen",
-          "line": 27
+          "line": 28
         },
         {
           "name": "normalized",
-          "line": 34
+          "line": 35
         },
         {
           "name": "decode",
-          "line": 65
+          "line": 73
         },
         {
           "name": "csv_rows",
-          "line": 71
+          "line": 79
         },
         {
           "name": "statement_rows",
-          "line": 90
+          "line": 98
         }
       ],
       "usage_indices": [
@@ -14176,7 +14176,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "c690a29fa5559295f9e0c5a59e1eda4b347699d597061bdd5a89115af1d7a5b5",
+      "sha256": "f771f071e3adf43361a882c213fb593c7ada8d4d05839652f3f691d77ef08ba9",
       "symbols": [
         {
           "name": "now",
@@ -14208,43 +14208,43 @@
         },
         {
           "name": "sync",
-          "line": 71
+          "line": 73
         },
         {
           "name": "associations",
-          "line": 105
+          "line": 108
         },
         {
           "name": "account",
-          "line": 117
+          "line": 120
         },
         {
           "name": "proposal",
-          "line": 121
+          "line": 124
         },
         {
           "name": "row_out",
-          "line": 159
+          "line": 162
         },
         {
           "name": "evidence_blob",
-          "line": 161
-        },
-        {
-          "name": "generate",
           "line": 164
         },
         {
+          "name": "generate",
+          "line": 167
+        },
+        {
           "name": "fingerprint",
-          "line": 194
+          "line": 197
         },
         {
           "name": "review",
-          "line": 222
+          "line": 225
         },
         {
           "name": "ensure_postable",
-          "line": 230
+          "line": 233
         }
       ],
       "usage_indices": [

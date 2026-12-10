@@ -44,10 +44,12 @@ def test(db,conn,day):
         conn.validation=dict(ok=False,message=str(exc),at=now().isoformat());conn.verified_fingerprint='';conn.enabled=False;db.commit();return conn.validation
     conn.validation=dict(ok=True,message=message,at=now().isoformat());conn.verified_fingerprint=cfg.signature(conn);db.commit();return conn.validation
 
-def ingest(db,conn,run,raw,rows,filename,mime,verified):
+def ingest(db,conn,run,raw,rows,filename,mime,verified,*,source='statement'):
+    if source==parsing.ALIPAY_ACCOUNTLOG and (not verified or conn.provider!='alipay'):
+        raise ValueError('支付宝有符号账务协议仅适用于已验签的支付宝账务接口')
     if len(raw)>parsing.MAX_FILE:raise ValueError('原始资金响应或账单超过8MB，未导入部分记录；请缩小查询期间或拆分原始账单')
     sha=digest(raw)
-    items=[parsing.normalized(row,row_index=i,digest=sha) for i,row in enumerate(rows)]
+    items=[parsing.normalized(row,source=source,row_index=i,digest=sha) for i,row in enumerate(rows)]
     if len(items)>parsing.MAX_ROWS:raise ValueError('交易明细超限')
     # 全部格式先校验，异常文件不会留下半份账单/部分流水。
     statement=TransactionStatement(tenant_id=conn.tenant_id,connection_id=conn.id,run_id=run.id,sha256=sha,content=raw,filename=filename,mime_type=mime,
@@ -87,7 +89,8 @@ def sync(db,conn,day):
             raw=provider.bill(identity,material,day);rows=parsing.statement_rows(raw,identity.merchant_id);filename='alipay-funds-'+day+'.zip';mime='application/zip'
         if not rows:run.status='no_data';run.message='接口验签成功，当前日期无资金流水；未生成空凭证'
         else:
-            ingest(db,conn,run,raw,rows,filename,mime,True);run.status='completed';run.message='原账单已留存，资金流水已按唯一编号去重'
+            source=parsing.ALIPAY_ACCOUNTLOG if conn.settings_json['sync_mode']=='accountlog' else 'statement'
+            ingest(db,conn,run,raw,rows,filename,mime,True,source=source);run.status='completed';run.message='原账单已留存，资金流水已按唯一编号去重'
         conn.last_sync_at=now();conn.lease_until=None;run.finished_at=now();db.commit()
     except provider.NoBill as exc:
         run.status='no_data';run.message=str(exc);run.finished_at=now();conn.lease_until=None;conn.last_sync_at=now();db.commit()
