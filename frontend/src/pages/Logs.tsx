@@ -34,7 +34,7 @@ const FIELD_LABEL: Record<string, string> = {
 }
 const fieldLabel = (key: string) => FIELD_LABEL[key] || '其他业务信息'
 const ATTACHMENT_LABEL: Record<string, string> = {
-  invoice: '发票', receipt: '银行回单', contract: '合同',
+  invoice: '发票', receipt: '银行回单', payment_record: '交易记录（非银行）', contract: '合同',
   tax_payment: '完税证明', approval: '审批记录', other: '其他',
 }
 const attachmentKinds = (value: unknown) => (Array.isArray(value) ? value : String(value || '').split(','))

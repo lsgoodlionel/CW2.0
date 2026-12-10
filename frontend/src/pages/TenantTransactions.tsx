@@ -4,6 +4,8 @@ import {useNavigate} from 'react-router-dom'
 import dayjs from 'dayjs'
 import {http} from '../api'
 import {localTime} from '../time'
+import TransactionDocuments,{TransactionOrderChain} from '../components/TransactionDocuments'
+import TransactionReviewButton from '../components/TransactionReviewButton'
 
 const labels:Record<string,string>={alipay:'支付宝',wechat:'微信支付（预设）',bank:'银行直连（预设）',other:'其他支付（预设）'}
 const statusLabels:Record<string,string>={pending:'待规则处理',draft:'已生成草稿',running:'同步中',completed:'已完成',no_data:'无账单/无流水',failed:'同步失败',queued:'已排队，待查询',paused:'连接停用，已暂停',interrupted:'中断后已安全续办',awaiting_bill:'通知已收，账单待生成',needs_revalidation:'恢复后待核验'}
@@ -143,7 +145,9 @@ export function TransactionFeed(){
   <Card title="任务与接收通知进度"><Table<any> rowKey="id" dataSource={data.runs} pagination={{pageSize:5}} columns={[{title:'日期',dataIndex:'period'},{title:'来源',dataIndex:'source',render:v=>({api:'接口拉取',request:'用户同步请求',file:'原账单文件',notify:'验签通知',platform_signal:'平台收款后资金查询'} as any)[v]||v},{title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果/原因',dataIndex:'message'}]}/></Card>
   <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
    <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
-   <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始账单（企业管理员）</Button>
+   <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始接口响应 / 导入账单（企业管理员）</Button>
+   <TransactionDocuments transactionId={detail.id}/>
+   <TransactionOrderChain rows={detail.order_chain||[]} onOpen={id=>navigate('/vouchers/'+id)}/>
    {detail.proposal.rule_name&&<Alert type="info" message={'引用财务规则：'+detail.proposal.rule_name+' · '+detail.proposal.rule_version} action={<Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看模板与依据</Button>}/>}
    {(detail.proposal.warnings||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
    {(detail.proposal.issues||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
@@ -151,7 +155,7 @@ export function TransactionFeed(){
    {detail.proposal.associations?.length>0 && <Alert type="info" message={'完整交易/订单编号关联原件：'+detail.proposal.associations.map((a:any)=>a.document_id+(a.voucher_id?'（已制证，先核重复）':'')).join('、')}/>}
    <Space><Button disabled={!detail.proposal.ready} loading={busy} type="primary" onClick={async()=>{await generate([detail.id]);setDetail((await http.get('/transaction-feed/'+detail.id+'/preview')).data)}}>按当前规则生成完整草稿</Button>
    <Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看 / 调整统一财务模板</Button>
-   {detail.voucher_id&&<><Button onClick={()=>navigate('/vouchers/'+detail.voucher_id)}>核对/修改凭证</Button><Button onClick={()=>Modal.confirm({title:'确认已核对本笔原账单、资金方向、金额、科目、归期及附件？',content:'此操作只记录复核，不自动过账；后续分录或附件变化会要求重新复核。',onOk:async()=>{await http.post('/transaction-feed/'+detail.id+'/review');message.success('当前草稿复核已记录');await load();setDetail(null)}})}>确认当前草稿复核</Button></>}
+   {detail.voucher_id&&<><Button onClick={()=>navigate('/vouchers/'+detail.voucher_id)}>核对/修改凭证</Button><TransactionReviewButton detail={detail} onDone={async()=>{await load();setDetail(null)}}/></>}
    </Space><Alert type="info" message={detail.review_hint}/>
   </Space>}</Modal>
  </Space>

@@ -31,7 +31,7 @@ function findWeappRoot() {
   return candidates.find((dir) => dir && existsSync(join(dir, 'src', 'app.config.ts'))) || null
 }
 
-const weappRoot = findWeappRoot()
+const weappRoot = process.argv.includes('--web-only') ? null : findWeappRoot()
 
 /** 各端的落地目录。新增端只要在这里加一行。 */
 const TARGETS = [

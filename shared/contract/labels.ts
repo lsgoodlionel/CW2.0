@@ -31,6 +31,7 @@ export const ROLE_LABEL: Record<string, string> = {
 
 /** 凭证关联关系 */
 export const RELATION_LABEL: Record<string, string> = {
+  payment_order: '同一支付订单',
   advance: '预收款',
   on_account: '挂账',
   write_off: '核销',
@@ -43,6 +44,7 @@ export const RELATION_LABEL: Record<string, string> = {
 export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
   invoice: '发票',
   receipt: '银行回单',
+  payment_record: '交易记录（非银行）',
   contract: '合同',
   tax_payment: '完税证明',
   approval: '费用审批记录',
@@ -56,6 +58,7 @@ export const ATTACHMENT_KIND_LABEL: Record<string, string> = {
 export const ATTACH_KIND_LABEL: Record<string, string> = {
   invoice: '发票',
   receipt: '回单',
+  payment_record: '交易记录',
   contract: '合同',
   tax_payment: '完税证明',
   approval: '费用审批记录',

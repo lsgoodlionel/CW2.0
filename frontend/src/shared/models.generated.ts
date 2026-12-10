@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 300 个类型。
+ * 共 308 个类型。
  */
 /* eslint-disable */
 
@@ -22,6 +22,7 @@ export interface AboutOut {
   released: string
   description: string
   developer: string
+  operator: Record<string, string>
   repo_url: string
   feedback_url: string
   contact: string
@@ -1500,6 +1501,30 @@ export interface InviteIn {
   job_name?: string | null
 }
 
+export interface InvoiceAction {
+  action: string
+  reason?: string
+  confirmed?: boolean
+}
+
+export interface InvoiceIn {
+  name: string
+  tax_no: string
+  email: string
+  confirmed: boolean
+}
+
+export interface InvoiceSettingsIn {
+  expected_revision: number
+  enabled?: boolean
+  auto_submit?: boolean
+  seller_name?: string
+  tax_no?: string
+  product_id?: string
+  invoice_kind?: string
+  use_default_item?: boolean
+}
+
 export interface LedgerGroupOut {
   title: string
   code: string
@@ -1720,6 +1745,21 @@ export interface OfficialReportsOut {
   cashflow: StatementOut
 }
 
+export interface OperatorIn {
+  expected_revision: number
+  company_name?: string
+  website_name?: string
+  website_url?: string
+  credit_code?: string
+  registered_address?: string
+  contact_email?: string
+  contact_phone?: string
+  icp_number?: string
+  public_security_number?: string
+  public_security_url?: string
+  copyright?: string
+}
+
 export interface OpsSummaryOut {
   workflow_pending: number
   apply_pending: number
@@ -1740,7 +1780,7 @@ export interface OpsSummaryOut {
 export interface OrderIn {
   plan_code: string
   replacement_for?: string | null
-  provider: 'alipay' | 'wechat'
+  provider: 'alipay' | 'wechat' | 'stripe'
   idempotency_key: string
   accept_replace_period?: boolean
   quote_token: string
@@ -2060,6 +2100,21 @@ export interface RecoveryIn {
   global_active?: boolean | null
   acknowledge_all_tenants?: boolean
   send_reset?: boolean
+}
+
+export interface RedInvoiceRequest {
+  outer_apply_id: string
+}
+
+export interface RefundDecision {
+  action: string
+  reason?: string
+  confirm_full_refund?: boolean
+}
+
+export interface RefundIn {
+  reason: string
+  request_key: string
 }
 
 export interface RegisterIn {
@@ -2686,6 +2741,10 @@ export interface TenantUpdateIn {
 export interface TestResult {
   ok: boolean
   message: string
+}
+
+export interface TransactionReviewIn {
+  confirmed_sales_treatment?: boolean
 }
 
 export interface TrendPointOut {
