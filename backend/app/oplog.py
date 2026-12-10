@@ -19,6 +19,7 @@ from . import models
 _RULES: list[tuple[str, str, str, str]] = [
     (r"POST", r"^/api/auth/switch-tenant$", "user", "切换租户业务身份"),
     (r"POST|PUT|DELETE", r"^/api/platform/.*$", "user", "平台租户、成员、账号或套餐维护"),
+    (r"POST|DELETE", r"^/api/company/transaction-connections/alipay/authorization(?:/[^/]+)?$", "company", "维护本企业支付宝商家授权"),
     (r"POST|PUT|DELETE", r"^/api/company/transaction-(?:connections|statements)/.*$", "company", "企业交易连接与原账单维护"),
     (r"POST|PUT|DELETE", r"^/api/transaction-feed/(?!alipay/notify/).*$", "voucher", "交易来源核验与凭证草稿处理"),
     (r"GET", r"^/api/transaction-feed/statements/[^/]+/download$", "company", "下载企业原始资金账单"),
@@ -102,7 +103,7 @@ _ENTITY_RULES: list[tuple[str, str, int | None]] = [
     (r"^/api/personnel/org-units/(\d+)$", "OrgUnit", None),
     (r"^/api/company$", "CompanyInfo", 1),
 ]
-_REDACT = ("password", "token", "secret")
+_REDACT = ("password", "token", "secret", "merchant_pid")
 _MAX_DETAIL = 4000
 
 

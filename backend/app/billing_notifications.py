@@ -37,8 +37,9 @@ def admins(db,tid=None):
     return list(db.scalars(q).unique())
 
 
-def emit(db,key,title,message,tid=None,send_email=True):
-    digest=hashlib.sha256((str(tid)+':'+key).encode()).hexdigest();link='/platform?tab=payments' if tid is None else '/settings/subscription'
+def emit(db,key,title,message,tid=None,send_email=True,link=None):
+    digest=hashlib.sha256((str(tid)+':'+key).encode()).hexdigest()
+    link=link or ('/platform?tab=payments' if tid is None else '/settings/subscription')
     for user in admins(db,tid):
         condition=UserNotice.tenant_id.is_(None) if tid is None else UserNotice.tenant_id==tid
         if not db.scalar(select(UserNotice.id).where(UserNotice.user_id==user.id,condition,UserNotice.event_key==digest)):

@@ -6,6 +6,7 @@ import {http} from '../api'
 import {localTime} from '../time'
 import TransactionDocuments,{TransactionOrderChain} from '../components/TransactionDocuments'
 import TransactionReviewButton from '../components/TransactionReviewButton'
+import AlipayMerchantAuthorization from './AlipayMerchantAuthorization'
 
 const labels:Record<string,string>={alipay:'支付宝',wechat:'微信支付（预设）',bank:'银行直连（预设）',other:'其他支付（预设）'}
 const statusLabels:Record<string,string>={pending:'待规则处理',draft:'已生成草稿',running:'同步中',completed:'已完成',no_data:'无账单/无流水',failed:'同步失败',queued:'已排队，待查询',paused:'连接停用，已暂停',interrupted:'中断后已安全续办',awaiting_bill:'通知已收，账单待生成',needs_revalidation:'恢复后待核验'}
@@ -22,6 +23,8 @@ export function TransactionConnections(){
  async function loadProgress(){const r=await http.get('/transaction-feed',{params:{connection_id:current?.id,page_size:1}});setProgress(r.data);setRefreshed(dayjs().format('YYYY-MM-DD HH:mm:ss'))}
  useEffect(()=>{http.get('/company/transaction-scenarios').then(r=>setScenarios(r.data))},[])
  const current=rows.find(r=>r.provider===provider)?.settings
+ const [advanced,setAdvanced]=useState(false)
+ const managed=current?.settings.access_mode==='alipay_merchant'
  const navigate=useNavigate()
  async function load(){
   const [r,a,c,l]=await Promise.all([http.get('/company/transaction-connections'),http.get('/accounts/tree'),http.get('/company'),http.get('/company/transaction-rule-library')]);setRows(r.data);setAccounts(a.data.filter((v:any)=>v.is_active));setLibrary(l.data);return {rows:r.data,accounts:a.data,company:c.data}
@@ -37,14 +40,15 @@ export function TransactionConnections(){
  async function save(disable=false){setBusy(true);try{
   const {enabled,auto_sync,auto_draft,...settings}=await form.validateFields()
   const payload:any={settings,expected_revision:current?.revision,enabled:disable?false:!!enabled,auto_sync:!!auto_sync,auto_draft:!!auto_draft}
+  if(managed)delete payload.enabled
   if(current)payload.rules=rules
-  await http.put('/company/transaction-connections/'+provider,payload);await load();message.success('已保存本企业连接，材料及接口校验结果见下方')
+  await http.put('/company/transaction-connections/'+provider,payload);await load();message.success(managed?'会计科目与同步设置已保存':'已保存本企业连接，材料及接口校验结果见下方')
  }finally{setBusy(false)}}
  useEffect(()=>{if(!current?.id)return;void loadProgress().catch(()=>message.error('同步进度读取失败，请刷新重试'));const timer=setInterval(()=>void loadProgress().catch(()=>{}),5000);return()=>clearInterval(timer)},[current?.id])
  const options=accounts.map(a=>({value:a.id,label:a.code+' '+a.name}))
  const materialNames:Record<string,string>={private_key:'应用签名私钥',app_cert:'应用公钥证书',alipay_cert:'支付宝公钥证书',root_cert:'支付宝根证书链',aes_key:'AES密钥'}
  return <Space direction="vertical" style={{width:'100%'}}>
-  <Alert type="info" showIcon message="接入本企业自己的交易与资金账单" description="此处与平台套餐收款设置独立，不继承平台密钥。先完善企业名称/税号，再绑定归本企业所有的支付宝账户及余额科目；先验证只读账务接口，再启用。系统只生成待复核草稿，不自动过账或推算发票税额。"/>
+  {provider==='alipay'&&<AlipayMerchantAuthorization reload={load}/>}
   {current && <Card title="同步任务与结果" extra={<Button onClick={async()=>{await loadProgress();message.success('已刷新同步结果')}}>刷新结果</Button>}>
    <p>最近刷新：{refreshed || '加载中'}；已接收资金数据 {progress?.total ?? '—'} 笔；已有草稿 {progress?.state_counts?.draft ?? 0} 笔（仍须复核）。<Button onClick={()=>navigate('/vouchers?transactions=1')}>查看流水、草稿与例外</Button></p>
    <Table<any> rowKey="id" size="small" dataSource={progress?.runs?.filter((r:any)=>r.connection_id===current.id).slice(0,5)} pagination={false} columns={[
@@ -54,8 +58,10 @@ export function TransactionConnections(){
   </Card>}
   <Space wrap>{Object.entries(labels).map(([key,label])=><Button key={key} type={provider===key?'primary':'default'} onClick={()=>setProvider(key)}>{label}</Button>)}</Space>
   {provider!=='alipay' && <Alert type="warning" message="仅保存申请/对接信息，不进行未实现的银行或微信接口调用；以后取得官方接口与认证材料后接入适配器。"/>}
-  <Card title={labels[provider]+'交易对接'}>
+  {provider==='alipay'&&<Button type="link" onClick={()=>setAdvanced(!advanced)}>{advanced?'收起高级设置':managed?'会计科目与同步设置':'高级设置与历史自带材料连接'}</Button>}
+  <Card style={{display:provider==='alipay'&&!advanced?'none':undefined}} title={managed?'会计科目与同步设置':labels[provider]+'交易对接'}>
    <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>
+    {!managed&&<>
     <Form.Item name="owner_name" label="交易账户所属企业全名" extra="须与企业信息一致；不允许把个人或其他企业账户当本企业资金来源"><Input/></Form.Item>
     <Form.Item name="ownership_confirmed" valuePropName="checked"><Checkbox>我已核对该账户归当前企业所有</Checkbox></Form.Item>
     <Form.Item name="app_id" label="应用 AppID / 申请编号"><Input/></Form.Item>
@@ -67,25 +73,28 @@ export function TransactionConnections(){
      <Form.Item name="sync_mode" label="权威资金来源"><Select options={[{value:'accountlog',label:'支付宝商家账户账务明细查询'},{value:'bill',label:'支付宝资金账单下载（非交易汇总）'}]}/></Form.Item>
     </> : <><Form.Item name="institution" label="银行/机构名称"><Input/></Form.Item><Form.Item name="endpoint_hint" label="官方接口地址（仅记录，不发起连接）"><Input/></Form.Item><Form.Item name="account_alias" label="账户说明"><Input/></Form.Item></>}
     <Form.Item name="public_origin" label="系统公网HTTPS源站"><Input/></Form.Item>
+    </>}
     <Form.Item name="funds_account_id" label="支付账户余额科目" extra="按科目ID关联，官方迁号/改名后保持关系；默认按唯一的“其他货币资金”科目预设"><Select allowClear showSearch optionFilterProp="label" options={options.filter(o=>accounts.find(a=>a.id===o.value)?.category==='asset')}/></Form.Item>
     <Form.Item name="funds_sub_account" label="余额明细科目名称"><Input placeholder="支付宝账户"/></Form.Item>
     <Form.Item name="bank_account_id" label="企业银行科目（提现/充值规则参考）"><Select allowClear options={options}/></Form.Item>
     <Form.Item name="bank_sub_account" label="实际企业银行明细"><Input/></Form.Item>
     <Form.Item name="auto_sync" label="每日北京时间09:30同步昨日资金" valuePropName="checked"><Switch disabled={provider!=='alipay'}/></Form.Item>
     <Form.Item name="auto_draft" label="同步后按唯一规则自动生成待复核草稿" valuePropName="checked"><Switch disabled={provider!=='alipay'}/></Form.Item>
-    <Form.Item name="enabled" label="启用此企业连接" valuePropName="checked"><Switch disabled={provider!=='alipay'}/></Form.Item>
-    <Space><Button loading={busy} type="primary" onClick={()=>void save()}>保存并核验配置</Button><Button loading={busy} onClick={()=>void save(true)}>先保存为停用配置</Button></Space>
+    {!managed&&<Form.Item name="enabled" label="启用此企业连接" valuePropName="checked"><Switch disabled={provider!=='alipay'}/></Form.Item>}
+    <Space><Button loading={busy} type="primary" onClick={()=>void save()}>保存并核验配置</Button>{!managed&&<Button loading={busy} onClick={()=>void save(true)}>先保存为停用配置</Button>}</Space>
    </Form>
   </Card>
-  {current && provider==='alipay' && <Card title="材料上传与接口验证（单份64KB，不回显密钥）">
+  {managed&&current?.enabled&&<Space wrap><DatePicker value={day} onChange={d=>d&&setDay(d)}/><Button loading={busy} onClick={async()=>{setBusy(true);try{const r=await http.post('/company/transaction-connections/'+current.id+'/sync',{day:day.format('YYYY-MM-DD')});message.info(r.data.message);await loadProgress()}finally{setBusy(false)}}}>同步所选日期</Button></Space>}
+  {current && provider==='alipay' && !managed && advanced && <Card title="历史材料上传与接口验证">
    <Space direction="vertical" style={{width:'100%'}}>{[...Object.keys(materialNames),...(current.settings.signing_mode==='public_key'?['alipay_public_key']:[])].map(kind=><Space key={kind}><span>{materialNames[kind]||'支付宝验签公钥'}</span><Tag>{current.material_status[kind]?'已保存':'待上传'}</Tag><Upload showUploadList={false} beforeUpload={async file=>{if(file.size>64000){message.error('单份材料限64KB');return false}const data=new FormData();data.append('file',file);data.append('expected_revision',String(current.revision));await http.post('/company/transaction-connections/'+provider+'/materials/'+kind,data);await load();return false}}><Button>上传/替换</Button></Upload></Space>)}</Space>
    <Space direction="vertical" style={{marginTop:12}}>{(current.validation.checks||[]).map((c:any,i:number)=><span key={i}><Tag color={c.ok?'green':'orange'}>{c.ok?'通过':c.required===false?'待在线确认':'待完善'}</Tag>{c.label} {c.message}</span>)}</Space>
    {current.validation.merchant_candidate && <Button onClick={()=>form.setFieldValue('merchant_id',current.validation.merchant_candidate)}>从应用证书带入本企业收款PID（保存后验证）</Button>}
    <Descriptions column={1}><Descriptions.Item label="接收通知地址">{current.settings.public_origin+current.notify_path}</Descriptions.Item><Descriptions.Item label="接口验证">{current.connection_test?.message||'尚未测试'}</Descriptions.Item><Descriptions.Item label="最近同步">{current.last_sync_at?localTime(current.last_sync_at):'尚未同步'}</Descriptions.Item></Descriptions>
    <Space wrap><DatePicker value={day} onChange={d=>d&&setDay(d)}/><Button loading={busy} onClick={async()=>{setBusy(true);try{const r=await http.post('/company/transaction-connections/'+current.id+'/test',{day:day.format('YYYY-MM-DD')},{timeout:20000});await load();await loadProgress();message.info(r.data.message)}finally{setBusy(false)}}}>只读接口验证（不入账）</Button><Button disabled={!current.enabled} loading={busy} onClick={async()=>{setBusy(true);try{const r=await http.post('/company/transaction-connections/'+current.id+'/sync',{day:day.format('YYYY-MM-DD')},{timeout:120000});await load();await loadProgress();message.info(r.data.message)}finally{setBusy(false)}}}>同步所选日期</Button></Space>
    <Alert style={{marginTop:12}} type="info" message="交易通知只触发权威资金查询，账单不主动推送全部流水。资金账单通常次日生成；无数据、失败、重复和草稿分别显示。通知URL不可当作OAuth回调或其他平台消息网关。"/>
-   <Upload showUploadList={false} beforeUpload={async file=>{if(file.size>8*1024*1024){message.error('原账单限8MB');return false}const data=new FormData();data.append('file',file);const r=await http.post('/company/transaction-connections/'+current.id+'/statements',data,{timeout:60000});let note='';Modal.confirm({title:'人工来源：请先下载核对本企业原始资金账单',content:<Space direction="vertical"><span>未作为接口验签来源。哈希：{r.data.sha256}</span><Button onClick={()=>void downloadStatement(r.data.statement_id)}>下载原账单核对</Button><Input.TextArea placeholder="填写账户归属、原件来源及核验依据（至少8字）" onChange={e=>{note=e.target.value}}/></Space>,onOk:async()=>{if(note.trim().length<8){message.warning('请填写实际核验依据');throw new Error('需要核验依据')}await http.post('/company/transaction-statements/'+r.data.statement_id+'/confirm',{sha256:r.data.sha256,note:note.trim()});message.success('已记录人工来源核验；仍须按规则生成草稿并复核')}});return false}}><Button style={{marginTop:12}}>补充上传支付宝原始资金账单（需人工核来源）</Button></Upload>
   </Card>}
+  {current&&provider==='alipay'&&advanced&&
+   <Upload showUploadList={false} beforeUpload={async file=>{if(file.size>8*1024*1024){message.error('原账单限8MB');return false}const data=new FormData();data.append('file',file);const r=await http.post('/company/transaction-connections/'+current.id+'/statements',data,{timeout:60000});let note='';Modal.confirm({title:'人工来源：请先下载核对本企业原始资金账单',content:<Space direction="vertical"><span>未作为接口验签来源。哈希：{r.data.sha256}</span><Button onClick={()=>void downloadStatement(r.data.statement_id)}>下载原账单核对</Button><Input.TextArea placeholder="填写账户归属、原件来源及核验依据（至少8字）" onChange={e=>{note=e.target.value}}/></Space>,onOk:async()=>{if(note.trim().length<8){message.warning('请填写实际核验依据');throw new Error('需要核验依据')}await http.post('/company/transaction-statements/'+r.data.statement_id+'/confirm',{sha256:r.data.sha256,note:note.trim()});message.success('已记录人工来源核验；仍须按规则生成草稿并复核')}});return false}}><Button style={{marginTop:12}}>补充上传支付宝原始资金账单（需人工核来源）</Button></Upload>}
   {provider==='alipay' && <Card title="统一财务模板：自动继承，无需逐项初始化" extra={<Button onClick={()=>navigate('/financial-rules')}>管理企业财务规则</Button>}>
    <Alert showIcon type="info" message="交易对接负责账户与资金证据，分录复用本企业财务模板" description="企业已批准的有效模板优先，随后按企业准则使用系统默认模板；停用、科目改码及规则版本统一关联。特殊情况可直接引用已有模板，无需复制分录。暂记收付款会完整预填，但核实实际归属前不能复核过账。"/>
    <p>规则库 {library?.version || '加载中'}；{library?.precedence?.join(' → ')}</p>

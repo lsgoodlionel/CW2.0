@@ -16,6 +16,7 @@ import re
 _OPEN = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/register-open",
          "/api/auth/setup", "/api/auth/setup-state", "/api/payments/alipay/notify", "/api/payments/wechat/notify", "/api/payments/stripe/notify", "/api/payments/alipay/messages"}
 _OPEN.update({'/api/auth/email/request','/api/auth/email/state','/api/auth/email/complete'})
+_OPEN.add('/api/alipay/merchant-authorization/callback')
 
 
 def _token_from_request(request: Request) -> str:

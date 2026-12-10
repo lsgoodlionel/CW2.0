@@ -5,6 +5,7 @@ import {useSearchParams} from 'react-router-dom'
 import StripeSettings from './StripeSettings'
 import AlipayInvoiceSettings from './AlipayInvoiceSettings'
 import AlipayMessageSettings from './AlipayMessageSettings'
+import AlipayMerchantApplication from './AlipayMerchantApplication'
 
 const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',stripe:'Stripe信用卡'}
 export const paymentStates:Record<string,string>={pending:'待支付',paid:'已核验收款',closed:'交易已关闭'}
@@ -60,6 +61,6 @@ export default function PlatformPayments(){
    {settings?.notify_url && <Descriptions column={1} style={{marginTop:12}}><Descriptions.Item label="支付通知地址"><Typography.Text copyable>{settings.notify_url}</Typography.Text></Descriptions.Item><Descriptions.Item label="连接校验">{settings.connection_test?.message || '尚未验证官方网关；本地证书校验不代表已完成真实付款'} {settings.connection_test?.at} {settings.connection_test?.diagnostic_id&&` · 核验编号 ${settings.connection_test.diagnostic_id} · ${settings.connection_test.elapsed_ms} 毫秒`}</Descriptions.Item><Descriptions.Item label="真实付款验收">需部署公网通知端点后，由本人完成实际支付并核对订单和权益；本页连接校验不会付款。</Descriptions.Item></Descriptions>}
    <Alert type="warning" showIcon message="安全保存与恢复" description="密钥加密存储并依赖服务器AUTH_SECRET；不回显、不写操作日志。保留AUTH_SECRET的安全备份。证书过期或轮换、换环境/收款主体后重新校验；旧订单绑定原配置版本，不能转给新商户。"/>
   </Card>}
-  {provider==='alipay'&&<><AlipayInvoiceSettings/><AlipayMessageSettings/></>}
+  {provider==='alipay'&&<><AlipayMerchantApplication paymentConfig={settings}/><AlipayInvoiceSettings/><AlipayMessageSettings/></>}
  </Space>
 }

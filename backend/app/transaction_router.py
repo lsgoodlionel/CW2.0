@@ -180,6 +180,7 @@ async def notify(number:str,request:Request,db:Session=Depends(get_db)):
     set_current_tenant(None)
     conn=db.get(TransactionConnection,number)
     if not conn or not conn.enabled or conn.provider!='alipay':return PlainTextResponse('failure',status_code=400)
+    if conn.settings_json.get('access_mode')=='alipay_merchant':return PlainTextResponse('failure',status_code=400)
     set_current_tenant(conn.tenant_id)
     try:
         identity,material=svc.active(db,conn)

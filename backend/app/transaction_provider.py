@@ -12,10 +12,20 @@ class NoBill(ValueError):pass
 def call(config,material,method,biz):
     allowed={'alipay.data.bill.accountlog.query','alipay.data.dataservice.bill.downloadurl.query','alipay.commerce.ec.industryinvoice.invoiceapply.query'}
     if method not in allowed:raise ValueError('交易连接只允许只读账务接口')
-    params=gateway.alipay_sign(material,gateway.alipay_params(config,material,method,biz))
+    params=gateway.alipay_params(config,material,method,biz)
+    if hasattr(config,'app_auth_token'):
+        from .alipay_merchant import BILL
+        if method != BILL or not config.app_auth_token:
+            raise ValueError('企业商家授权仅支持已开通的资金账单下载接口')
+        params['app_auth_token']=config.app_auth_token
+    params=gateway.alipay_sign(material,params)
     raw,_=gateway.transport('POST',gateway.ALIPAY['production'],urlencode(params).encode(),{'Content-Type':'application/x-www-form-urlencoded;charset=utf-8'})
     result=gateway.alipay_response(config,material,method,raw)
     if result.get('code')!='10000':
+        if hasattr(config,'app_auth_token'):
+            from .alipay_merchant import GrantRejected, NOT_AUTHORIZED
+            if result.get('sub_code') in NOT_AUTHORIZED:
+                raise GrantRejected('revoked','支付宝商家授权已失效，请重新扫码')
         if result.get('sub_code') in {'NO_BILL_DATA','ACQ.TRADE_NOT_EXIST'}:raise NoBill('所选期间无账单；日资金账单通常次日生成，不等于接口失败')
         code=str(result.get('sub_code') or result.get('code') or 'UNKNOWN')
         code=code if re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',code) else 'UNKNOWN'

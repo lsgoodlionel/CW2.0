@@ -73,8 +73,12 @@ def alipay_response(config,material,method,raw):
     except PaymentError:raise
     except Exception:raise PaymentError('支付宝响应格式或解密校验未通过，未更新订单或套餐') from None
 
-def alipay_call(config,material,method,biz):
-    params=alipay_sign(material,alipay_params(config,material,method,biz))
+def alipay_call(config,material,method,biz,*,app_auth_token=None):
+    params=alipay_params(config,material,method,biz)
+    if app_auth_token is not None:
+        if not app_auth_token:raise PaymentError('缺少商户应用授权，已停止代查')
+        params['app_auth_token']=app_auth_token
+    params=alipay_sign(material,params)
     raw,_=transport('POST',ALIPAY[config.environment],urlencode(params).encode(),{'Content-Type':'application/x-www-form-urlencoded;charset=utf-8'})
     return alipay_response(config,material,method,raw)
 

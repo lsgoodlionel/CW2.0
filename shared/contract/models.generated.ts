@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 308 个类型。
+ * 共 312 个类型。
  */
 /* eslint-disable */
 
@@ -123,6 +123,18 @@ export interface AllocationPart {
 export interface AllocationPreview {
   total: number | string
   parts: AllocationPart[]
+}
+
+export interface ApplicationIn {
+  expected_revision?: string | null
+  app_id: string
+  merchant_id: string
+  public_origin: string
+  signing_mode?: 'certificate' | 'public_key'
+  encryption_mode?: 'AES' | 'none'
+  reference?: string | null
+  enabled?: boolean
+  secret_material?: Record<string, string>
 }
 
 export interface ApprovalIn {
@@ -610,6 +622,10 @@ export interface ComplexStatementsIn {
 export interface ConfirmIn {
   sha256: string
   note: string
+}
+
+export interface ConfirmationIn {
+  merchant_pid?: string
 }
 
 export interface ConsolidationIn {
@@ -1701,6 +1717,24 @@ export interface MemberAddIn {
 
 export interface MemberUpdateIn {
   is_tenant_admin: boolean
+}
+
+export interface MerchantAuthorizationOut {
+  available: boolean
+  enabled: boolean
+  status: 'unlinked' | 'active' | 'reauthorize' | 'revoked'
+  company: string
+  merchant_tail: string
+  products: string[]
+  message: string
+  attempt: string
+  last_sync_at: string | null
+  attempt_merchant_tail: string | null
+  ownership_required: boolean | null
+}
+
+export interface MerchantAuthorizationStartOut {
+  authorization_url: string
 }
 
 export interface MissingStepOut {

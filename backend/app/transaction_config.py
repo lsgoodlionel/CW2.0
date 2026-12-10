@@ -55,6 +55,11 @@ def checked(db,number):
 
 def public(db,conn):
     if conn is None:return None
+    if conn.settings_json.get('access_mode')=='alipay_merchant':
+        return dict(id=conn.id,provider=conn.provider,revision=conn.revision,settings=conn.settings_json,enabled=conn.enabled,
+            auto_sync=conn.auto_sync,auto_draft=conn.auto_draft,rules=conn.rules,
+            validation=dict(ready=conn.enabled,checks=[]),material_status={},connection_test=conn.validation,
+            last_sync_at=conn.last_sync_at,company_matches=conn.company_fingerprint==company_stamp(company(db)),notify_path='')
     try:
         material=unseal(conn);validation=identity(conn,material).validation if conn.provider=='alipay' else dict(ready=False,checks=[dict(label='通道状态',ok=False,message='仅预设配置，取得官方资料并实现银行/微信协议后才能启用')])
         material_status={k:bool(v) for k,v in material.items()}
@@ -76,10 +81,16 @@ def save(db,provider,payload,material_updates=None):
         if conn.lease_until and conn.lease_until>datetime.now(timezone.utc).replace(tzinfo=None):raise HTTPException(409,'连接正在同步，请完成后再改设置或材料')
     expected=payload.pop('expected_revision',None)
     if conn and expected!=conn.revision:raise HTTPException(409,'连接已更新，请刷新后修改')
+    managed=bool(conn and conn.settings_json.get('access_mode')=='alipay_merchant')
+    if managed:
+        financial_fields={'funds_account_id','funds_sub_account','bank_account_id','bank_sub_account'}
+        values=payload.get('settings') or {}
+        if material_updates or 'enabled' in payload or not isinstance(values,dict) or set(values)-financial_fields:
+            raise HTTPException(409,'扫码连接的商户身份和授权须在企业支付宝授权入口维护')
     if not conn:
         config,rules=defaults(db,provider);conn=TransactionConnection(tenant_id=get_current_tenant(),provider=provider,settings_json=config,rules=rules,auto_draft=True);db.add(conn)
         material={}
-    else:
+    elif not managed:
         try:material=unseal(conn)
         except HTTPException:material={};conn.verified_fingerprint=''
     before=signature(conn)
@@ -123,11 +134,19 @@ def save(db,provider,payload,material_updates=None):
     updates=material_updates or {}
     if set(updates)-payment_config.MATERIALS:raise HTTPException(422,'未知支付材料')
     if any(not isinstance(v,str) or len(v)>64000 for v in updates.values()):raise HTTPException(422,'单份接入材料限64KB文本')
-    material.update({k:v.strip() for k,v in updates.items() if v.strip()})
-    conn.settings_json=config;conn.rules=rules;conn.company_fingerprint=company_stamp(owner)
-    if updates or not conn.encrypted_material:conn.encrypted_material=seal(conn.tenant_id,material);conn.secret_scope=conn.tenant_id
+    conn.settings_json=config;conn.rules=rules
+    if not managed:
+        material.update({k:v.strip() for k,v in updates.items() if v.strip()})
+        conn.company_fingerprint=company_stamp(owner)
+        if updates or not conn.encrypted_material:conn.encrypted_material=seal(conn.tenant_id,material);conn.secret_scope=conn.tenant_id
+    elif conn.enabled and not config.get('funds_account_id'):
+        raise HTTPException(409,'请保留支付宝余额科目，停用同步可在商家授权入口操作')
     after=signature(conn)
-    if before!=after:conn.enabled=False;conn.verified_fingerprint='';conn.validation={}
+    if before!=after:
+        if managed and conn.verified_fingerprint==before:
+            conn.verified_fingerprint=after
+        elif not managed:
+            conn.enabled=False;conn.verified_fingerprint='';conn.validation={}
     for key in ('auto_sync','auto_draft'):
         if key in payload:
             if type(payload[key]) is not bool:raise HTTPException(422,'自动处理选项须为布尔值')

@@ -1,5 +1,6 @@
 """FastAPI 应用入口。"""
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +26,7 @@ from .version import APP_NAME, APP_VERSION
 async def lifespan(app: FastAPI):
     from .tenant import install_tenant_isolation
     diag_svc.install_log_capture()   # 运行日志采集(供出错时上传上下文)
+    logging.getLogger('uvicorn.access').addFilter(_merchant_callback_access)
     install_tenant_isolation()   # 注册租户隔离事件(启动一次)
     init_db()
     from .transaction_worker import start
@@ -39,6 +41,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+
+def _merchant_callback_access(record):
+    from .alipay_merchant import CALLBACK
+    # Uvicorn 通常记录完整请求目标；回跳查询串含一次性授权码。
+    return not (isinstance(record.args, tuple) and len(record.args) > 2
+                and str(record.args[2]).split('?', 1)[0].rstrip('/') == CALLBACK)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request:Request,exc:RequestValidationError):
@@ -84,6 +92,8 @@ def health():
 app.include_router(company.router)
 from . import transaction_router
 app.include_router(transaction_router.router)
+from . import alipay_merchant_router
+app.include_router(alipay_merchant_router.router)
 app.include_router(accounts.router)
 app.include_router(vouchers.router)
 app.include_router(attachments.router)

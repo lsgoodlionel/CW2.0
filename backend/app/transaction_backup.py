@@ -5,6 +5,7 @@ from sqlalchemy import select,delete
 from . import models,transaction_config as cfg,transaction_service as svc
 from .transaction_models import TransactionConnection,TransactionRun,TransactionStatement,ExternalTransaction,TransactionDocument
 from .transaction_parsing import MAX_FILE
+from .alipay_merchant_models import MerchantAttempt, MerchantGrant
 
 TABLES={'connections':TransactionConnection,'runs':TransactionRun,'statements':TransactionStatement,'transactions':ExternalTransaction,'documents':TransactionDocument}
 
@@ -46,7 +47,8 @@ def prepare(db,payload,scope):
                 try:raw=base64.b64decode(row['content'],validate=True)
                 except Exception:raise ValueError('原账单编码无效') from None
                 if len(raw)>MAX_FILE or svc.digest(raw)!=row.get('sha256'):raise ValueError('原账单哈希/大小不一致')
-    for cls in (TransactionDocument,ExternalTransaction,TransactionStatement,TransactionRun,TransactionConnection):db.execute(delete(cls))
+    for cls in (MerchantAttempt,MerchantGrant,TransactionDocument,ExternalTransaction,TransactionStatement,TransactionRun,TransactionConnection):
+        db.execute(delete(cls))
     return value
 
 def restore(db,value,scope,tenant_refs,accounts,vouchers):

@@ -96,12 +96,22 @@ def finish_bill(db,doc,raw):
 
 def fetch(db,ident):
     from . import transaction_service as svc
+    from . import alipay_merchant as merchant
     svc.lock(db)
-    doc=db.scalar(select(TransactionDocument).where(TransactionDocument.id==ident,TransactionDocument.tenant_id==get_current_tenant()).with_for_update().execution_options(populate_existing=True))
+    doc_query=select(TransactionDocument).where(TransactionDocument.id==ident,TransactionDocument.tenant_id==get_current_tenant())
+    doc=db.scalar(doc_query)
+    if not doc or doc.state not in {'queued','awaiting'}:return
+    conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==doc.connection_id).with_for_update().execution_options(populate_existing=True))
+    if not conn:return
+    doc=db.scalar(doc_query.with_for_update().execution_options(populate_existing=True))
     if not doc or doc.state not in {'queued','awaiting'}:return
     if doc.lease_until and doc.lease_until>svc.now() or doc.next_attempt_at and doc.next_attempt_at>svc.now():return
-    conn=tenant_get(db,TransactionConnection,doc.connection_id)
-    try:identity,material=svc.active(db,conn)
+    try:
+        identity,material=svc.active(db,conn)
+        if merchant.managed(conn):
+            if doc.kind!='official_bill':
+                raise HTTPException(409,'商家授权仅支持资金账单，请人工补充发票原件')
+            identity,material=merchant.verified_credentials(db,conn)
     except HTTPException:
         doc.state='blocked';doc.message='企业身份、订阅或连接验证已变化，请重新核验后续办官方凭据';db.commit();return
     from . import transaction_config as cfg
@@ -112,9 +122,11 @@ def fetch(db,ident):
             from .transaction_invoices import fetch_invoice
             fetch_invoice(db,doc,conn,identity,material,expected);return
         raw=provider.bill(identity,material,doc.period)
-        svc.lock(db);doc=db.scalar(select(TransactionDocument).where(TransactionDocument.id==ident).with_for_update().execution_options(populate_existing=True))
-        conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==doc.connection_id).with_for_update().execution_options(populate_existing=True))
+        svc.lock(db)
+        conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))
+        doc=db.scalar(doc_query.with_for_update().execution_options(populate_existing=True))
         if cfg.signature(conn)!=expected:raise ValueError('凭据取得期间连接归属或材料变化，未自动关联')
+        if merchant.managed(conn):svc.active(db,conn)
         finish_bill(db,doc,raw);doc.lease_until=None;doc.next_attempt_at=None;db.commit()
     except provider.NoBill:
         db.rollback();doc=db.get(TransactionDocument,ident);doc.state='awaiting';doc.message='官方账单尚未生成，已保留补件任务；不重复导入资金、不生成假回单';doc.next_attempt_at=svc.now()+timedelta(hours=6);doc.lease_until=None;db.commit()

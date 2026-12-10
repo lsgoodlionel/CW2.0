@@ -25,12 +25,22 @@ def active(db,conn):
     if not tenant or subscription.usable_reason(tenant):raise HTTPException(409,'当前企业已停用或订阅不可用，自动交易处理已暂停')
     if not conn.enabled or conn.provider!='alipay':raise HTTPException(409,'交易连接未启用')
     if cfg.company_stamp(cfg.company(db))!=conn.company_fingerprint:raise HTTPException(409,'企业名称或税号已变化，请重新核对账户归属并验证连接')
+    from . import alipay_merchant as merchant
+    if merchant.managed(conn):
+        grant,app=merchant.bound_grant(db,conn)
+        if conn.verified_fingerprint!=cfg.signature(conn):raise HTTPException(409,'交易连接验证已失效，请重新扫码')
+        identity,material=merchant.app_credentials(db,app)
+        identity.merchant_id=grant.merchant_id
+        identity.app_auth_token=None
+        return identity,material
     material=cfg.unseal(conn);identity=cfg.identity(conn,material)
     if not identity.validation['ready'] or conn.verified_fingerprint!=cfg.signature(conn):raise HTTPException(409,'交易材料或接口验证已失效，请重新验证')
     return identity,material
 
 def test(db,conn,day):
     if conn.provider!='alipay':raise HTTPException(409,'微信/银行仅预设，尚不能进行真实接口验证')
+    from . import alipay_merchant as merchant
+    if merchant.managed(conn):raise HTTPException(409,'扫码授权状态在企业支付宝设置中核对')
     material=cfg.unseal(conn);identity=cfg.identity(conn,material)
     if not identity.validation['ready']:raise HTTPException(409,'材料校验尚未通过，请补齐后测试')
     try:
@@ -82,11 +92,22 @@ def sync(db,conn,day):
         interrupted.status='interrupted';interrupted.message='上次任务中断，未导入半份账单；现按唯一流水编号安全续办'
     conn.lease_until=now()+timedelta(minutes=5)
     run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='api',period=day);db.add(run);db.commit()
+    from . import alipay_merchant as merchant
     try:
+        if merchant.managed(conn):
+            lock(db)
+            conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))
+            active(db,conn)
+            identity,material=merchant.verified_credentials(db,conn)
+            db.commit()
         if conn.settings_json['sync_mode']=='accountlog':
             rows,raw=provider.account_logs(identity,material,day);filename='alipay-accountlog-'+day+'.json';mime='application/json'
         else:
             raw=provider.bill(identity,material,day);rows=parsing.statement_rows(raw,identity.merchant_id);filename='alipay-funds-'+day+'.zip';mime='application/zip'
+        if merchant.managed(conn):
+            lock(db)
+            conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))
+            active(db,conn)
         if not rows:run.status='no_data';run.message='接口验签成功，当前日期无资金流水；未生成空凭证'
         else:
             source=parsing.ALIPAY_ACCOUNTLOG if conn.settings_json['sync_mode']=='accountlog' else parsing.ALIPAY_BILL
@@ -100,7 +121,12 @@ def sync(db,conn,day):
         run.status='no_data';run.message=str(exc);run.finished_at=now();conn.lease_until=None;conn.last_sync_at=now();db.commit()
     except Exception as exc:
         db.rollback();run=db.get(TransactionRun,run.id);conn=db.get(TransactionConnection,conn.id)
-        run.status='failed';run.message=str(exc) if isinstance(exc,(ValueError,gateway.PaymentError)) else '同步未完成，已回滚该次明细，请核对接口/文件后重试'
+        if isinstance(exc,merchant.GrantRejected):
+            lock(db)
+            conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))
+            grant=merchant.grant_for(db,conn.tenant_id)
+            if grant and grant.status=='active':merchant.pause(db,grant,conn,exc.status,str(exc))
+        run.status='failed';run.message=str(exc.detail) if isinstance(exc,HTTPException) else str(exc) if isinstance(exc,(ValueError,gateway.PaymentError)) else '同步未完成，已回滚该次明细，请核对接口/文件后重试'
         run.finished_at=now();conn.lease_until=None;db.commit()
     if run.status=='completed' and conn.auto_draft:
         ids=list(db.scalars(select(ExternalTransaction.id).where(ExternalTransaction.connection_id==conn.id,ExternalTransaction.voucher_id.is_(None),ExternalTransaction.state=='pending').limit(100)))

@@ -2,7 +2,7 @@
 from datetime import timedelta
 import threading
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from .database import SessionLocal
 from .tenant import set_current_tenant
 from .transaction_models import TransactionConnection,TransactionRun
@@ -11,6 +11,12 @@ from . import transaction_service as svc
 def tick():
     set_current_tenant(None)
     with SessionLocal() as db:
+        from .alipay_merchant_models import MerchantAttempt
+        now=svc.now()
+        db.execute(update(MerchantAttempt).where(MerchantAttempt.expires_at<=now,MerchantAttempt.encrypted_result!='')
+                   .values(encrypted_result='',status='expired'))
+        db.execute(delete(MerchantAttempt).where(MerchantAttempt.expires_at<=now-timedelta(days=1)))
+        db.commit()
         ids=list(db.scalars(select(TransactionConnection.id).where(TransactionConnection.enabled.is_(True))))
     for number in ids:
         try:
@@ -18,6 +24,8 @@ def tick():
                 conn=db.get(TransactionConnection,number)
                 if not conn or not conn.enabled:continue
                 set_current_tenant(conn.tenant_id)
+                from . import alipay_merchant
+                if not alipay_merchant.enforce_current_binding(db,conn):continue
                 queued=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,TransactionRun.source.in_(['notify','platform_signal','request']),TransactionRun.status=='queued').order_by(TransactionRun.created_at))
                 if queued:
                     try:
@@ -63,6 +71,7 @@ def start():
 def queue_owned_account(db,app_id,merchant_id,trade_no,day):
     """平台收款只作为查询信号，决不把订阅订单当企业账务或跨租户复制凭证。"""
     for conn in db.scalars(select(TransactionConnection).where(TransactionConnection.provider=='alipay',TransactionConnection.enabled.is_(True)).execution_options(skip_tenant=True)):
+        if conn.settings_json.get('access_mode')=='alipay_merchant':continue
         if conn.settings_json.get('app_id')!=app_id or conn.settings_json.get('merchant_id')!=merchant_id:continue
         event_key=svc.digest(['platform',trade_no,day])
         exists=db.scalar(select(TransactionRun.id).where(TransactionRun.connection_id==conn.id,TransactionRun.event_key==event_key).execution_options(skip_tenant=True))
