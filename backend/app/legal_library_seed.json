@@ -6835,11 +6835,12 @@
       "title": "订阅资金场景预判与预收预付退款核销",
       "paths": [
         "transaction_scenarios.py",
-        "transaction_service.py"
+        "transaction_service.py",
+        "transaction_rules.py"
       ],
       "clause": "第五、十一、三十九、四十一条；退款须结合原交易",
-      "method": "区分订阅、退订、退款和互转。缺履约、开票或纳税口径时集中列缺项，不把到账直接当收入。退款须原交易号唯一、同租户同账户、原凭证已过账、单一预收或预付分录、累计退款及对应余额足够，才能按原科目反向生成待复核草稿。",
-      "boundary": "准则约束收入确认与合同负债判断；关键词、唯一号、累计退款上限及拒绝同明细其他变动是工程守卫，不是准则明文。小企业按其准则预收预付核算。不认定履约、税额或退订法律效力，不执行真实退款。",
+      "method": "区分订阅、退订、退款和互转。缺履约、开票或纳税口径时集中列缺项，不把到账直接当收入。退款须原交易号唯一、同租户同账户、原凭证已过账、单一预收或预付分录、累计退款及对应余额足够，才能按原科目反向生成待复核草稿。 交易渠道复用企业有效财务模板与停用设置，按同企业唯一资金科目适配结算行。未知业务仅预填暂记草稿，复核前须明确归属；规则版本变更使旧复核失效。",
+      "boundary": "准则约束收入确认与合同负债判断；关键词、唯一号、累计退款上限及拒绝同明细其他变动是工程守卫，不是准则明文。小企业按其准则预收预付核算。不认定履约、税额或退订法律效力，不执行真实退款。 统一模板引用、类型别名、暂记草稿及阻止未核实过账属于工程控制，不声称法规逐字规定这些默认分录；不凭资金到账确认收入或税额。",
       "kind": "法规原则与工程守卫对应",
       "page": 18,
       "article_anchor": {
@@ -6847,12 +6848,13 @@
         "page": 18,
         "snippet": "第四十一条 企业应当根据本企业履行履约义务与客户付款之间的关系在资产负债表中列示合同资产或合同负债。"
       },
-      "reviewed_on": "2026-12-09",
+      "reviewed_on": "2026-12-10",
       "review_evidence": {
         "scope": "沿用已留存收入准则，核场景预判与退款守卫；不是财务专业签收",
         "implementation_files": [
           "transaction_scenarios.py",
-          "transaction_service.py"
+          "transaction_service.py",
+          "transaction_rules.py"
         ]
       }
     },
@@ -8317,14 +8319,15 @@
         "intake_reconcile.py",
         "intake_vouchers.py",
         "workflow_svc.py",
-        "auth_svc.py"
+        "auth_svc.py",
+        "transaction_rules.py"
       ],
       "clause": "第六、二十一至二十五、三十二至三十五条",
-      "method": "标准适配；授权前提下将凭证/业务/支付交叉核验并自动生成；日志、记账不可逆、账簿/报表及存储要求。",
-      "boundary": "条文支持有条件自动化；不意味着本系统所有审签、已记账修改及全量数据标准均已合规验收。",
+      "method": "标准适配；授权前提下将凭证/业务/支付交叉核验并自动生成；日志、记账不可逆、账簿/报表及存储要求。 交易渠道复用企业有效财务模板与停用设置，按同企业唯一资金科目适配结算行。未知业务仅预填暂记草稿，复核前须明确归属；规则版本变更使旧复核失效。",
+      "boundary": "条文支持有条件自动化；不意味着本系统所有审签、已记账修改及全量数据标准均已合规验收。 统一模板引用、类型别名、暂记草稿及阻止未核实过账属于工程控制，不声称法规逐字规定这些默认分录；不凭资金到账确认收入或税额。",
       "kind": "逐条原文与实现核对",
       "page": null,
-      "reviewed_on": "2026-12-08",
+      "reviewed_on": "2026-12-10",
       "review_evidence": {
         "document_sha256": "bc4c523bf025684f373100f6b0dac0a4d9cd8191b04adda7f5e67ba6a9dbcb34",
         "implementation_files": [
@@ -8332,7 +8335,8 @@
           "intake_reconcile.py",
           "intake_vouchers.py",
           "workflow_svc.py",
-          "auth_svc.py"
+          "auth_svc.py",
+          "transaction_rules.py"
         ],
         "scope": "条文、引用用途及边界核验，不是专业合规签收"
       },
@@ -10213,7 +10217,7 @@
     },
     {
       "path": "backend/app/financial_rules.py",
-      "sha256": "92d4e7937d728f0432bea0e80f49e60adb66ef8a29b0c34d62233a083baf5bf7",
+      "sha256": "bbc221aac2d6db4ceb517df8c64572e9add60f848bda069453bdd63699b1466e",
       "symbols": [
         {
           "name": "PresetChart",
@@ -10221,171 +10225,171 @@
         },
         {
           "name": "MatchedPreset",
-          "line": 72
+          "line": 78
         },
         {
           "name": "FinancialRule",
-          "line": 92
+          "line": 99
         },
         {
           "name": "FinancialRulePreset",
-          "line": 110
+          "line": 117
         },
         {
           "name": "FinancialAccountPreset",
-          "line": 128
+          "line": 135
         },
         {
           "name": "FinancialRulePresetOverride",
-          "line": 142
+          "line": 149
         },
         {
           "name": "TemplateLine",
-          "line": 151
+          "line": 158
         },
         {
           "name": "ApprovalIn",
-          "line": 159
+          "line": 166
         },
         {
           "name": "RuleIn",
-          "line": 164
+          "line": 171
         },
         {
           "name": "_tenant",
-          "line": 173
-        },
-        {
-          "name": "_admin",
           "line": 180
         },
         {
+          "name": "_admin",
+          "line": 187
+        },
+        {
           "name": "_out",
-          "line": 188
+          "line": 195
         },
         {
           "name": "_validate",
-          "line": 192
+          "line": 199
         },
         {
           "name": "list_rules",
-          "line": 218
+          "line": 225
         },
         {
           "name": "list_presets",
-          "line": 223
+          "line": 230
         },
         {
           "name": "list_references",
-          "line": 234
+          "line": 241
         },
         {
           "name": "legal_library",
-          "line": 240
+          "line": 247
         },
         {
           "name": "export_legal_library",
-          "line": 246
+          "line": 253
         },
         {
           "name": "compare_standard_accounts",
-          "line": 295
+          "line": 302
         },
         {
           "name": "account_pack",
-          "line": 348
+          "line": 355
         },
         {
           "name": "_standard",
-          "line": 356
+          "line": 363
         },
         {
           "name": "_industry",
-          "line": 379
+          "line": 386
         },
         {
           "name": "_detail_plan",
-          "line": 424
+          "line": 431
         },
         {
           "name": "detail_preview",
-          "line": 466
+          "line": 473
         },
         {
           "name": "install_details",
-          "line": 471
+          "line": 478
         },
         {
           "name": "match_system_preset",
-          "line": 482
+          "line": 489
         },
         {
           "name": "system_pack_disabled",
-          "line": 522
+          "line": 531
         },
         {
           "name": "list_rule_packs",
-          "line": 543
+          "line": 552
         },
         {
           "name": "account_rule_coverage",
-          "line": 602
+          "line": 611
         },
         {
           "name": "automation_overview",
-          "line": 644
+          "line": 653
         },
         {
           "name": "PackSwitchIn",
-          "line": 649
+          "line": 658
         },
         {
           "name": "switch_rule_pack",
-          "line": 654
+          "line": 663
         },
         {
           "name": "export_model_feedback",
-          "line": 670
+          "line": 679
         },
         {
           "name": "create_rule",
-          "line": 676
+          "line": 685
         },
         {
           "name": "approve_rule",
-          "line": 692
+          "line": 701
         },
         {
           "name": "retire_rule",
-          "line": 721
+          "line": 730
         },
         {
           "name": "match_approved",
-          "line": 733
+          "line": 742
         },
         {
           "name": "preview_rule",
-          "line": 744
-        },
-        {
-          "name": "DocumentPreviewIn",
           "line": 753
         },
         {
+          "name": "DocumentPreviewIn",
+          "line": 762
+        },
+        {
           "name": "document_preview",
-          "line": 759
+          "line": 768
         },
         {
           "name": "AccountMigrationIn",
-          "line": 795
+          "line": 804
         },
         {
           "name": "account_migration_preview",
-          "line": 802
+          "line": 811
         },
         {
           "name": "account_migration_apply",
-          "line": 808
+          "line": 817
         }
       ],
       "usage_indices": [
@@ -13297,7 +13301,7 @@
     },
     {
       "path": "backend/app/seed_financial_rules.py",
-      "sha256": "d7d5f026faeb635bcdf13ee117007e7af2d574bb29ce13a9afc44884bc5559bc",
+      "sha256": "6bb26eb168261b7a7efc9f3076ef318f94abd863d6eac1af18a63f2601c46bc7",
       "symbols": [
         {
           "name": "_line",
@@ -13321,7 +13325,7 @@
         },
         {
           "name": "seed_financial_rule_presets",
-          "line": 184
+          "line": 196
         }
       ],
       "usage_indices": [
@@ -13922,7 +13926,7 @@
     },
     {
       "path": "backend/app/transaction_config.py",
-      "sha256": "6401988047a4ad2738d96e76525e8183faef5e74285752e76fa2c2b28658e3c2",
+      "sha256": "2ecbbc33cf17f70b2c95875273e029b5c0b204e2cdb3e680b44daa257d93d6dc",
       "symbols": [
         {
           "name": "vault",
@@ -13958,19 +13962,19 @@
         },
         {
           "name": "get",
-          "line": 53
+          "line": 50
         },
         {
           "name": "checked",
-          "line": 54
+          "line": 51
         },
         {
           "name": "public",
-          "line": 59
+          "line": 56
         },
         {
           "name": "save",
-          "line": 74
+          "line": 71
         }
       ],
       "usage_indices": [
@@ -14066,7 +14070,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "4c82eea39fe05048dfd2a88577a52ac4e4d2a0280fdb9a0eb999ceeb0d11b760",
+      "sha256": "2fe99464537b7973e4cce6da98bb0e65a934140fd5ba884d38e516dfa662a34e",
       "symbols": [
         {
           "name": "admin",
@@ -14113,48 +14117,115 @@
           "line": 82
         },
         {
-          "name": "feed",
+          "name": "rule_library",
           "line": 87
         },
         {
+          "name": "feed",
+          "line": 92
+        },
+        {
           "name": "preview",
-          "line": 109
+          "line": 116
         },
         {
           "name": "GenerateIn",
-          "line": 115
+          "line": 122
         },
         {
           "name": "generate",
-          "line": 120
+          "line": 127
         },
         {
           "name": "review",
-          "line": 124
+          "line": 131
         },
         {
           "name": "download",
-          "line": 130
+          "line": 137
         },
         {
           "name": "import_statement",
-          "line": 138
+          "line": 145
         },
         {
           "name": "ConfirmIn",
-          "line": 150
+          "line": 157
         },
         {
           "name": "confirm_source",
-          "line": 156
+          "line": 163
         },
         {
           "name": "notify",
-          "line": 166
+          "line": 173
         }
       ],
       "usage_indices": [],
       "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_rules.py",
+      "sha256": "c097422dbe539804a4aa1c2cffab5bd00fa94c0a16863983aec6175c3b5bd818",
+      "symbols": [
+        {
+          "name": "evidence",
+          "line": 20
+        },
+        {
+          "name": "company",
+          "line": 30
+        },
+        {
+          "name": "contexts",
+          "line": 34
+        },
+        {
+          "name": "system_disabled",
+          "line": 40
+        },
+        {
+          "name": "compatible_context",
+          "line": 44
+        },
+        {
+          "name": "href",
+          "line": 49
+        },
+        {
+          "name": "_legacy_default",
+          "line": 60
+        },
+        {
+          "name": "_binding",
+          "line": 65
+        },
+        {
+          "name": "validate_binding",
+          "line": 90
+        },
+        {
+          "name": "_render",
+          "line": 98
+        },
+        {
+          "name": "resolve",
+          "line": 140
+        },
+        {
+          "name": "catalog",
+          "line": 187
+        },
+        {
+          "name": "policy_stamp",
+          "line": 226
+        }
+      ],
+      "usage_indices": [
+        0,
+        92
+      ],
+      "status": "有整理映射，仍须核适用性"
     },
     {
       "path": "backend/app/transaction_scenarios.py",
@@ -14176,7 +14247,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "f771f071e3adf43361a882c213fb593c7ada8d4d05839652f3f691d77ef08ba9",
+      "sha256": "34ebcdcfea8368e3dae46fb149c28205021b7b35e1342cd1b82a813c5224e92b",
       "symbols": [
         {
           "name": "now",
@@ -14212,39 +14283,39 @@
         },
         {
           "name": "associations",
-          "line": 108
+          "line": 112
         },
         {
           "name": "account",
-          "line": 120
-        },
-        {
-          "name": "proposal",
           "line": 124
         },
         {
+          "name": "proposal",
+          "line": 128
+        },
+        {
           "name": "row_out",
-          "line": 162
+          "line": 178
         },
         {
           "name": "evidence_blob",
-          "line": 164
+          "line": 180
         },
         {
           "name": "generate",
-          "line": 167
+          "line": 183
         },
         {
           "name": "fingerprint",
-          "line": 197
+          "line": 215
         },
         {
           "name": "review",
-          "line": 225
+          "line": 244
         },
         {
           "name": "ensure_postable",
-          "line": 233
+          "line": 268
         }
       ],
       "usage_indices": [
@@ -15511,6 +15582,68 @@
           "page": 152,
           "account_code": "1002",
           "label": "1002 银行存款主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_channel_payment_pending",
+      "name": "交易付款待核归属（暂记草稿）",
+      "standard": "enterprise",
+      "signal": "交易付款待核",
+      "role": "neutral",
+      "event": "bank_transaction_confirmed",
+      "rationale": "付款证据不等同费用、存货或可抵扣税额。暂记草稿不确认成本税额；归属未核实禁止复核过账。",
+      "required_evidence": "同企业验签资金流水、明确方向和唯一资金编号；复核前核实采购、预付、应付、报销及互转性质。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 159,
+          "account_code": "1221",
+          "label": "1221 其他应收款主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 152,
+          "account_code": "1002",
+          "label": "1002 银行存款主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_channel_receipt_pending",
+      "name": "交易收款待核归属（暂记草稿）",
+      "standard": "enterprise",
+      "signal": "交易收款待核",
+      "role": "neutral",
+      "event": "bank_transaction_confirmed",
+      "rationale": "资金到账证据不等同收入或履约证据。暂记草稿不确认收入和税额；归属未核实禁止复核过账。",
+      "required_evidence": "同企业验签资金流水、明确方向和唯一资金编号；复核前核实合同、订单、往来及应收/预收性质。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 152,
+          "account_code": "1002",
+          "label": "1002 银行存款主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 186,
+          "account_code": "2241",
+          "label": "2241 其他应付款主要账务处理（2006基线，须叠加修订）"
         },
         {
           "document_id": "accounting_software",
@@ -17808,6 +17941,68 @@
           "page": 4,
           "label": "1002 银行存款主要账务处理",
           "account_code": "1002"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_channel_payment_pending",
+      "name": "交易付款待核归属（暂记草稿）",
+      "standard": "small",
+      "signal": "交易付款待核",
+      "role": "neutral",
+      "event": "bank_transaction_confirmed",
+      "rationale": "付款证据不等同费用、存货或可抵扣税额。暂记草稿不确认成本税额；归属未核实禁止复核过账。",
+      "required_evidence": "同企业验签资金流水、明确方向和唯一资金编号；复核前核实采购、预付、应付、报销及互转性质。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 10,
+          "label": "1221 其他应收款主要账务处理",
+          "account_code": "1221"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1002 银行存款主要账务处理",
+          "account_code": "1002"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_channel_receipt_pending",
+      "name": "交易收款待核归属（暂记草稿）",
+      "standard": "small",
+      "signal": "交易收款待核",
+      "role": "neutral",
+      "event": "bank_transaction_confirmed",
+      "rationale": "资金到账证据不等同收入或履约证据。暂记草稿不确认收入和税额；归属未核实禁止复核过账。",
+      "required_evidence": "同企业验签资金流水、明确方向和唯一资金编号；复核前核实合同、订单、往来及应收/预收性质。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1002 银行存款主要账务处理",
+          "account_code": "1002"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 47,
+          "label": "2241 其他应付款主要账务处理",
+          "account_code": "2241"
         },
         {
           "document_id": "accounting_software",

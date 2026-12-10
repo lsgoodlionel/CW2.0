@@ -52,17 +52,23 @@ class PresetChart:
             return parent, "父科目余额方向不兼容"
         return parent, ""
 
-    def resolve(self, lines):
+    def resolve(self, lines, *, settlement_account=None, allow_missing_details=False):
         mapped, problems = [], []
         for line in lines:
             canonical = line["account_code"]
+            if canonical == '1002' and settlement_account is not None:
+                if (settlement_account.tenant_id != _tenant() or not settlement_account.is_active
+                        or settlement_account.category != 'asset'):
+                    problems.append('实际结算科目不属于本企业启用资产科目')
+                mapped.append(dict(line, template_code=canonical, account_code=settlement_account.code))
+                continue
             parent, reason = self.parent(canonical)
             mapped.append(dict(line, template_code=canonical, account_code=parent.code if parent and not reason else ""))
             if reason:
                 problems.append(f"{canonical} {reason}")
             elif detail := line.get("sub_account_name"):
                 rows = self.details.get((parent.id, detail), [])
-                if len(rows) != 1 or not rows[0].is_active:
+                if (not rows and not allow_missing_details) or len(rows) > 1 or (rows and not rows[0].is_active):
                     status = "缺失" if not rows else "重名" if len(rows) > 1 else "已停用"
                     problems.append(f"{parent.code} 明细 {detail} {status}")
         return mapped, problems
@@ -86,7 +92,8 @@ router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
 SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "采购预付", "办公用品暂估", "审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
 ROLES = {"buyer", "seller", "neutral"}
-NEUTRAL_SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
+NEUTRAL_SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付", "交易收款待核", "交易付款待核"}
+SIGNALS |= NEUTRAL_SIGNALS
 
 
 class FinancialRule(Base, TenantMixin):
@@ -197,7 +204,7 @@ def _validate(db: Session, payload: RuleIn) -> None:
     if payload.role == "neutral" and not (
             (payload.signal, payload.event) == ("银行利息", "bank_interest_received")
             or (payload.signal in NEUTRAL_SIGNALS and payload.event == "bank_transaction_confirmed")):
-        raise HTTPException(422, "中性角色仅可用于已核实的银行往来")
+        raise HTTPException(422, "中性角色仅可用于已核实的银行/支付渠道资金往来")
     if {line.side for line in payload.lines} != {"debit", "credit"}:
         raise HTTPException(422, "模板须同时有借方和贷方")
     codes = {line.account_code for line in payload.lines}
@@ -358,7 +365,7 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
-PACK_VERSION = "2026.12.6"
+PACK_VERSION = "2026.12.10"
 INDUSTRIES = {
     "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
     "manufacturing": ("制造", ("制造", "工业")),
@@ -480,7 +487,8 @@ def install_details(preview: dict, db: Session = Depends(get_db)):
 
 
 def match_system_preset(db: Session, evidence: Evidence,
-                        company: models.CompanyInfo | None = None) -> MatchedPreset | None:
+                        company: models.CompanyInfo | None = None, *,
+                        settlement_account=None, allow_missing_details=False) -> MatchedPreset | None:
     """只有条件唯一、科目可用的适配包才形成建议；账套规则始终优先。"""
     if evidence.blocked or len(evidence.signals) != 1 or evidence.role not in ROLES:
         return None
@@ -512,7 +520,8 @@ def match_system_preset(db: Session, evidence: Evidence,
     if len(rows) != 1:
         return None
     preset = rows[0]
-    lines, problems = PresetChart(db).resolve(preset.lines)
+    lines, problems = PresetChart(db).resolve(preset.lines, settlement_account=settlement_account,
+                                             allow_missing_details=allow_missing_details)
     if problems:
         return None
     return MatchedPreset(preset.code, preset.name, preset.pack_version, preset.standard,

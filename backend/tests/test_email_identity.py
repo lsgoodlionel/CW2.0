@@ -120,7 +120,7 @@ def test_private_backup_preserves_email_but_revokes_sessions_and_sends_nothing(c
  proof=identity.issue(db,'restore@example.com','reset','synthetic');db.commit();old_token=auth_svc.make_token(u.id,t.id);proof_id=proof.id
  blob=data_io.build_backup_zip(db)
  with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-  payload=json.loads(archive.read('data.json'));assert payload['version']==40
+  payload=json.loads(archive.read('data.json'));assert payload['version']==41
   assert payload['platform_identity'] and any(row['email']=='operator@example.com' for row in payload['users'])
   data_io._restore(db,archive,payload)
  user=db.scalar(select(models.User).where(models.User.email=='operator@example.com'))

@@ -173,7 +173,19 @@ _SUPPORT = (
      "核对领用记录、期间及全额未付事实，发票到达后核对暂估，防止重复入账。", ()),
 )
 
-PACK_PRESETS = _SUPPORT + tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs())
+_TRANSACTION_CLEARING = (
+    ('pack_channel_receipt_pending', '交易收款待核归属（暂记草稿）', '交易收款待核', 'neutral', 'bank_transaction_confirmed',
+     [_line('debit', '1002', '按交易账户绑定实际资金科目'),
+      _line('credit', '2241', '仅暂记，复核前核实实际客户/业务及会计归属', '暂收款项')],
+     '资金到账证据不等同收入或履约证据。暂记草稿不确认收入和税额；归属未核实禁止复核过账。',
+     '同企业验签资金流水、明确方向和唯一资金编号；复核前核实合同、订单、往来及应收/预收性质。', ()),
+    ('pack_channel_payment_pending', '交易付款待核归属（暂记草稿）', '交易付款待核', 'neutral', 'bank_transaction_confirmed',
+     [_line('debit', '1221', '仅暂记，复核前核实实际收款方/业务及会计归属', '代垫款项'),
+      _line('credit', '1002', '按交易账户绑定实际资金科目')],
+     '付款证据不等同费用、存货或可抵扣税额。暂记草稿不确认成本税额；归属未核实禁止复核过账。',
+     '同企业验签资金流水、明确方向和唯一资金编号；复核前核实采购、预付、应付、报销及互转性质。', ()),
+)
+PACK_PRESETS = _SUPPORT + tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs()) + _TRANSACTION_CLEARING
 AUTO_LEGACY = {
     "bank_account_fee", "bank_transfer_fee", "server_rent_paid", "server_rent_unpaid",
     "telecom_paid", "telecom_unpaid", "office_rent_paid", "office_rent_unpaid",

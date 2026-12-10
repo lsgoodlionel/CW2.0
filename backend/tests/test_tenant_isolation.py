@@ -20,7 +20,7 @@ from app.tenant import (
 def _setup():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
-    install_tenant_isolation()            # 幂等:重复注册仅多一层监听,不影响正确性
+    install_tenant_isolation()            # 幂等:重复调用不新增监听或叠加过滤条件
     return sessionmaker(bind=engine)
 
 

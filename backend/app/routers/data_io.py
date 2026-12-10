@@ -31,10 +31,11 @@ from ..intake_feedback import AccountSuggestionFeedback
 from ..schemas_read import DataImportOut
 
 router = APIRouter(prefix="/api/data", tags=["data"])
-from .. import payment_models  # Register platform tables before isolated Base.metadata.create_all.
+from .. import payment_models, identity_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 40
+EXPORT_VERSION = 41
+# 41：交易引用统一财务模板（稳定名称/目录编码），保留暂记草稿核验边界；旧程序不能安全解释该政策。
 # 1-7 见历史;8:用户/角色/权限;9:费用申请 + 附件多归属(扁平附件表)
 # 10:企业信息导出全部字段;11:合同管理 + 税务申报记录(含其附件归属)
 # 21:多租户——导出租户与成员关系,并在租户上下文下按租户作用域导出

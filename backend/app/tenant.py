@@ -8,6 +8,7 @@
 - 私有化(private)模式:当前租户恒为默认租户,单租户下过滤对结果无影响,行为与单机版一致。
 """
 from contextvars import ContextVar
+from threading import Lock
 
 from sqlalchemy import Integer, event
 from sqlalchemy.orm import Mapped, mapped_column, Session, with_loader_criteria
@@ -16,6 +17,7 @@ from .config import DEFAULT_TENANT_ID, is_saas
 
 # 当前请求的租户;None 表示不做租户过滤(平台超管跨租户 / 系统初始化)
 _current_tenant: ContextVar[int | None] = ContextVar("current_tenant", default=None)
+_install_lock = Lock()
 
 
 def set_current_tenant(tenant_id: int | None) -> None:
@@ -51,42 +53,42 @@ class TenantMixin:
     )
 
 
-def install_tenant_isolation() -> None:
-    """注册 SQLAlchemy 事件,启用全局租户过滤与回填。仅需在应用启动调用一次。"""
-
-    @event.listens_for(Session, "do_orm_execute")
-    def _apply_tenant_filter(orm_execute_state):  # noqa: ANN001
-        # 对 SELECT / UPDATE / DELETE 统一注入租户过滤——UPDATE/DELETE 亦须过滤,
-        # 否则批量更新/删除(如备份恢复的整表清空)会跨租户执行。
-        if not (orm_execute_state.is_select
-                or orm_execute_state.is_update
-                or orm_execute_state.is_delete):
-            return
-        if orm_execute_state.execution_options.get("skip_tenant"):
-            return
-        tid = _current_tenant.get()
-        if tid is None:
-            return
-        orm_execute_state.statement = orm_execute_state.statement.options(
-            with_loader_criteria(
-                TenantMixin,
-                lambda cls: cls.tenant_id == tid,
-                include_aliases=True,
-            )
+def _apply_tenant_filter(orm_execute_state):  # noqa: ANN001
+    # SELECT / UPDATE / DELETE 均保留租户过滤，包括关系读取。
+    if not (orm_execute_state.is_select or orm_execute_state.is_update or orm_execute_state.is_delete):
+        return
+    if orm_execute_state.execution_options.get("skip_tenant"):
+        return
+    tid = _current_tenant.get()
+    if tid is None:
+        return
+    orm_execute_state.statement = orm_execute_state.statement.options(
+        with_loader_criteria(
+            TenantMixin,
+            lambda cls: cls.tenant_id == tid,
+            include_aliases=True,
         )
+    )
 
-    @event.listens_for(Session, "before_flush")
-    def _fill_tenant_id(session, flush_context, instances):  # noqa: ANN001
-        tid = _current_tenant.get()
-        new_tenant_objs = [o for o in session.new if isinstance(o, TenantMixin)]
-        if tid is None:
-            # SaaS 下无租户上下文时禁止写入租户数据,避免静默落入默认租户(平台超管须先选定租户)。
-            if is_saas():
-                offending = [o for o in new_tenant_objs
-                             if getattr(o, "tenant_id", None) in (None, 0)]
-                if offending:
-                    raise RuntimeError("多租户模式下未选定租户,禁止写入租户数据")
-            return
-        for obj in new_tenant_objs:
-            if getattr(obj, "tenant_id", None) in (None, 0):
-                obj.tenant_id = tid
+
+def _fill_tenant_id(session, flush_context, instances):  # noqa: ANN001
+    tid = _current_tenant.get()
+    new_tenant_objs = [o for o in session.new if isinstance(o, TenantMixin)]
+    if tid is None:
+        if is_saas():
+            offending = [o for o in new_tenant_objs if getattr(o, "tenant_id", None) in (None, 0)]
+            if offending:
+                raise RuntimeError("多租户模式下未选定租户,禁止写入租户数据")
+        return
+    for obj in new_tenant_objs:
+        if getattr(obj, "tenant_id", None) in (None, 0):
+            obj.tenant_id = tid
+
+
+def install_tenant_isolation() -> None:
+    """线程安全幂等注册；重复生命周期/测试不叠加过滤监听，隔离逻辑保持。"""
+    with _install_lock:
+        if not event.contains(Session, "do_orm_execute", _apply_tenant_filter):
+            event.listen(Session, "do_orm_execute", _apply_tenant_filter)
+        if not event.contains(Session, "before_flush", _fill_tenant_id):
+            event.listen(Session, "before_flush", _fill_tenant_id)

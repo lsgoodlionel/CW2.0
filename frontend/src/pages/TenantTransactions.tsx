@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {Alert,Button,Card,Checkbox,DatePicker,Descriptions,Form,Input,Modal,Select,Space,Switch,Table,Tag,Upload,message} from 'antd'
+import {Alert,Button,Card,Checkbox,Collapse,DatePicker,Descriptions,Form,Input,Modal,Select,Space,Switch,Table,Tag,Upload,message} from 'antd'
 import {useNavigate} from 'react-router-dom'
 import dayjs from 'dayjs'
 import {http} from '../api'
@@ -16,19 +16,21 @@ async function downloadStatement(number:string){
 export function TransactionConnections(){
  const [form]=Form.useForm(),[rows,setRows]=useState<any[]>([]),[provider,setProvider]=useState('alipay'),[accounts,setAccounts]=useState<any[]>([]),[rules,setRules]=useState<any[]>([]),[busy,setBusy]=useState(false),[day,setDay]=useState(dayjs().subtract(1,'day'))
  const [scenarios,setScenarios]=useState<any[]>([]),[progress,setProgress]=useState<any>(null),[refreshed,setRefreshed]=useState('')
+ const [library,setLibrary]=useState<any>(null),[binding,setBinding]=useState<any>(null),[dirty,setDirty]=useState(false)
  async function loadProgress(){const r=await http.get('/transaction-feed',{params:{connection_id:current?.id,page_size:1}});setProgress(r.data);setRefreshed(dayjs().format('YYYY-MM-DD HH:mm:ss'))}
  useEffect(()=>{http.get('/company/transaction-scenarios').then(r=>setScenarios(r.data))},[])
  const current=rows.find(r=>r.provider===provider)?.settings
  const navigate=useNavigate()
  async function load(){
-  const [r,a,c]=await Promise.all([http.get('/company/transaction-connections'),http.get('/accounts/tree'),http.get('/company')]);setRows(r.data);setAccounts(a.data.filter((v:any)=>v.is_active));return {rows:r.data,accounts:a.data,company:c.data}
+  const [r,a,c,l]=await Promise.all([http.get('/company/transaction-connections'),http.get('/accounts/tree'),http.get('/company'),http.get('/company/transaction-rule-library')]);setRows(r.data);setAccounts(a.data.filter((v:any)=>v.is_active));setLibrary(l.data);return {rows:r.data,accounts:a.data,company:c.data}
  }
  useEffect(()=>{void load()},[])
  useEffect(()=>{
   const value=rows.find(r=>r.provider===provider)?.settings
   form.resetFields()
+  setDirty(false)
   if(value){form.setFieldsValue({...value.settings,enabled:value.enabled,auto_sync:value.auto_sync,auto_draft:value.auto_draft});setRules(value.rules)}
-  else{form.setFieldsValue({...rows.find(r=>r.provider===provider)?.defaults,environment:'production',signing_mode:'certificate',encryption_mode:'AES',sync_mode:'accountlog',public_origin:window.location.origin,enabled:false,auto_sync:false,auto_draft:false});setRules([])}
+  else{form.setFieldsValue({...rows.find(r=>r.provider===provider)?.defaults,environment:'production',signing_mode:'certificate',encryption_mode:'AES',sync_mode:'accountlog',public_origin:window.location.origin,enabled:false,auto_sync:false,auto_draft:true});setRules([])}
  },[provider,rows])
  async function save(disable=false){setBusy(true);try{
   const {enabled,auto_sync,auto_draft,...settings}=await form.validateFields()
@@ -51,7 +53,7 @@ export function TransactionConnections(){
   <Space wrap>{Object.entries(labels).map(([key,label])=><Button key={key} type={provider===key?'primary':'default'} onClick={()=>setProvider(key)}>{label}</Button>)}</Space>
   {provider!=='alipay' && <Alert type="warning" message="仅保存申请/对接信息，不进行未实现的银行或微信接口调用；以后取得官方接口与认证材料后接入适配器。"/>}
   <Card title={labels[provider]+'交易对接'}>
-   <Form form={form} layout="vertical">
+   <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>
     <Form.Item name="owner_name" label="交易账户所属企业全名" extra="须与企业信息一致；不允许把个人或其他企业账户当本企业资金来源"><Input/></Form.Item>
     <Form.Item name="ownership_confirmed" valuePropName="checked"><Checkbox>我已核对该账户归当前企业所有</Checkbox></Form.Item>
     <Form.Item name="app_id" label="应用 AppID / 申请编号"><Input/></Form.Item>
@@ -82,20 +84,40 @@ export function TransactionConnections(){
    <Alert style={{marginTop:12}} type="info" message="交易通知只触发权威资金查询，账单不主动推送全部流水。资金账单通常次日生成；无数据、失败、重复和草稿分别显示。通知URL不可当作OAuth回调或其他平台消息网关。"/>
    <Upload showUploadList={false} beforeUpload={async file=>{if(file.size>8*1024*1024){message.error('原账单限8MB');return false}const data=new FormData();data.append('file',file);const r=await http.post('/company/transaction-connections/'+current.id+'/statements',data,{timeout:60000});let note='';Modal.confirm({title:'人工来源：请先下载核对本企业原始资金账单',content:<Space direction="vertical"><span>未作为接口验签来源。哈希：{r.data.sha256}</span><Button onClick={()=>void downloadStatement(r.data.statement_id)}>下载原账单核对</Button><Input.TextArea placeholder="填写账户归属、原件来源及核验依据（至少8字）" onChange={e=>{note=e.target.value}}/></Space>,onOk:async()=>{if(note.trim().length<8){message.warning('请填写实际核验依据');throw new Error('需要核验依据')}await http.post('/company/transaction-statements/'+r.data.statement_id+'/confirm',{sha256:r.data.sha256,note:note.trim()});message.success('已记录人工来源核验；仍须按规则生成草稿并复核')}});return false}}><Button style={{marginTop:12}}>补充上传支付宝原始资金账单（需人工核来源）</Button></Upload>
   </Card>}
-  <Card title="内置日常交易预判（自动使用，无需逐项启用）"><Table<any> size="small" rowKey="key" dataSource={scenarios} pagination={false} columns={[{title:'场景',dataIndex:'name'},{title:'预判线索',dataIndex:'signals'},{title:'自动核验条件 / 例外',dataIndex:'require'},{title:'处理依据',dataIndex:'basis'}]}/></Card>
-  {current && <Card title="精确账务类型→对方科目规则">
-   <Alert type="info" message="先按本企业准则预设手续费/利息；规则按账务类型与方向精确匹配，不把所有收款当收入。系统预判订阅、退订、退款、充值提现等场景；可核销的单一预收/预付退款自动关联原交易，收入/税额和跨期例外继续复用智能收集证据。"/>
+  {provider==='alipay' && <Card title="统一财务模板：自动继承，无需逐项初始化" extra={<Button onClick={()=>navigate('/financial-rules')}>管理企业财务规则</Button>}>
+   <Alert showIcon type="info" message="交易对接负责账户与资金证据，分录复用本企业财务模板" description="企业已批准的有效模板优先，随后按企业准则使用系统默认模板；停用、科目改码及规则版本统一关联。特殊情况可直接引用已有模板，无需复制分录。暂记收付款会完整预填，但核实实际归属前不能复核过账。"/>
+   <p>规则库 {library?.version || '加载中'}；{library?.precedence?.join(' → ')}</p>
+   <Table<any> rowKey="key" size="small" pagination={false} dataSource={library?.rows || []} columns={[
+    {title:'常规业务',dataIndex:'name'},{title:'自动识别的账务类型',render:(_,r)=>r.types.join('、')},
+    {title:'使用状态与条件',render:(_,r)=><>{r.status}<br/>{r.condition || r.selected_template}</>},
+    {title:'统一维护',render:(_,r)=>r.href?<Button size="small" onClick={()=>navigate(r.href)}>查看模板与依据</Button>:<span>按原交易证据核验</span>},
+   ]}/>
+   {current && <Button style={{marginTop:12}} onClick={()=>{if(dirty){message.warning('请先保存当前账户设置，再建立模板引用');return}setBinding({kind:'',value:''})}}>直接引用企业已有财务模板（特殊情况）</Button>}
+  </Card>}
+  <Collapse items={[{key:'scenario-evidence',label:'查看各场景的证据与判断说明',children:<Table<any> size="small" rowKey="key" dataSource={scenarios} pagination={false} columns={[{title:'场景',dataIndex:'name'},{title:'预判线索',dataIndex:'signals'},{title:'自动核验条件 / 例外',dataIndex:'require'},{title:'处理依据',dataIndex:'basis'}]}/>}]} />
+  {current && <Collapse items={[{key:'legacy-overrides',label:'企业交易例外与历史精确规则（通常无需设置）',children:<Card title="本企业交易例外">
+   <Alert type="info" message="这里仅保留企业有意设置的交易例外及历史兼容项。常规服务费、利息与收付款直接调用统一财务模板；引用保留模板身份、有效版本和停用状态，不复制分录。"/>
    <Table<any> rowKey="key" pagination={false} dataSource={rules} columns={[
     {title:'名称',render:(_,r)=><Input value={r.name} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,name:e.target.value}:v))}/>},
     {title:'账务类型（精确）',render:(_,r)=><Input value={r.kind} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,kind:e.target.value}:v))}/>},
     {title:'方向',render:(_,r)=><Select value={r.direction} options={[{value:'in',label:'收入资金'},{value:'out',label:'支出资金'}]} onChange={direction=>setRules(rules.map(v=>v.key===r.key?{...v,direction}:v))}/>},
-    {title:'对方科目',render:(_,r)=><Select style={{width:190}} value={r.account_id} options={options} onChange={account_id=>setRules(rules.map(v=>v.key===r.key?{...v,account_id}:v))}/>},
-    {title:'明细',render:(_,r)=><Input value={r.sub_account} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,sub_account:e.target.value}:v))}/>},
+    {title:'对方科目 / 引用模板',render:(_,r)=>r.template_source?<Tag>引用：{r.template_key}（跟随有效版本）</Tag>:<Select style={{width:190}} value={r.account_id} options={options} onChange={account_id=>setRules(rules.map(v=>v.key===r.key?{...v,account_id}:v))}/>},
+    {title:'明细',render:(_,r)=>r.template_source?'使用统一模板明细':<Input value={r.sub_account} onChange={e=>setRules(rules.map(v=>v.key===r.key?{...v,sub_account:e.target.value}:v))}/>},
     {title:'启用',render:(_,r)=><Switch checked={r.enabled} onChange={enabled=>setRules(rules.map(v=>v.key===r.key?{...v,enabled}:v))}/>},
     {title:'操作',render:(_,r)=><Button danger onClick={()=>setRules(rules.filter(v=>v.key!==r.key))}>删除</Button>},
    ]} scroll={{x:1050}}/>
    <Space><Button onClick={()=>setRules([...rules,{key:crypto.randomUUID(),name:'企业补充规则',kind:'',direction:'out',account_id:null,sub_account:'',enabled:true}])}>新增精确规则</Button><Button loading={busy} onClick={()=>void save()}>保存规则及配置</Button><Button onClick={()=>navigate('/vouchers?transactions=1')}>查看同步、例外与生成草稿</Button></Space>
-  </Card>}
+  </Card>}]} />}
+  <Modal open={!!binding} title="引用已有财务模板，不复制分录" onCancel={()=>setBinding(null)} confirmLoading={busy} okText="保存引用" onOk={async()=>{
+   const t=library?.template_options?.find((v:any)=>v.source+':'+v.key===binding?.value)
+   if(!binding?.kind?.trim()||!t){message.warning('请选择模板并填写需要覆盖的精确账务类型');return}
+   setBusy(true);try{await http.put('/company/transaction-connections/'+provider,{expected_revision:current.revision,rules:[...rules,{key:crypto.randomUUID(),name:t.name,kind:binding.kind.trim(),direction:t.direction,enabled:true,template_source:t.source,template_key:t.key}]});setBinding(null);await load();message.success('已保存模板引用，后续跟随该企业政策的有效版本')}finally{setBusy(false)}
+  }}>
+   <Alert type="info" message="仅直接引用资金证据足以支持的结算模板。需要履约、税额或分摊明细的模板，请在统一财务规则中结合原件使用。"/>
+   <Input style={{marginTop:12}} placeholder="仅在特殊情况填写精确类型，例如企业专用收费类型" value={binding?.kind || ''} onChange={e=>setBinding({...binding,kind:e.target.value})}/>
+   <Select style={{width:'100%',marginTop:12}} showSearch optionFilterProp="label" placeholder="选择已有企业模板 / 系统模板" value={binding?.value || undefined} onChange={value=>setBinding({...binding,value})} options={(library?.template_options || []).map((v:any)=>({value:v.source+':'+v.key,label:(v.source==='tenant'?'企业已批准 · ':'系统默认 · ')+v.name+' · '+v.version+(v.reason?' · '+v.reason:''),disabled:!v.compatible}))}/>
+   <Button type="link" onClick={()=>navigate('/financial-rules')}>打开统一财务规则查看全部模板</Button>
+  </Modal>
  </Space>
 }
 
@@ -108,22 +130,27 @@ export function TransactionFeed(){
  async function generate(ids:React.Key[]){setBusy(true);try{const r=await http.post('/transaction-feed/generate',{ids});message.info('新增草稿 '+r.data.filter((v:any)=>v.status==='draft').length+'；其余请查看例外或既有归属');await load();setSelected([])}finally{setBusy(false)}}
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="接口资金记录 → 核来源/规则 → 生成草稿 → 人工复核 → 按凭证流程过账" description="不会将通知、交易账单和资金账单重复相加，不自动假定收入、成本或可抵扣税额。编号冲突、外币和缺业务规则集中作为例外。"/>
-  <Space><Button onClick={()=>navigate('/settings/transactions')}>本企业交易对接设置 / 同步账单</Button><Button onClick={()=>void load()}>刷新进度</Button><Button loading={busy} type="primary" disabled={!selected.length} onClick={()=>void generate(selected)}>根据所选接口信息生成凭证草稿</Button></Space>
+  <Space wrap><Button onClick={()=>navigate('/settings/transactions')}>本企业交易对接设置 / 同步账单</Button><Button onClick={()=>void load()}>刷新进度</Button>
+   <Button loading={busy} type="primary" disabled={!data.items.some((r:any)=>r.ready&&!r.voucher_id)} onClick={()=>void generate(data.items.filter((r:any)=>r.ready&&!r.voucher_id).map((r:any)=>r.id))}>按企业模板处理本页可制证流水</Button>
+   <Button loading={busy} disabled={!selected.length} onClick={()=>void generate(selected)}>生成所选草稿</Button></Space>
   <Table<any> rowKey="id" dataSource={data.items} rowSelection={{selectedRowKeys:selected,onChange:setSelected}} scroll={{x:1100}} pagination={{current:page,pageSize:20,total:data.total,onChange:setPage}} columns={[
    {title:'交易时间',dataIndex:'occurred_at'},{title:'类型',dataIndex:'kind'},{title:'交易/订单号',render:(_,r)=><>{r.transaction_no}<br/>{r.order_no}</>},
    {title:'方向/金额',render:(_,r)=>(r.direction==='in'?'收入资金 ':'支出资金 ')+(r.amount_fen/100).toFixed(2)+' '+r.currency},
-   {title:'摘要',dataIndex:'description'},{title:'处理',dataIndex:'state',render:v=>statusLabels[v]||v},
-   {title:'例外',render:(_,r)=>(r.issues||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
+   {title:'摘要',dataIndex:'description'},{title:'处理',render:(_,r)=>r.state==='pending'?(r.ready?(r.provisional?'可预填暂记草稿':'可自动生成草稿'):'待补证/规则例外'):statusLabels[r.state]||r.state},
+   {title:'共用财务规则',render:(_,r)=><Space direction="vertical"><span>{r.rule_name} {r.rule_version}</span>{r.rule_href&&<Button size="small" onClick={()=>navigate(r.rule_href)}>查看统一模板</Button>}{r.provisional&&<Tag color="orange">业务归属待核实</Tag>}</Space>},
+   {title:'例外 / 核验提示',render:(_,r)=>(r.issues?.length?r.issues:r.warnings||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
   ]}/>
   <Card title="任务与接收通知进度"><Table<any> rowKey="id" dataSource={data.runs} pagination={{pageSize:5}} columns={[{title:'日期',dataIndex:'period'},{title:'来源',dataIndex:'source',render:v=>({api:'接口拉取',request:'用户同步请求',file:'原账单文件',notify:'验签通知',platform_signal:'平台收款后资金查询'} as any)[v]||v},{title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果/原因',dataIndex:'message'}]}/></Card>
   <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
    <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
    <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始账单（企业管理员）</Button>
+   {detail.proposal.rule_name&&<Alert type="info" message={'引用财务规则：'+detail.proposal.rule_name+' · '+detail.proposal.rule_version} action={<Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看模板与依据</Button>}/>}
+   {(detail.proposal.warnings||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
    {(detail.proposal.issues||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
    <Table<any> rowKey="account_id" size="small" dataSource={detail.proposal.entries} pagination={false} columns={[{title:'科目',render:(_,e)=>e.account_code+' '+e.account_name},{title:'明细',dataIndex:'sub_account'},{title:'摘要',dataIndex:'summary'},{title:'借方',dataIndex:'debit'},{title:'贷方',dataIndex:'credit'}]}/>
    {detail.proposal.associations?.length>0 && <Alert type="info" message={'完整交易/订单编号关联原件：'+detail.proposal.associations.map((a:any)=>a.document_id+(a.voucher_id?'（已制证，先核重复）':'')).join('、')}/>}
    <Space><Button disabled={!detail.proposal.ready} loading={busy} type="primary" onClick={async()=>{await generate([detail.id]);setDetail((await http.get('/transaction-feed/'+detail.id+'/preview')).data)}}>按当前规则生成完整草稿</Button>
-   <Button onClick={()=>navigate('/settings/transactions')}>调整或补充本企业规则</Button>
+   <Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看 / 调整统一财务模板</Button>
    {detail.voucher_id&&<><Button onClick={()=>navigate('/vouchers/'+detail.voucher_id)}>核对/修改凭证</Button><Button onClick={()=>Modal.confirm({title:'确认已核对本笔原账单、资金方向、金额、科目、归期及附件？',content:'此操作只记录复核，不自动过账；后续分录或附件变化会要求重新复核。',onOk:async()=>{await http.post('/transaction-feed/'+detail.id+'/review');message.success('当前草稿复核已记录');await load();setDetail(null)}})}>确认当前草稿复核</Button></>}
    </Space><Alert type="info" message={detail.review_hint}/>
   </Space>}</Modal>

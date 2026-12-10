@@ -193,7 +193,7 @@ def test_platform_plan_backup_is_global_and_tenant_restore_cannot_write_it(site,
         set_current_tenant(None)
         archive=build_backup_zip(db)
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
-            payload=json.loads(z.read('data.json'));assert payload['version']==40
+            payload=json.loads(z.read('data.json'));assert payload['version']==41
             assert payload['platform_plans'][0]['code']=='synthetic'
             db.get(models.PlatformPlan,'synthetic').name='changed';db.commit()
             _restore(db,z,payload)

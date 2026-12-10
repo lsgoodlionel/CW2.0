@@ -45,10 +45,7 @@ def defaults(db,provider):
     funds=account('其他货币资金');finance=account('财务费用');bank=account('银行存款')
     return dict(environment='production',app_id='',merchant_id='',signing_mode='certificate',encryption_mode='AES',public_origin='',
         owner_name=company(db).name,ownership_confirmed=False,funds_account_id=funds,funds_sub_account='支付宝账户' if provider=='alipay' else '支付账户',bank_account_id=bank,bank_sub_account='',
-        sync_mode='accountlog'),[
-        dict(key='alipay_fee',name='支付宝账户手续费',kind='手续费',direction='out',account_id=finance,sub_account='手续费',enabled=True),
-        dict(key='alipay_interest',name='支付宝账户利息',kind='利息',direction='in',account_id=finance,sub_account='利息收入',enabled=True),
-    ]
+        sync_mode='accountlog'),[]  # 常规政策直接引用统一财务模板，不复制到每个连接。
 
 def get(db,provider):return db.scalar(select(TransactionConnection).where(TransactionConnection.provider==provider,TransactionConnection.tenant_id==get_current_tenant()))
 def checked(db,number):
@@ -80,7 +77,7 @@ def save(db,provider,payload,material_updates=None):
     expected=payload.pop('expected_revision',None)
     if conn and expected!=conn.revision:raise HTTPException(409,'连接已更新，请刷新后修改')
     if not conn:
-        config,rules=defaults(db,provider);conn=TransactionConnection(tenant_id=get_current_tenant(),provider=provider,settings_json=config,rules=rules);db.add(conn)
+        config,rules=defaults(db,provider);conn=TransactionConnection(tenant_id=get_current_tenant(),provider=provider,settings_json=config,rules=rules,auto_draft=True);db.add(conn)
         material={}
     else:
         try:material=unseal(conn)
@@ -108,10 +105,17 @@ def save(db,provider,payload,material_updates=None):
     if not isinstance(rules,list) or len(rules)>100:raise HTTPException(422,'规则最多100条')
     keys=set()
     for r in rules:
-        if not isinstance(r,dict) or set(r)-{'key','name','kind','direction','account_id','sub_account','enabled'} or not isinstance(r.get('key'),str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',r['key']) or r['key'] in keys:raise HTTPException(422,'规则字段或唯一标识无效')
+        if not isinstance(r,dict) or set(r)-{'key','name','kind','direction','account_id','sub_account','enabled','template_source','template_key'} or not isinstance(r.get('key'),str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',r['key']) or r['key'] in keys:raise HTTPException(422,'规则字段或唯一标识无效')
         keys.add(r['key'])
         if r.get('direction') not in ('in','out') or type(r.get('enabled')) is not bool or not str(r.get('kind','')).strip():raise HTTPException(422,'规则必须有明确的账务类型、方向及启用状态')
         if any(not isinstance(r.get(k,''),str) or len(r.get(k,''))>limit for k,limit in [('name',100),('sub_account',100),('kind',80)]):raise HTTPException(422,'规则文本格式或长度无效')
+        if r.get('template_source') or r.get('template_key'):
+            if r.get('account_id') or r.get('sub_account') or r.get('template_source') not in {'tenant','system'} or not isinstance(r.get('template_key'),str) or not 1<=len(r['template_key'])<=100:
+                raise HTTPException(422,'模板引用须有明确来源与稳定标识，不同时复制科目分录')
+            from .transaction_rules import validate_binding
+            try:
+                if r['enabled']:validate_binding(db,r)
+            except ValueError as exc:raise HTTPException(422,str(exc)) from None
         if r.get('account_id'):
             if type(r['account_id']) is not int:raise HTTPException(422,'规则科目ID须为整数')
             a=tenant_get(db,models.Account,r['account_id'])

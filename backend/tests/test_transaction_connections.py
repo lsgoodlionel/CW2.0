@@ -21,9 +21,11 @@ from tests.test_payments import keys,ledger,http_app,signed_notice,APP,PID
 def connected(ledger,keys,monkeypatch,tmp_path):
     db,t,user,engine=ledger;set_current_tenant(t.id)
     user.is_super_admin=False;db.add(models.TenantMembership(user_id=user.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
-    db.add_all([models.CompanyInfo(tenant_id=t.id,name='合成企业',tax_number='SYNTHETIC_TAX'),models.Account(tenant_id=t.id,code='1012',name='其他货币资金',category='asset',direction='debit'),models.Account(tenant_id=t.id,code='6603',name='财务费用',category='profit',direction='debit')]);db.commit()
+    db.add_all([models.CompanyInfo(tenant_id=t.id,name='合成企业',tax_number='SYNTHETIC_TAX',accounting_standard='小企业会计准则',taxpayer_kind='small'),models.Account(tenant_id=t.id,code='1012',name='其他货币资金',category='asset',direction='debit'),models.Account(tenant_id=t.id,code='6603',name='财务费用',category='profit',direction='debit')]);db.commit()
+    from app.seed_financial_rules import seed_financial_rule_presets
+    seed_financial_rule_presets(db);db.commit()
     monkeypatch.setattr(settings,'upload_dir',str(tmp_path))
-    payload=dict(settings=dict(app_id=APP,merchant_id=PID,public_origin='https://billing.example.test',owner_name='合成企业',ownership_confirmed=True),enabled=False)
+    payload=dict(settings=dict(app_id=APP,merchant_id=PID,public_origin='https://billing.example.test',owner_name='合成企业',ownership_confirmed=True),enabled=False,auto_draft=False)
     cfg.save(db,'alipay',payload,keys['material']);conn=cfg.get(db,'alipay')
     def fake_call(config,material,method,biz):return ({'code':'10000','detail_list':[]},'{}')
     monkeypatch.setattr(provider,'call',fake_call)
@@ -242,7 +244,7 @@ def test_full_tenant_zip_preserves_raw_bill_proofs_and_maps_accounts(connected):
     raw_hash=db.scalar(select(TransactionStatement.sha256));secret=cfg.unseal(conn)['private_key']
     payload_bytes=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(payload_bytes)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==40
+        payload=json.loads(archive.read('data.json'));assert payload['version']==41
         assert len(payload['tenant_transactions']['transactions'])==1
         data_io._restore(db,archive,payload)
     db.expire_all()

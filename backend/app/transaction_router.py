@@ -83,6 +83,11 @@ def scenarios(_=Depends(admin)):
     from .transaction_scenarios import CATALOG
     return CATALOG
 
+@router.get('/api/company/transaction-rule-library')
+def rule_library(db:Session=Depends(get_db),_=Depends(admin)):
+    from .transaction_rules import catalog
+    return catalog(db)
+
 @router.get('/api/transaction-feed')
 def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=None,db:Session=Depends(get_db),_=Depends(finance)):
     if not 1<=page or not 1<=page_size<=100:raise HTTPException(422,'分页参数无效')
@@ -94,8 +99,10 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
     items=[]
     for row in rows:
         item=svc.row_out(row)
+        p=svc.proposal(db,row)
+        item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href')})
         if not row.voucher_id:
-            p=svc.proposal(db,row);item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
+            item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
         items.append(item)
     runs_query=select(TransactionRun).where(TransactionRun.tenant_id==get_current_tenant())
     counts_query=select(ExternalTransaction.state,func.count()).where(ExternalTransaction.tenant_id==get_current_tenant())
