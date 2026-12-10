@@ -97,3 +97,27 @@ def test_query_timestamp_survives_relock_and_throttles_duplicate_query(ledger,mo
     assert o.last_query_at and o.fulfillment=='applied'
     svc.refresh(db,o)
     assert len(calls)==1 and db.query(SubscriptionGrant).count()==1
+
+
+def test_postgres_query_and_notify_concurrently_grant_once(ledger,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from sqlalchemy.orm import Session
+    from app.payment_models import PaymentOrder
+    from app.tenant import set_current_tenant
+    db,_,_,engine=ledger
+    if engine.dialect.name!='postgresql':pytest.skip('dedicated PostgreSQL required')
+    o=order(ledger);number=o.order_no;data=dict(code='10000',**paid(o));barrier=Barrier(2)
+    monkeypatch.setattr(gateway,'query',lambda *args:data)
+    def run(source):
+        set_current_tenant(None)
+        try:
+            with Session(engine,autoflush=False,expire_on_commit=False) as session:
+                item=session.get(PaymentOrder,number);barrier.wait(timeout=5)
+                if source=='query':svc.refresh(session,item)
+                else:svc.accept(session,item,data,'notify','parallel-notify')
+        finally:set_current_tenant(None)
+    with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(run,['query','notify']))
+    db.expire_all();stored=db.get(PaymentOrder,number)
+    assert stored.state=='paid' and stored.fulfillment=='applied' and stored.last_query_at
+    assert db.query(SubscriptionGrant).count()==1

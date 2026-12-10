@@ -142,6 +142,8 @@ def accept(db,order,data,source,raw_digest):
     # 同一企业的替代订单可能由不同回调同时到账；先锁企业行，再读整条链。
     # 与 create_order 的锁顺序保持一致，避免两个订单各自授予一次权益。
     db.scalar(select(models.Tenant).where(models.Tenant.id==order.tenant_id).with_for_update())
+    # refresh 的查单时间也尚未自动写入。先锁企业再 flush，保持通知与查单一致的锁顺序。
+    db.flush()
     order=db.scalar(select(PaymentOrder).where(PaymentOrder.order_no==order.order_no).with_for_update().execution_options(populate_existing=True))
     config=db.get(PaymentConfig,order.config_id)
     if data.get('out_trade_no')!=order.order_no:raise gateways.PaymentError('商户订单号不一致')
@@ -212,6 +214,4 @@ def refresh(db,order):
     if config.provider=='wechat' and result.get('code'):
         if result['code']!='ORDER_NOT_EXIST':raise gateways.PaymentError('微信查询未成功，请核对产品权限及通道配置')
         db.commit();return order
-    # accept 会以 populate_existing 重新加锁读取订单，先保留本次查单时间。
-    db.flush()
     return accept(db,order,result,'query',str(result))
