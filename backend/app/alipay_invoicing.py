@@ -80,7 +80,9 @@ def test(db):
         if catalog.get('code')!='10000':raise gateway.PaymentError('正向产品目录查询未通过，请核应用的发票产品查询权限；产品ID不是AppID')
         published={str(p.get('product_id')) for p in catalog.get('invoice_product_list',[]) if isinstance(p,dict) and p.get('product_type')=='INVOICE'}
         data=gateway.alipay_call(config,material,PREFIX+'company.query',dict(tax_no=value['tax_no'],update_tax_info=False))
-        if data.get('code')!='10000':raise gateway.PaymentError('乐企企业查询未通过；请核应用是否具备正向开票company.query权限，开通乐企权限不等于正向开票权限')
+        if data.get('code')=='40006' and data.get('sub_code')=='isv.insufficient-isv-permissions':
+            raise gateway.PaymentError('企业查询权限不足（40006 / isv.insufficient-isv-permissions）。请在支付宝开放平台选择当前应用，检查“支付宝电子发票 → 正向开票”的接入检测结果。仅有“开通乐企开票”权限无法查询企业。权限生效后请重新核验。')
+        if data.get('code')!='10000':raise gateway.PaymentError('乐企企业查询（company.query）未通过，请凭诊断编号核对网关返回结果和企业开通状态。')
         if data.get('tax_no')!=value['tax_no'] or data.get('company_name')!=value['seller_name']:raise gateway.PaymentError('乐企返回销售方名称/税号与运营方信息不一致，请先核运营方主体和商户授权')
         products=[p for p in data.get('company_product_info_list',[]) if isinstance(p,dict) and re.fullmatch(r'\d{16}',str(p.get('product_id',''))) and str(p['product_id']) in published]
         result['products']=[dict(product_id=str(p['product_id']),product_name=str(p.get('product_name',''))[:128]) for p in products]

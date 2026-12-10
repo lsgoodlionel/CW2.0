@@ -37,6 +37,22 @@ def ready_invoice(configured,monkeypatch):
     return db,t,platform,owner,engine,o,buyer,calls
 
 
+@pytest.mark.parametrize('sub_code,denied',[('isv.insufficient-isv-permissions',True),('unknown',False)])
+def test_company_query_denial_disables_invoice_without_echo(ready_invoice,monkeypatch,sub_code,denied):
+    db=ready_invoice[0]
+    original=gateway.alipay_call
+    def probe(config,material,method,biz):
+        if method.endswith('product.query'):return original(config,material,method,biz)
+        assert method==invoice.PREFIX+'company.query' and biz['update_tax_info'] is False
+        return dict(code='40006',sub_code=sub_code,sub_msg='SENSITIVE_TEST_DETAIL')
+    monkeypatch.setattr(gateway,'alipay_call',probe)
+    settings=invoice.test(db)['settings']
+    result=settings['verification']
+    assert not result['ok'] and not settings['enabled'] and not result['products']
+    assert ('40006 / isv.insufficient-isv-permissions' in result['message']) is denied
+    assert 'SENSITIVE_TEST_DETAIL' not in str(settings)
+
+
 def query_result(row,order):
     return dict(code='10000',outer_apply_id=row.id,invoice_apply_id=row.provider_apply_id,tax_no=SELLER,seller_tax_no=SELLER,product_id=PRODUCT,buyer_name=row.buyer['name'],buyer_tax_no=BUYER,invoice_type='BLUE',invoice_status='INVOICE_SUCCESS',invoice_no='20260000000000000001',invoice_amount='100.00',pdf_file_url='https://files.alipay.net/synthetic.pdf')
 
