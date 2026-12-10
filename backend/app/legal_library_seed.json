@@ -465,17 +465,17 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 151,
+          "line": 162,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 186,
+          "line": 197,
           "kind": "history"
         },
         {
@@ -939,12 +939,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 151,
+          "line": 162,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
@@ -1477,7 +1477,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 122,
+          "line": 133,
           "kind": "history"
         },
         {
@@ -1661,7 +1661,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 186,
+          "line": 197,
           "kind": "history"
         },
         {
@@ -2067,7 +2067,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 186,
+          "line": 197,
           "kind": "history"
         },
         {
@@ -2818,7 +2818,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 151,
+          "line": 162,
           "kind": "history"
         },
         {
@@ -3280,7 +3280,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
@@ -3465,7 +3465,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 135,
+          "line": 146,
           "kind": "history"
         },
         {
@@ -3692,7 +3692,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 122,
+          "line": 133,
           "kind": "history"
         },
         {
@@ -4109,7 +4109,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 122,
+          "line": 133,
           "kind": "history"
         },
         {
@@ -4418,7 +4418,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
@@ -4485,12 +4485,12 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 151,
+          "line": 162,
           "kind": "history"
         },
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
@@ -5475,7 +5475,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 151,
+          "line": 162,
           "kind": "history"
         },
         {
@@ -5589,7 +5589,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 1043,
+          "line": 1054,
           "kind": "history"
         },
         {
@@ -5693,7 +5693,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 169,
+          "line": 180,
           "kind": "history"
         },
         {
@@ -9562,7 +9562,7 @@
     },
     {
       "path": "backend/app/company_staff.py",
-      "sha256": "13daebd95c1c720c903e1a4b0fac9bc8183ed42cbef40110f6f9260fc0f583e0",
+      "sha256": "047c39ba2f6d4c8e578d98cc3c3a3aded1ada46c708aca3fe4a139fd0f619332",
       "symbols": [
         {
           "name": "candidates",
@@ -11155,31 +11155,35 @@
     },
     {
       "path": "backend/app/intake_llm.py",
-      "sha256": "bf4e383faf0d0433310406ea08723f249142450c9b2d24e6c9a53953f997e47c",
+      "sha256": "055e356445ce821e1784a6cf458d90bc155d76244ac5eb883402f5fee8aad7ca",
       "symbols": [
         {
           "name": "AccountSuggestion",
           "line": 24
         },
         {
-          "name": "_ask_model",
+          "name": "ModelResponseError",
           "line": 38
         },
         {
+          "name": "_ask_model",
+          "line": 42
+        },
+        {
           "name": "_model_code",
-          "line": 102
+          "line": 121
         },
         {
           "name": "_allowed_model_accounts",
-          "line": 110
+          "line": 129
         },
         {
           "name": "_reviewed_candidate",
-          "line": 127
+          "line": 146
         },
         {
           "name": "suggest_account",
-          "line": 159
+          "line": 178
         }
       ],
       "usage_indices": [
@@ -13918,7 +13922,7 @@
     },
     {
       "path": "backend/app/transaction_config.py",
-      "sha256": "91c4209c4ca38277822dd679e0b245cabf572508e92d07a9bd7e96a6eb6522bf",
+      "sha256": "6401988047a4ad2738d96e76525e8183faef5e74285752e76fa2c2b28658e3c2",
       "symbols": [
         {
           "name": "vault",
@@ -13966,7 +13970,7 @@
         },
         {
           "name": "save",
-          "line": 69
+          "line": 74
         }
       ],
       "usage_indices": [
@@ -14062,7 +14066,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "c5ec5010440291d861dbac2fdfa0a62e2ad0b76910dd07807d86099773b2c0c2",
+      "sha256": "4c82eea39fe05048dfd2a88577a52ac4e4d2a0280fdb9a0eb999ceeb0d11b760",
       "symbols": [
         {
           "name": "admin",
@@ -14114,39 +14118,39 @@
         },
         {
           "name": "preview",
-          "line": 103
-        },
-        {
-          "name": "GenerateIn",
           "line": 109
         },
         {
+          "name": "GenerateIn",
+          "line": 115
+        },
+        {
           "name": "generate",
-          "line": 114
+          "line": 120
         },
         {
           "name": "review",
-          "line": 118
-        },
-        {
-          "name": "download",
           "line": 124
         },
         {
+          "name": "download",
+          "line": 130
+        },
+        {
           "name": "import_statement",
-          "line": 132
+          "line": 138
         },
         {
           "name": "ConfirmIn",
-          "line": 144
-        },
-        {
-          "name": "confirm_source",
           "line": 150
         },
         {
+          "name": "confirm_source",
+          "line": 156
+        },
+        {
           "name": "notify",
-          "line": 160
+          "line": 166
         }
       ],
       "usage_indices": [],

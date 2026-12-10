@@ -66,7 +66,7 @@ export default function AISettings() {
   const testConnection = async () => {
     setTesting(true)
     try {
-      const { data } = await http.post<{ ok: boolean; message: string }>('/llm-settings/test')
+      const { data } = await http.post<{ ok: boolean; message: string }>('/llm-settings/test', {}, {timeout:75000})
       setTestMessage(data)
     } finally {
       setTesting(false)
@@ -112,7 +112,7 @@ export default function AISettings() {
         <p>共 {evaluation.total} 例，正确 {evaluation.correct}，错误 {evaluation.incorrect}，弃答 {evaluation.abstained}，调用失败 {evaluation.error}。</p>
         <p>{evaluation.scope}</p>
         <Table rowKey="case_id" size="small" pagination={false} dataSource={evaluation.results} columns={[
-          {title:'案例',dataIndex:'case_id'}, {title:'标准科目',dataIndex:'expected_account_code'},
+          {title:'案例',dataIndex:'case_id'}, {title:'耗时',dataIndex:'latency_ms',render:v=>`${v}毫秒`}, {title:'失败原因与下一步',render:(_,r:any)=>r.diagnostic?.message || '—'}, {title:'标准科目',dataIndex:'expected_account_code'},
           {title:'模型科目',dataIndex:'predicted_account_code'},
           {title:'答案依据',render:(_,r:any)=><a href={r.source_url} target="_blank" rel="noreferrer">{r.answer_kind==='official_worked_example'?'官方原例':'法规推导'}</a>},
           {title:'结果',render:(_,r:any)=>({correct:'正确',incorrect:'错误',abstained:'弃答',error:'调用失败'}[r.status as string] || r.status)},

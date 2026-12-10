@@ -7,6 +7,7 @@ import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http } from '../api'
 import PlatformPayments from './PlatformPayments'
+import PlatformOrders from './PlatformOrders'
 import PlatformOverview from './PlatformOverview'
 import PlatformNotifications from './PlatformNotifications'
 import {useSearchParams} from 'react-router-dom'
@@ -87,7 +88,7 @@ interface TenantEditFormValues {
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
   const [query,setQuery]=useSearchParams()
-  const activeTab=['overview','tenants','members','super-admins','plans','payments','notifications'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
+  const activeTab=['overview','tenants','members','super-admins','plans','payments','orders','notifications'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
   const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>([])
@@ -123,6 +124,7 @@ export default function PlatformAdmin() {
           { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
           { key: 'plans', label: '套餐设置', children: <PlanTab plans={plans} reload={load} /> },
           { key: 'payments', label: '支付管理', children: <PlatformPayments /> },
+          { key: 'orders', label: '订单管理', children: <PlatformOrders /> },
         ]}
       />
     </Card>
@@ -353,9 +355,10 @@ function SuperAdminTab() {
         <Space>{user.is_super_admin?<a onClick={() => { setEditingUser(user); editUserForm.resetFields(); editUserForm.setFieldsValue(user) }}>维护平台账号</a>:<Tag>企业特殊维护见成员管理</Tag>}<Popconfirm
           title={user.is_super_admin ? '取消该用户的超级管理员?' : '设为超级管理员?'}
           onConfirm={() => toggleSuperAdmin(user)}
+          disabled={!user.is_super_admin}
         >
-          <Switch disabled={!user.is_super_admin} checked={user.is_super_admin} checkedChildren="超级" unCheckedChildren="普通" />
-        </Popconfirm></Space>
+          {user.is_super_admin ? <Switch checked checkedChildren="超级" unCheckedChildren="普通" /> : <Tag>企业身份不可直接升为超管</Tag>}
+        </Popconfirm>{!user.is_super_admin && <Button size="small" onClick={() => { form.resetFields(); setOpen(true) }}>用独立邮箱邀请运营人员</Button>}</Space>
       ),
     },
   ]
@@ -424,11 +427,11 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
       { title: '说明', dataIndex: 'note' }, { title: '操作', render: (_, p) => <a onClick={() => open(p)}>编辑</a> },
     ]} />
     <Modal title="维护套餐" open={editing !== null} onCancel={() => setEditing(null)} onOk={async () => {
-      const v = await form.validateFields(); await http.put(`/platform/plans/${v.code}`, v)
+      const v = await form.validateFields(); if (editing?.code) await http.put(`/platform/plans/${editing.code}`, v); else await http.post('/platform/plans', v)
       setEditing(null); await reload(); message.success('目录已保存，既有租户配额保持不变')
     }}>
       <Form form={form} layout="vertical">
-        <Form.Item name="code" label="编码" rules={[{ required: true, pattern: /^[a-z][a-z0-9_-]{0,19}$/ }]}><Input disabled={!!editing?.code} /></Form.Item>
+        <Form.Item name="code" label="编码（新建时自动分配，保存后固定）"><Input disabled placeholder="保存时由系统自动设置" /></Form.Item>
         <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="max_users" label="默认人数上限（0不限）"><InputNumber min={0} precision={0} /></Form.Item>
         <Form.Item name="price" label="参考价格（元）"><InputNumber min={0} precision={2} /></Form.Item>

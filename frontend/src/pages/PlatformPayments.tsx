@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {Alert,Button,Card,Collapse,Descriptions,Form,Input,List,message,Modal,Select,Space,Switch,Table,Tabs,Tag,Upload,Typography} from 'antd'
+import {Alert,Button,Card,Collapse,Descriptions,Form,Input,List,message,Select,Space,Switch,Tabs,Tag,Upload,Typography} from 'antd'
 import {http} from '../api'
 import {useSearchParams} from 'react-router-dom'
 
@@ -8,14 +8,13 @@ export const paymentStates:Record<string,string>={pending:'待支付',paid:'已�
 export const fulfillmentStates:Record<string,string>={awaiting_payment:'等待付款',applied:'套餐已生效',needs_review:'需平台人工核验',sandbox_verified:'仅沙箱核验',manual_resolved:'已记录人工处理'}
 
 export default function PlatformPayments(){
- const [channels,setChannels]=useState<any[]>([]),[orders,setOrders]=useState<any[]>([]),[busy,setBusy]=useState(false),[detail,setDetail]=useState<any>(null)
+ const [channels,setChannels]=useState<any[]>([]),[busy,setBusy]=useState(false)
  const [query,setQuery]=useSearchParams()
  const provider=Object.keys(names).includes(query.get('channel') || '') ? query.get('channel')! : 'alipay'
  const setProvider=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab','payments');next.set('channel',value);return next})
  const [form]=Form.useForm()
- const [resolution,setResolution]=useState('')
  const current=channels.find(c=>c.provider===provider),settings=current?.settings
- async function load(){const [c,o]=await Promise.all([http.get('/platform/payments'),http.get('/platform/payments/orders')]);setChannels(c.data);setOrders(o.data);return c.data}
+ async function load(){const c=await http.get('/platform/payments');setChannels(c.data);return c.data}
  useEffect(()=>{void load()},[])
  useEffect(()=>{form.resetFields();form.setFieldsValue(settings || {environment:'production',signing_mode:provider==='alipay'?'certificate':'public_key',encryption_mode:provider==='alipay'?'AES':'AESGCM',enabled:false});
    form.setFieldValue('wechat_public_key_id',settings?.validation?.serials?.wechat_key?.startsWith('PUB_KEY_ID_') ? settings.validation.serials.wechat_key : undefined)
@@ -57,13 +56,6 @@ export default function PlatformPayments(){
    {settings?.notify_url && <Descriptions column={1} style={{marginTop:12}}><Descriptions.Item label="支付通知地址"><Typography.Text copyable>{settings.notify_url}</Typography.Text></Descriptions.Item><Descriptions.Item label="连接校验">{settings.connection_test?.message || '尚未验证官方网关；本地证书校验不代表已完成真实付款'} {settings.connection_test?.at}</Descriptions.Item><Descriptions.Item label="真实付款验收">需部署公网通知端点后，由本人完成实际支付并核对订单和权益；本页连接校验不会付款。</Descriptions.Item></Descriptions>}
    <Alert type="warning" showIcon message="安全保存与恢复" description="密钥加密存储并依赖服务器AUTH_SECRET；不回显、不写操作日志。保留AUTH_SECRET的安全备份。证书过期或轮换、换环境/收款主体后重新校验；旧订单绑定原配置版本，不能转给新商户。"/>
   </Card>}
-  <Card title="平台支付订单" extra={<Button onClick={()=>void load()}>刷新</Button>}><Table rowKey="order_no" size="small" dataSource={orders} pagination={{pageSize:10}} scroll={{x:900}} columns={[
-   {title:'订单号',dataIndex:'order_no'},{title:'租户',dataIndex:'tenant_id'},{title:'通道',dataIndex:'provider',render:v=>names[v]},{title:'金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
-   {title:'收款状态',dataIndex:'state',render:v=>paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
-   {title:'操作',render:(_,o)=><Space><Button size="small" onClick={async()=>setDetail((await http.get('/platform/payments/orders/'+o.order_no)).data)}>查看依据</Button><Button size="small" onClick={async()=>{await http.post('/platform/payments/orders/'+o.order_no+'/refresh',{}, {timeout:15000});await load()}}>向网关核对</Button></Space>}
-  ]}/></Card>
-  <Modal title="订单与权益依据" open={!!detail} onCancel={()=>{setDetail(null);setResolution('')}} footer={null} width={800}><Alert type="info" message="订单快照、已验签事件摘要和权益前后值；不显示密钥或付款人敏感信息。退款或权益例外由平台核验，不能用截图手动标记已付款。"/><pre style={{whiteSpace:'pre-wrap',maxHeight:500,overflow:'auto'}}>{JSON.stringify(detail,null,2)}</pre>
-   {detail?.order.fulfillment==='needs_review' && <Space direction="vertical" style={{width:'100%'}}><Alert type="warning" message="先向网关核对，按事实在租户管理调整权益；下方仅登记人工处理完成，不自动改套餐、不发起退款。"/><Input.TextArea value={resolution} onChange={e=>setResolution(e.target.value)} placeholder="填写已核对的支付/退款及人工权益处理依据，至少8字"/><Button disabled={resolution.trim().length<8} onClick={async()=>{await http.post('/platform/payments/orders/'+detail.order.order_no+'/resolve',{reason:resolution.trim(),expected_subscription:detail.tenant_current});setDetail(null);setResolution('');await load();message.success('已记录人工处理，未再次叠加权益')}}>记录已人工处理（不再自动发放）</Button></Space>}
-  </Modal>
+
  </Space>
 }

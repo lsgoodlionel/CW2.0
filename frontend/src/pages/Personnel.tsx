@@ -6,6 +6,7 @@ import {
 import {
   PlusOutlined, EditOutlined, DeleteOutlined, ApartmentOutlined, UsergroupAddOutlined,
 } from '@ant-design/icons'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { DataNode } from 'antd/es/tree'
 import { http, OrgUnit, Employee, Position, ROLE_LABEL } from '../api'
 
@@ -15,6 +16,11 @@ const ROLE_COLOR: Record<string, string> = {
 const roleOptions = Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label }))
 
 export default function Personnel() {
+  const navigate = useNavigate()
+  const [query] = useSearchParams()
+  const financeRole = query.get('finance_role')
+  const [guide, setGuide] = useState<any>(null)
+  useEffect(() => { if (financeRole) http.get('/company/staff-options').then(r => setGuide(r.data.roles.find((v:any) => v.key === financeRole))) }, [financeRole])
   const [titles, setTitles] = useState<{value: string}[]>([])
   useEffect(() => { http.get<string[]>('/personnel/position-options').then(r => setTitles(r.data.map(value => ({ value })))) }, [])
   const [units, setUnits] = useState<OrgUnit[]>([])
@@ -156,6 +162,11 @@ export default function Personnel() {
 
   return (
     <Row gutter={16}>
+      {guide && <Col span={24}><Alert style={{marginBottom:16}} type="info" showIcon message={`设置${guide.label}：先维护已有员工的实际任职，再返回选择保存`} description={<Space direction="vertical">
+        <span>先在下表找到本人并点“编辑”，核对状态为在职，在任职栏按实际职责填写：{guide.required_positions.join('、')}。已有同名档案请勿重复新建；仅在确认没有档案时新增。任职不会自动授予登录权限。</span>
+        <span>保存后返回“人员与审批”，刷新候选并选择员工，再保存企业信息。需要本人操作或签收时，另到用户管理关联该员工及相应岗位角色。</span>
+        <Space><Button onClick={() => navigate('/settings/personnel')}>返回人员与审批选择员工</Button><Button onClick={() => navigate('/users')}>管理登录账号与员工关联</Button></Space>
+      </Space>} /></Col>}
       <Col xs={24} lg={7}>
         <Card size="small" title={<><ApartmentOutlined /> 组织架构</>}
           extra={<Button size="small" type="primary" icon={<PlusOutlined />}

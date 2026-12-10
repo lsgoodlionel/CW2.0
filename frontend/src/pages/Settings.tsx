@@ -176,7 +176,7 @@ export default function Settings({admin,isSaas=false}: {admin?:boolean;isSaas?:b
           </>}
           {section === 'personnel' && <>
             <Button type="link" onClick={() => navigate("/users?tab=presets")}>按已保存的企业信息准备部门、岗位与授权</Button>
-            <Alert type="info" showIcon message="财务责任人关联人员档案" description="候选按本企业在职员工和实际任职匹配。会计主管负责核验包签收，其登录账号须绑定本人档案；离职、重名或任职不匹配需在人员管理核对。"/>
+            <Alert type="info" showIcon message="按三步设置：人员档案 → 实际任职 → 选择责任人并保存" description="这里是人员选择框，输入姓名仅搜索，不会新建员工。先在人员管理登记在职人员和实际岗位，再返回选择；需登录操作的人员还要在用户与权限中关联员工。责任人设置不自动授予账号权限。"/>
             {STAFF.map(field=>{
               const role=staffOptions?.roles.find((r:any)=>r.key===field.name)
               return <div key={field.name}>
@@ -187,9 +187,11 @@ export default function Settings({admin,isSaas=false}: {admin?:boolean;isSaas?:b
                     options={role?.candidates.map((e:any)=>({value:e.id,label:`${e.name} · ${e.employee_no||'未填工号'} · ${e.positions.join('、')}`}))||[]}
                     onChange={id=>form.setFieldValue(field.name,role?.candidates.find((e:any)=>e.id===id)?.name||'')}/>
                 </Form.Item>
-                {role?.legacy_name&&!role.matched&&<Alert type="warning" message={`${field.label}历史姓名尚未唯一关联任职，签收权限未生效`}/>}</div>
+                {role&&!role.candidates.length&&<Alert type="warning" showIcon message={`没有符合${field.label}任职的在职人员，输入姓名也无法选中`} description={`请核对实际分工，在人员档案添加以下任一任职：${role.required_positions.join('、')}。已有主管任职不会自动代替记账或录入任职。`}/>}
+                {role?.legacy_name&&!role.matched&&<Alert type="warning" message={`${field.label}历史姓名“${role.legacy_name}”尚未关联有效人员及任职`}/>}
+                <Button type="link" onClick={()=>navigate('/personnel?finance_role='+field.name)}>维护{field.label}人员与任职，完成后返回</Button></div>
             })}
-            <Button type="link" onClick={()=>navigate('/personnel')}>维护人员与任职</Button>
+            <Space><Button onClick={async()=>{setStaffOptions((await http.get('/company/staff-options')).data);message.success('候选已刷新，请选择人员并保存本页')}}>刷新人员候选</Button><Button type="link" onClick={()=>navigate('/users')}>关联登录账号与人员档案</Button></Space>
             <Divider orientation="left" plain>审批设置</Divider>
             <Row gutter={16}>
               <Col xs={24} md={12}>
