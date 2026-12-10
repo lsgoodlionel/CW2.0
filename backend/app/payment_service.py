@@ -76,7 +76,8 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     db.add(order);db.commit();return order
 
 def order_out(order):
-    return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at','tenant_hidden','replaces_order_no')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now())}
+    return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at','tenant_hidden','replaces_order_no')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now()),
+            'awaiting_payment_time':bool(order.state in {'pending','paid'} and not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME)}
 
 def checkout(db,order):
     if order.state!='pending' or order.expires_at<=now():raise HTTPException(409,'订单已处理或收银台已过期，请核对订单状态后创建新订单')
@@ -95,6 +96,23 @@ def extend(start,months):
     m=start.month-1+months;y=start.year+m//12;m=m%12+1
     return date(y,m,min(start.day,calendar.monthrange(y,m)[1]))-timedelta(days=1)
 
+MISSING_PAYMENT_TIME='支付时间缺失，须核对网关原始记录后再维护服务期'
+
+def verified_payment_time(order,data):
+    """仅解析已验签、身份及金额已核对的数据，不以回调接收时间冒充支付时间。"""
+    fields=('gmt_payment','send_pay_date') if order.provider=='alipay' else ('success_time',)
+    for field in fields:
+        raw=data.get(field)
+        if not isinstance(raw,str) or not raw.strip():continue
+        try:
+            moment=datetime.fromisoformat(raw.strip().replace('Z','+00:00'))
+            if moment.tzinfo is None:moment=moment.replace(tzinfo=timezone(timedelta(hours=8)))
+            moment=moment.astimezone(timezone.utc).replace(tzinfo=None)
+            if moment>now()+timedelta(minutes=5) or moment<order.created_at-timedelta(minutes=5):continue
+            return moment
+        except (ValueError,TypeError):continue
+    return None
+
 def apply_entitlement(db,order):
     if db.get(SubscriptionGrant,order.order_no):return
     tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==order.tenant_id).with_for_update().execution_options(populate_existing=True))
@@ -102,7 +120,7 @@ def apply_entitlement(db,order):
     if config.environment=='sandbox':order.fulfillment='sandbox_verified';order.issue='沙箱支付已核验，不改变正式租户权益';return
     p=order.plan_snapshot;before=snapshot(tenant)
     issue=''
-    if not order.paid_at:issue='支付时间缺失，须核对网关原始记录后再维护服务期'
+    if not order.paid_at:issue=MISSING_PAYMENT_TIME
     elif not tenant.is_active or tenant.status=='suspended':issue='租户已停用，已收款但不自动解除停用'
     elif p['max_users'] and p['max_users']<subscription.user_count(db,tenant.id):issue='现有成员数超过订单套餐配额'
     elif tenant.plan!=order.tenant_snapshot['plan']:issue='下单后租户套餐已变更，请核验并人工处理本次权益'
@@ -150,16 +168,16 @@ def accept(db,order,data,source,raw_digest):
         order.tenant_hidden=False
         if order.provider_trade_no and order.provider_trade_no!=trade:raise gateways.PaymentError('已记录的交易编号发生冲突')
         order.provider_trade_no=trade
-        if order.state!='paid':
-            raw_time=data.get('gmt_payment') or data.get('send_pay_date') if order.provider=='alipay' else data.get('success_time')
-            try:
-                moment=datetime.fromisoformat(raw_time.replace('Z','+00:00'))
-                if moment.tzinfo is None:moment=moment.replace(tzinfo=timezone(timedelta(hours=8)))
-                moment=moment.astimezone(timezone.utc).replace(tzinfo=None)
-                if moment>now()+timedelta(minutes=5) or moment<order.created_at-timedelta(minutes=5):raise ValueError()
-                order.paid_at=moment
-            except (ValueError,TypeError,AttributeError):order.paid_at=None
+        first_payment=order.state!='paid'
+        # 仅修复“缺支付时间”这一未发放状态；不自动重开人工处理、退款或其他异常。
+        recover_time=(not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME
+                      and not db.get(SubscriptionGrant,order.order_no))
+        if first_payment or recover_time:
+            order.paid_at=verified_payment_time(order,data)
             order.state='paid'
+            # 生产会话 autoflush=False；下面的 populate_existing 查重会重新载入订单。
+            # 必须先写入当前事务，避免已验签状态/时间被旧 pending 行覆盖。
+            db.flush()
             related=list(db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==order.tenant_id).execution_options(populate_existing=True)))
             component={order.order_no}
             for _ in range(len(related)):
@@ -194,4 +212,6 @@ def refresh(db,order):
     if config.provider=='wechat' and result.get('code'):
         if result['code']!='ORDER_NOT_EXIST':raise gateways.PaymentError('微信查询未成功，请核对产品权限及通道配置')
         db.commit();return order
+    # accept 会以 populate_existing 重新加锁读取订单，先保留本次查单时间。
+    db.flush()
     return accept(db,order,result,'query',str(result))

@@ -194,7 +194,7 @@ def http_app(ledger,monkeypatch):
     from app import auth_mw
     from app.routers.auth import router as auth_router
     db,_,_,engine=ledger
-    sessions=sessionmaker(bind=engine)
+    sessions=sessionmaker(bind=engine,autoflush=False,expire_on_commit=False)
     monkeypatch.setattr(auth_mw,'SessionLocal',sessions)
     app=FastAPI();app.include_router(router);app.include_router(auth_router)
     def request_session():

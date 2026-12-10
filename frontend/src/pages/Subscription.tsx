@@ -10,14 +10,16 @@ export default function Subscription(){
  const retry=useRef(crypto.randomUUID()),[params]=useSearchParams()
  async function load(){const r=await http.get('/billing',{params:{include_archived:archived}});setData(r.data);return r.data}
  useEffect(()=>{void load()},[archived])
+ useEffect(()=>{if(!selected){const waiting=data?.orders.find((o:any)=>o.awaiting_payment_time);if(waiting)setSelected(waiting)}},[data,selected])
  useEffect(()=>{let ignore=false;setQuote(null);setReplace(false);retry.current=crypto.randomUUID();if(plan)http.post('/billing/quote',{plan_code:plan}).then(r=>{if(!ignore)setQuote(r.data)}).catch(()=>undefined);return()=>{ignore=true}},[plan])
  useEffect(()=>{const number=params.get('order');if(number && /^CW[a-z0-9]{32}$/.test(number))http.post('/billing/orders/'+number+'/refresh',{}, {timeout:15000}).then(r=>{setSelected(r.data);void load()}).catch(()=>undefined)},[params])
  useEffect(()=>{
-   if(!selected || selected.state!=='pending' || selected.checkout_expired)return
+   if(!selected || (!selected.awaiting_payment_time && (selected.state!=='pending' || selected.checkout_expired)))return
    let active=true
-   const timer=setInterval(()=>{http.post('/billing/orders/'+selected.order_no+'/refresh',{}, {timeout:15000}).then(r=>{if(active){setSelected(r.data);if(r.data.state!=='pending' || r.data.checkout_expired){setCheckout(null);void load()}}}).catch(()=>undefined)},10000)
+   let attempts=0,inFlight=false
+   const timer=setInterval(()=>{if(inFlight)return;if(++attempts>12){clearInterval(timer);return}inFlight=true;http.post('/billing/orders/'+selected.order_no+'/refresh',{}, {timeout:15000}).then(r=>{if(active){setSelected(r.data);if(r.data.state!=='pending' || r.data.checkout_expired){setCheckout(null);void load()}}}).catch(()=>undefined).finally(()=>{inFlight=false})},10000)
    return()=>{active=false;clearInterval(timer)}
- },[selected?.order_no,selected?.state,selected?.checkout_expired])
+ },[selected?.order_no,selected?.state,selected?.checkout_expired,selected?.awaiting_payment_time])
  async function pay(order:any){setBusy(true);try{const r=await http.post('/billing/orders/'+order.order_no+'/checkout');setSelected(order);setCheckout(r.data)}finally{setBusy(false)}}
  async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token,replacement_for:parent});setParent(undefined);await load();await pay(r.data)}finally{setBusy(false)}}
  async function restart(o:any){setParent(o.order_no);setPlan(o.plan_code);setProvider(o.provider);retry.current=crypto.randomUUID();const r=await http.post('/billing/quote',{plan_code:o.plan_code});setQuote(r.data);setReplace(false);message.info('已带入当前报价，请核对后创建新订单')}
@@ -30,6 +32,7 @@ export default function Subscription(){
     <Descriptions.Item label="人数上限">{data?.current.max_users || '不限'}</Descriptions.Item>
     <Descriptions.Item label="状态">{({trial:'试用',active:'有效',expired:'已到期',suspended:'已停用'} as any)[data?.current.status]}</Descriptions.Item>
   </Descriptions></Card>
+  {selected?.awaiting_payment_time&&<Alert type="info" showIcon message="正在从官方网关重新核对支付时间与套餐生效结果" description="请勿重复付款。页面每10秒核对，最多12次；取得有效支付时间后按订单快照自动续办，已经生效的订单不会重复发放。仍未解决时可点击订单的核对到账，或联系平台检查具体例外。"/>}
   <Card title="购买或续费">
    {parent && <Alert type="info" closable onClose={()=>setParent(undefined)} message={'重新发起订单：'+parent} description="按当前价格重新报价。若旧单和新单均到账，重复权益转平台人工处理，不重复延长订阅。"/>}
    <Space direction="vertical" style={{width:'100%'}}>
