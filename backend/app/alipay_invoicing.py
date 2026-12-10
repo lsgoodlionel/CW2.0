@@ -1,5 +1,5 @@
 """支付宝乐企正向开票：原订阅交易、唯一申请号、查询验签与抬头金额核对。"""
-import hashlib,json,re
+import hashlib,json,re,logging,time,uuid
 from decimal import Decimal,InvalidOperation
 from urllib.parse import urlsplit
 from sqlalchemy import select
@@ -12,7 +12,13 @@ PREFIX='alipay.commerce.ec.industryinvoice.'
 DEFAULTS=dict(enabled=False,auto_submit=True,seller_name='',tax_no='',product_id='',invoice_kind='ALL_ELECTRONIC_GENERAL',use_default_item=True)
 
 
-def settings(db):return {**DEFAULTS,**care.config(db,'invoice_alipay')}
+def settings(db):
+    # 开票主体只有一个来源：平台运营方；不回退租户资料或历史手填值。
+    operator=care.config(db,'operator')
+    return {**DEFAULTS,**care.config(db,'invoice_alipay'),
+        'seller_name':str(operator.get('company_name','')).strip(),
+        'tax_no':str(operator.get('credit_code','')).strip().upper()}
+
 
 
 def fingerprint(value,config):
@@ -25,9 +31,11 @@ def ready(db,value=None):
 
 
 def public(db):
-    value=settings(db);row=db.get(PlatformBusinessConfig,'invoice_alipay')
+    value=settings(db);row=db.get(PlatformBusinessConfig,'invoice_alipay');config=configs.get_current(db,'alipay')
+    current=bool(config and value.get('verification',{}).get('ok') and value['verification'].get('fingerprint')==fingerprint(value,config))
     return dict(settings=value,revision=row.revision if row else 0,ready=ready(db,value),
-        methods=[PREFIX+'company.query',PREFIX+'invoiceapply.create',PREFIX+'invoiceapply.query'],
+        identity_source='platform_operator',verification_current=current,
+        methods=['alipay.commerce.ec.invoice.product.query',PREFIX+'company.query',PREFIX+'invoiceapply.create',PREFIX+'invoiceapply.query'],
         note='乐企正向开票不支持沙箱；仅支付宝原交易。应用开通权限、企业正向产品、默认商品与税务开票员均须具备，支付证书校验不代替开票能力核验。')
 
 
@@ -36,9 +44,11 @@ def save(db,value,revision):
     if revision!=(row.revision if row else 0):raise HTTPException(409,'开票配置已变化，请刷新后修改')
     if set(value)-set(DEFAULTS):raise HTTPException(422,'开票配置字段无效')
     merged={**DEFAULTS,**value}
+    current=settings(db)
+    merged.update(seller_name=current['seller_name'],tax_no=current['tax_no'])
     for key in ('enabled','auto_submit','use_default_item'):
         if type(merged[key]) is not bool:raise HTTPException(422,'开票开关须为布尔值')
-    for key,limit in [('seller_name',128),('tax_no',20),('product_id',16),('invoice_kind',40)]:
+    for key,limit in [('seller_name',150),('tax_no',20),('product_id',16),('invoice_kind',40)]:
         if not isinstance(merged[key],str) or len(merged[key])>limit:raise HTTPException(422,'开票字段格式或长度无效')
         merged[key]=merged[key].strip()
     if merged['tax_no'] and not re.fullmatch(r'[A-Z0-9]{15,20}',merged['tax_no']):raise HTTPException(422,'销售方税号须为15至20位大写字母或数字')
@@ -46,6 +56,7 @@ def save(db,value,revision):
     if merged['invoice_kind'] not in {'ALL_ELECTRONIC_GENERAL','ALL_ELECTRONIC_SPECIAL'}:raise HTTPException(422,'发票票种不支持')
     if not merged['use_default_item']:raise HTTPException(422,'当前订阅开票使用官方已配置默认商品，请先在支付宝发票平台维护真实税收分类/税率，不自动推断税率')
     previous=settings(db);c=configs.get_current(db,'alipay')
+    if c and merged['product_id'] and merged['product_id']==c.app_id:raise HTTPException(422,'正向开票产品ID不是应用AppID，请留空后用只读核验查询企业已开通产品')
     if fingerprint(previous,c)==fingerprint(merged,c):merged['verification']=previous.get('verification',{})
     if merged['enabled'] and (not c or not merged.get('verification',{}).get('ok') or merged['verification'].get('fingerprint')!=fingerprint(merged,c)):raise HTTPException(409,'请先保存停用配置并通过乐企企业/产品/默认商品只读核验，再启用')
     if row:row.value=merged;row.revision+=1
@@ -55,20 +66,44 @@ def save(db,value,revision):
 
 def test(db):
     value=settings(db);config,material=payments.current_config(db,'alipay',enabled=False)
+    original_fingerprint=fingerprint(value,config)
+    record=db.get(PlatformBusinessConfig,'invoice_alipay');expected_revision=record.revision if record else 0
     if config.environment!='production':raise HTTPException(409,'乐企正向开票不支持沙箱，请配置真实生产产品并先做只读验证')
-    if not value['tax_no'] or not value['seller_name'] or not value['product_id']:raise HTTPException(422,'请先保存销售方名称、税号和实际发票产品ID')
-    result=dict(ok=False,message='尚未完成核验',at=payments.now().isoformat(),fingerprint=fingerprint(value,config))
+    if not value['tax_no'] or not value['seller_name']:raise HTTPException(422,'请先在平台管理→运营方信息维护企业全称和统一社会信用代码；开票主体自动引用该处')
+    if not re.fullmatch(r'[A-Z0-9]{15,20}',value['tax_no']):raise HTTPException(422,'运营方统一社会信用代码格式不适用于开票，请先核对运营方信息')
+    diagnostic_id=uuid.uuid4().hex[:12];started=time.monotonic()
+    logging.getLogger('uvicorn.error').info('alipay_invoice_test start diagnostic_id=%s',diagnostic_id)
+    result=dict(diagnostic_id=diagnostic_id,ok=False,message='尚未完成核验',at=payments.now().isoformat(),fingerprint=fingerprint(value,config),products=[])
     try:
+        # 空产品号先查询正向产品目录，绝不把AppID或目录唯一值当成企业已开通。
+        catalog=gateway.alipay_call(config,material,'alipay.commerce.ec.invoice.product.query',dict(product_type='INVOICE'))
+        if catalog.get('code')!='10000':raise gateway.PaymentError('正向产品目录查询未通过，请核应用的发票产品查询权限；产品ID不是AppID')
+        published={str(p.get('product_id')) for p in catalog.get('invoice_product_list',[]) if isinstance(p,dict) and p.get('product_type')=='INVOICE'}
         data=gateway.alipay_call(config,material,PREFIX+'company.query',dict(tax_no=value['tax_no'],update_tax_info=False))
-        products=data.get('company_product_info_list',[])
-        selected=next((p for p in products if p.get('product_id')==value['product_id']),None)
+        if data.get('code')!='10000':raise gateway.PaymentError('乐企企业查询未通过；请核应用是否具备正向开票company.query权限，开通乐企权限不等于正向开票权限')
+        if data.get('tax_no')!=value['tax_no'] or data.get('company_name')!=value['seller_name']:raise gateway.PaymentError('乐企返回销售方名称/税号与运营方信息不一致，请先核运营方主体和商户授权')
+        products=[p for p in data.get('company_product_info_list',[]) if isinstance(p,dict) and re.fullmatch(r'\d{16}',str(p.get('product_id',''))) and str(p['product_id']) in published]
+        result['products']=[dict(product_id=str(p['product_id']),product_name=str(p.get('product_name',''))[:128]) for p in products]
+        if not value['product_id']:
+            if len(products)!=1:raise gateway.PaymentError('已查询企业正向产品；请选择一个实际已开通产品后保存核验' if products else '企业尚未查到已开通正向产品；请先在支付宝发票平台完成正向开票开通及授权')
+            value['product_id']=str(products[0]['product_id'])
+        selected=next((p for p in products if str(p['product_id'])==value['product_id']),None)
         default_item=next((p.get('config_value') for p in (selected or {}).get('company_product_config',[]) if p.get('config_key')=='DEFAULT_ITEM_CONFIG'),None)
-        if data.get('code')!='10000':raise gateway.PaymentError('乐企查询未通过；请核接口授权、企业正向开票产品和销售方税号')
-        if data.get('tax_no')!=value['tax_no'] or data.get('company_name')!=value['seller_name']:raise gateway.PaymentError('乐企返回销售方名称/税号与配置不一致')
         if not selected or not default_item:raise gateway.PaymentError('尚未查到所选正向产品及默认商品，请在支付宝发票平台补齐产品、税收分类/税率和开票员授权')
         result.update(ok=True,message='官方验签企业资料、所选产品和默认商品核验通过；未申请开票。实际开票员授权/额度仍由每次开票结果核验',product_name=str(selected.get('product_name',''))[:128],default_item_configured=True)
     except gateway.PaymentError as exc:result['message']=str(exc)
-    row=db.get(PlatformBusinessConfig,'invoice_alipay');row.value={**value,'enabled':bool(value['enabled'] and result['ok']),'verification':result};db.commit();return public(db)
+    result['elapsed_ms']=int((time.monotonic()-started)*1000)
+    logging.getLogger('uvicorn.error').info('alipay_invoice_test complete diagnostic_id=%s ok=%s elapsed_ms=%s',diagnostic_id,result['ok'],result['elapsed_ms'])
+    result['fingerprint']=fingerprint(value,config)
+    # 避免慢网关响应覆盖管理员期间修改的资料或证书。
+    config_id=config.id
+    db.expire_all()
+    latest=configs.get_current(db,'alipay')
+    row=db.scalar(select(PlatformBusinessConfig).where(PlatformBusinessConfig.key=='invoice_alipay').with_for_update())
+    if not latest or latest.id!=config_id or (row.revision if row else 0)!=expected_revision or fingerprint(settings(db),latest)!=original_fingerprint:raise HTTPException(409,'核验期间运营方、开票设置或支付配置已变化，请刷新后重试')
+    if row is None:row=PlatformBusinessConfig(key='invoice_alipay',value={},revision=1);db.add(row)
+    elif row.value.get('product_id','')!=value['product_id']:row.revision+=1
+    row.value={**value,'enabled':bool(value['enabled'] and result['ok']),'verification':result};db.commit();return public(db)
 
 
 def request(db,number,tenant,buyer,confirmed):

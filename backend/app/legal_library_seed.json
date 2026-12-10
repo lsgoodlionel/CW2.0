@@ -9308,7 +9308,7 @@
     },
     {
       "path": "backend/app/alipay_invoicing.py",
-      "sha256": "193bfed288a04cfa2ede29af1598dc8d833155686fb45e2862a4fce290202c74",
+      "sha256": "60f2fd6c2ee253a6f4a03bed0ed2a66a373595317a5d23e28856926724fcf2fd",
       "symbols": [
         {
           "name": "settings",
@@ -9316,35 +9316,35 @@
         },
         {
           "name": "fingerprint",
-          "line": 18
+          "line": 24
         },
         {
           "name": "ready",
-          "line": 22
+          "line": 28
         },
         {
           "name": "public",
-          "line": 27
+          "line": 33
         },
         {
           "name": "save",
-          "line": 34
+          "line": 42
         },
         {
           "name": "test",
-          "line": 56
+          "line": 67
         },
         {
           "name": "request",
-          "line": 74
+          "line": 109
         },
         {
           "name": "submit",
-          "line": 98
+          "line": 133
         },
         {
           "name": "query",
-          "line": 128
+          "line": 163
         }
       ],
       "usage_indices": [],

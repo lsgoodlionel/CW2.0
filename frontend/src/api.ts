@@ -66,7 +66,9 @@ http.interceptors.response.use(
         ? detail
         : Array.isArray(detail)
           ? detail.map((d: { msg: string }) => d.msg).join('; ')
-          : status === 413
+          : status === 502 || status === 504
+            ? '服务器网关暂未取得有效响应，请稍后查看核验结果；如持续失败，请管理员检查后端运行和网关连接日志'
+            : status === 413
             ? '文件超过服务器允许的上传大小；备份恢复请联系管理员检查代理上传上限'
             : err.message || '请求失败'
     message.error(text)

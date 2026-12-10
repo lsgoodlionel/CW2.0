@@ -21,10 +21,12 @@ def ready_invoice(configured,monkeypatch):
     owner=models.User(username='synthetic-owner',password_hash=auth_svc.hash_password('synthetic-owner-password'),email='owner@example.test',email_verified_at=mail.now(),is_active=True,is_super_admin=False)
     db.add(owner);db.flush();db.add(models.TenantMembership(tenant_id=t.id,user_id=owner.id,is_tenant_admin=True,is_active=True))
     db.add(models.CompanyInfo(tenant_id=t.id,name='合成购买企业',tax_number=BUYER));db.commit()
+    db.add(PlatformBusinessConfig(key='operator',value={'company_name':'合成软件运营企业','credit_code':SELLER}));db.commit()
     value={**invoice.DEFAULTS,'seller_name':'合成软件运营企业','tax_no':SELLER,'product_id':PRODUCT}
     calls=[]
     def fake(config,material,method,biz):
         calls.append((method,biz))
+        if method=='alipay.commerce.ec.invoice.product.query':return dict(code='10000',invoice_product_list=[dict(product_id=PRODUCT,product_type='INVOICE')])
         if method.endswith('company.query'):return dict(code='10000',tax_no=SELLER,company_name=value['seller_name'],invoice_clerk={},company_product_info_list=[dict(product_id=PRODUCT,product_name='通用正向发票',company_product_config=[dict(config_key='DEFAULT_ITEM_CONFIG',config_value='SYNTHETIC_ITEM')])])
         if method.endswith('invoiceapply.create'):return dict(code='10000',invoice_apply_id='2026000000000000000000000001')
         raise AssertionError('Unexpected fake gateway method')
@@ -184,3 +186,84 @@ def test_issued_invoice_not_downgraded_by_late_create_or_query(ready_invoice,mon
     monkeypatch.setattr(gateway,'alipay_call',lambda *a:result)
     invoice.query(db,row.id);db.refresh(row)
     assert row.state=='issued' and row.invoice_no=='SYNTHETIC_FINAL' and '较早办理状态' in row.result
+
+
+def test_issuer_is_operator_and_change_invalidates_verification(ready_invoice):
+    db,t,platform,owner,engine,o,buyer,calls=ready_invoice
+    assert invoice.ready(db)
+    operator=db.get(PlatformBusinessConfig,'operator');operator.value={**operator.value,'company_name':'另一合成运营企业'};db.commit()
+    assert invoice.settings(db)['seller_name']=='另一合成运营企业' and not invoice.ready(db)
+    assert not invoice.public(db)['verification_current']
+    # 旧客户端手填主体也不能覆盖运营方来源。
+    value={**invoice.DEFAULTS,'seller_name':'不可写回旧主体','tax_no':BUYER,'product_id':PRODUCT}
+    assert invoice.save(db,value,2)['settings']['tax_no']==SELLER
+    assert invoice.settings(db)['seller_name']=='另一合成运营企业'
+
+
+def test_discovery_requires_published_and_activated_product(ready_invoice,monkeypatch):
+    db,t,platform,owner,engine,o,buyer,calls=ready_invoice
+    invoice.save(db,{**invoice.DEFAULTS,'product_id':''},2)
+    seen=[]
+    def fake(c,m,method,biz):
+        seen.append((method,biz))
+        if method=='alipay.commerce.ec.invoice.product.query':
+            return dict(code='10000',invoice_product_list=[dict(product_id=PRODUCT,product_type='INVOICE',product_name='合成正向')])
+        return dict(code='10000',tax_no=SELLER,company_name='合成软件运营企业',company_product_info_list=[dict(product_id=PRODUCT,product_name='合成已开通',company_product_config=[dict(config_key='DEFAULT_ITEM_CONFIG',config_value='ITEM')])])
+    monkeypatch.setattr(gateway,'alipay_call',fake)
+    result=invoice.test(db)
+    assert result['settings']['product_id']==PRODUCT and result['settings']['verification']['ok']
+    assert seen[0][1]=={'product_type':'INVOICE'} and len(seen)==2
+    assert result['identity_source']=='platform_operator'
+
+
+def test_discovery_does_not_select_catalog_only_product(ready_invoice,monkeypatch):
+    db,*_=ready_invoice;invoice.save(db,{**invoice.DEFAULTS,'product_id':''},2)
+    def fake(c,m,method,biz):
+        if method.endswith('product.query'):return dict(code='10000',invoice_product_list=[dict(product_id=PRODUCT,product_type='INVOICE')])
+        return dict(code='10000',tax_no=SELLER,company_name='合成软件运营企业',company_product_info_list=[])
+    monkeypatch.setattr(gateway,'alipay_call',fake)
+    result=invoice.test(db)
+    assert not result['ready'] and not result['settings']['product_id'] and '尚未查到' in result['settings']['verification']['message']
+
+
+def test_discovery_gateway_failure_is_saved_not_success(ready_invoice,monkeypatch):
+    db,*_=ready_invoice
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:(_ for _ in ()).throw(gateway.PaymentError('合成连接未完成')))
+    result=invoice.test(db)
+    assert not result['ready'] and result['settings']['verification']['message']=='合成连接未完成' and not result['settings']['enabled']
+
+
+def test_slow_verification_cannot_overwrite_new_settings(ready_invoice,monkeypatch):
+    db,*_=ready_invoice
+    def fake(*args):
+        row=db.get(PlatformBusinessConfig,'invoice_alipay');row.value={**row.value,'auto_submit':False};row.revision+=1;db.commit()
+        return dict(code='10000',tax_no=SELLER,company_name='合成软件运营企业',company_product_info_list=[])
+    monkeypatch.setattr(gateway,'alipay_call',fake)
+    with pytest.raises(HTTPException) as exc:invoice.test(db)
+    assert exc.value.status_code==409 and not invoice.settings(db)['auto_submit']
+
+
+def test_first_verification_without_prior_invoice_row(ready_invoice,monkeypatch):
+    db,*_=ready_invoice
+    db.delete(db.get(PlatformBusinessConfig,'invoice_alipay'));db.commit()
+    def fake(c,m,method,biz):
+        if method.endswith('product.query'):return dict(code='10000',invoice_product_list=[dict(product_id=PRODUCT,product_type='INVOICE')])
+        return dict(code='10000',tax_no=SELLER,company_name='合成软件运营企业',company_product_info_list=[dict(product_id=PRODUCT,company_product_config=[dict(config_key='DEFAULT_ITEM_CONFIG',config_value='ITEM')])])
+    monkeypatch.setattr(gateway,'alipay_call',fake)
+    result=invoice.test(db)
+    assert result['revision']==1 and result['settings']['verification']['ok'] and not result['ready']
+    with pytest.raises(HTTPException) as exc:invoice.save(db,{**invoice.DEFAULTS,'product_id':configs.get_current(db,'alipay').app_id},1)
+    assert exc.value.status_code==422
+
+
+def test_http_gateway_failures_return_persisted_diagnostics_not_502(ready_invoice,monkeypatch):
+    db,*_=ready_invoice;client,h,ph=client_for(ready_invoice,monkeypatch)
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:(_ for _ in ()).throw(gateway.PaymentError('合成网关超时')))
+    for path in ['/api/platform/payments/alipay/test','/api/platform/payments/alipay/invoicing/test']:
+        response=client.post(path,headers=ph)
+        assert response.status_code==200,response.text
+        body=response.json();check=body.get('settings',{}).get('verification',body)
+        assert not check['ok'] and check['diagnostic_id'] and check['elapsed_ms']>=0 and '合成网关超时' in check['message']
+    providers=client.get('/api/platform/payments',headers=ph).json()
+    assert 'stripe' in [p['provider'] for p in providers] and 'bank' not in [p['provider'] for p in providers]
+    assert client.post('/api/platform/payments/alipay/invoicing/test',headers=h).status_code==403

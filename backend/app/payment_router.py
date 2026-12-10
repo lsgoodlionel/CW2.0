@@ -1,6 +1,7 @@
 """平台配置、租户收银台、仅验签后可处理的公开回调。"""
 import json
 import uuid
+import logging,time
 from typing import Literal
 from urllib.parse import parse_qsl
 from fastapi import APIRouter,Depends,HTTPException,Request,UploadFile,File,Form
@@ -49,7 +50,7 @@ def order_for(db,number,tenant):
 
 @router.get('/api/platform/payments')
 def settings_list(db:Session=Depends(get_db),_=Depends(require_super_admin)):
-    return [dict(provider=k,label=v,implemented=k in {'alipay','wechat','stripe'},settings=configs.public(configs.get_current(db,k))) for k,v in configs.PROVIDERS.items()]
+    return [dict(provider=k,label=v,implemented=k in {'alipay','wechat','stripe'},settings=configs.public(configs.get_current(db,k))) for k,v in configs.PROVIDERS.items() if k!='bank']
 
 @router.put('/api/platform/payments/{provider}')
 async def settings_save(provider:Provider,request:Request,db:Session=Depends(get_db),_=Depends(require_super_admin)):
@@ -85,6 +86,8 @@ async def material_upload(provider:Provider,kind:str,file:UploadFile=File(...),e
 
 @router.post('/api/platform/payments/{provider}/test')
 def connection_test(provider:Provider,db:Session=Depends(get_db),_=Depends(require_super_admin)):
+    diagnostic_id=uuid.uuid4().hex[:12];started=time.monotonic()
+    logging.getLogger('uvicorn.error').info('payment_connection_test start provider=%s diagnostic_id=%s',provider,diagnostic_id)
     config,material=service.current_config(db,provider,enabled=False)
     try:
         if provider=='stripe':
@@ -94,6 +97,8 @@ def connection_test(provider:Provider,db:Session=Depends(get_db),_=Depends(requi
         expected=result.get('sub_code')=='ACQ.TRADE_NOT_EXIST' if provider=='alipay' else result.get('code')=='ORDER_NOT_EXIST'
         outcome=dict(ok=expected,message='官方网关响应验签通过，合成测试订单不存在（预期）；未创建真实付款、未更改套餐' if expected else '响应已验签，但返回非预期结果；请核对产品权限、环境与收款主体')
     except gateways.PaymentError as exc:outcome=dict(ok=False,message=str(exc))
+    outcome.update(diagnostic_id=diagnostic_id,elapsed_ms=int((time.monotonic()-started)*1000))
+    logging.getLogger('uvicorn.error').info('payment_connection_test complete provider=%s diagnostic_id=%s ok=%s elapsed_ms=%s',provider,diagnostic_id,outcome['ok'],outcome['elapsed_ms'])
     config.connection_test={**outcome,'at':service.now().isoformat()};db.commit()
     return config.connection_test
 
