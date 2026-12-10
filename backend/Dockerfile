@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+# 固定多架构索引。升级基础镜像前需在目标 VM 复验支付宝 TLS 握手及两项只读校验。
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
