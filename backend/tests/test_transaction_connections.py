@@ -135,12 +135,13 @@ def test_signed_accountlog_keeps_fee_and_receipt_separate_and_deduplicates(conne
     conn.auto_draft=True;db.commit()
     first=svc.sync(db,conn,'2026-12-08')
     assert (first.status,first.imported,first.duplicate)==('completed',2,0)
-    records=list(db.scalars(select(ExternalTransaction).order_by(ExternalTransaction.id)))
-    assert [(r.direction,r.amount_fen) for r in records]==[('out',3),('in',500)]
-    assert records[0].raw['trans_amount']=='-0.03'
+    records={r.external_key:r for r in db.scalars(select(ExternalTransaction))}
+    assert {key:(r.direction,r.amount_fen) for key,r in records.items()}=={
+        'ledger:LEDGER_001':('out',3),'ledger:RECEIPT':('in',500)}
+    assert records['ledger:LEDGER_001'].raw['trans_amount']=='-0.03'
     assert db.scalar(select(TransactionStatement)).content==raw
     # 费用生成待复核草稿；收款不凭资金到账推定履约收入，也不净额为4.97元。
-    fee,receipt=records
+    fee,receipt=records['ledger:LEDGER_001'],records['ledger:RECEIPT']
     voucher=db.get(models.Voucher,fee.voucher_id)
     assert voucher.status=='draft' and str(voucher.total_debit)=='0.03'
     assert not receipt.voucher_id and not svc.proposal(db,receipt)['ready']
