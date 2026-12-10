@@ -185,7 +185,23 @@ _TRANSACTION_CLEARING = (
      '付款证据不等同费用、存货或可抵扣税额。暂记草稿不确认成本税额；归属未核实禁止复核过账。',
      '同企业验签资金流水、明确方向和唯一资金编号；复核前核实采购、预付、应付、报销及互转性质。', ()),
 )
-PACK_PRESETS = _SUPPORT + tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs()) + _TRANSACTION_CLEARING
+def _alipay_packs():
+    def line(side,code,basis,sub=''):
+        return dict(side=side,account_code=code,amount_basis=basis,sub_account_name=sub,note='仅支付宝已核企业资金；按实际纳税人身份、履约及原单税额生成待复核草稿')
+    for slug,title,signal,role,event,lines,basis in (
+      ('fee','支付服务费','支付宝手续费','neutral','payment_transaction_confirmed',[line('debit','6603','gross','手续费'),line('credit','1012','gross','支付宝')],'明确手续费支出，费用归属与票据税额另核；不混同银行账户手续费'),
+      ('fee_refund','原订单手续费退回','支付宝手续费退回','neutral','payment_transaction_confirmed',[line('debit','1012','gross','支付宝'),line('credit','6603','gross','手续费')],'手续费退回按唯一原扣费及累计限额逆向，不当作销售收入'),
+      ('interest','支付账户结息','支付宝利息','neutral','payment_transaction_confirmed',[line('debit','1012','gross','支付宝'),line('credit','6603','gross','利息收入')],'明确支付账户结息收入，不把其他收款当利息'),
+      ('sale','本期销售收款待复核','支付宝销售','seller','service_fulfilled',[line('debit','1012','gross','支付宝'),line('credit','6001','net'),line('credit','2221','tax','应交增值税')],'含税价拆分净收入及增值税；1%仅在适用期间和小规模适用业务预填，实际发票优先，履约与免税事项需复核'),
+      ('advance','订阅预收待履约','支付宝订阅预收','seller','payment_confirmed',[line('debit','1012','gross','支付宝'),line('credit','2203','gross')],'订阅期间尚未履约先记预收；企业准则按实际合同负债科目核对，不因到账确认全部收入'),
+      ('advance_invoice','已开票订阅预收','支付宝开票预收','seller','invoice_only',[line('debit','1012','gross','支付宝'),line('credit','2203','net'),line('credit','2221','tax','应交增值税')],'有正式发票纳税事实但服务尚未履约，按已核税额与剩余义务分开，不提前确认收入'),
+      ('refund','原订单销售退款','支付宝退款','neutral','payment_transaction_confirmed',[line('debit','6001','net'),line('debit','2221','tax','应交增值税'),line('credit','1012','gross','支付宝')],'按唯一已过账原交易的原收入和税额、累计未冲余额分摊；已开票须核红字依据，不按当前税率重算原退款'),
+      ('advance_refund','原订单预收退款','支付宝预收退款','neutral','payment_transaction_confirmed',[line('debit','2203','gross'),line('credit','1012','gross','支付宝')],'按唯一已过账原交易预收余额反冲，后续履约/其他核销须先核剩余义务'),
+    ):
+        yield ('pack_alipay_'+slug,title+'（支付宝）',signal,role,event,lines,basis,'本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。',())
+
+
+PACK_PRESETS = _SUPPORT + tuple(_expense_packs()) + tuple(_inventory_packs()) + tuple(_bank_packs()) + tuple(_claim_packs()) + _TRANSACTION_CLEARING + tuple(_alipay_packs())
 AUTO_LEGACY = {
     "bank_account_fee", "bank_transfer_fee", "server_rent_paid", "server_rent_unpaid",
     "telecom_paid", "telecom_unpaid", "office_rent_paid", "office_rent_unpaid",
@@ -231,7 +247,7 @@ def seed_financial_rule_presets(db) -> None:
             if key in existing:
                 continue
             db.add(FinancialRulePreset(code=key, name=name, signal=signal, role=role,
-                                       event=event, lines=lines, rationale=rationale,
+                                       event=event, lines=[dict(line,account_code='2205') if standard=='enterprise' and code.startswith('pack_alipay_') and line['account_code']=='2203' else line for line in lines], rationale=rationale,
                                        required_evidence=evidence,
                                        source_note=SOURCE if standard == "small" else SOURCE_ENTERPRISE,
                                        standard=standard, industries=list(industries),

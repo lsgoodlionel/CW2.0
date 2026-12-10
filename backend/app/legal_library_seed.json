@@ -6836,10 +6836,13 @@
       "paths": [
         "transaction_scenarios.py",
         "transaction_service.py",
-        "transaction_rules.py"
+        "transaction_rules.py",
+        "transaction_alipay.py",
+        "transaction_refunds.py",
+        "transaction_invoices.py"
       ],
       "clause": "第五、十一、三十九、四十一条；退款须结合原交易",
-      "method": "区分订阅、退订、退款和互转。缺履约、开票或纳税口径时集中列缺项，不把到账直接当收入。退款须原交易号唯一、同租户同账户、原凭证已过账、单一预收或预付分录、累计退款及对应余额足够，才能按原科目反向生成待复核草稿。 交易渠道复用企业有效财务模板与停用设置，按同企业唯一资金科目适配结算行。未知业务仅预填暂记草稿，复核前须明确归属；规则版本变更使旧复核失效。",
+      "method": "到账、履约与开票分别核验；本期销售草稿按净额/税额拆分，订阅未履约记预收，开票预收仅拆实际税额。退款按唯一原单分录累计分摊到分；已开票须核同主体原蓝票、本次红票净税额及累计上限。官方发票由销售企业独立授权复查后附原PDF；已过账历史只补件，差异另生成待复核调整草稿。",
       "boundary": "准则约束收入确认与合同负债判断；关键词、唯一号、累计退款上限及拒绝同明细其他变动是工程守卫，不是准则明文。小企业按其准则预收预付核算。不认定履约、税额或退订法律效力，不执行真实退款。 统一模板引用、类型别名、暂记草稿及阻止未核实过账属于工程控制，不声称法规逐字规定这些默认分录；不凭资金到账确认收入或税额。",
       "kind": "法规原则与工程守卫对应",
       "page": 18,
@@ -9023,6 +9026,22 @@
           "transaction_backup.py"
         ]
       }
+    },
+    {
+      "source_url": "https://www.mof.gov.cn/jrttts/202602/t20260203_3983175.htm",
+      "title": "支付宝小规模销售草稿默认征收率",
+      "paths": [
+        "transaction_alipay.py",
+        "transaction_rules.py",
+        "transaction_refunds.py",
+        "transaction_invoices.py"
+      ],
+      "clause": "第三条（三）6",
+      "method": "2026-01-01至2027-12-31，符合小规模3%减按1%的业务按含税价÷1.01预填净额、余分计税；一般纳税人、期外、不动产土地及特殊征收业务不默认套用。正式发票净税额优先，退款沿用原单累计净税额。",
+      "boundary": "仅形成待复核草稿；按本企业适用业务、免税与放弃优惠另核，到账/关键词不证明履约或纳税义务，自动分摊和来源哈希是工程守卫。",
+      "kind": "法规原则与工程守卫对应",
+      "page": null,
+      "reviewed_on": "2026-12-10"
     }
   ],
   "modules": [
@@ -9289,7 +9308,7 @@
     },
     {
       "path": "backend/app/alipay_invoicing.py",
-      "sha256": "ee1ef2926c8e193a6ca77d639755d18572927738a1237515c05c9bf34710d321",
+      "sha256": "193bfed288a04cfa2ede29af1598dc8d833155686fb45e2862a4fce290202c74",
       "symbols": [
         {
           "name": "settings",
@@ -9405,7 +9424,7 @@
     },
     {
       "path": "backend/app/attach_svc.py",
-      "sha256": "792c8fec6143b198edc9e277f3c194723aca3468533382190c8762e10918333b",
+      "sha256": "043da933a94a71b9d85818003b0a75f176b953e98606184fdcd8f75582c5e277",
       "symbols": [
         {
           "name": "upload_root",
@@ -10406,7 +10425,7 @@
     },
     {
       "path": "backend/app/financial_references.py",
-      "sha256": "0168afad56703f565be44bd901b9fa2f28c2e51231b9dd9856a1310e68b48fd9",
+      "sha256": "643651d5cbd4932b7e32496ac37d88fc8d45f59becf911bf41ad3c4b9fa90ec6",
       "symbols": [
         {
           "name": "references",
@@ -10441,179 +10460,179 @@
     },
     {
       "path": "backend/app/financial_rules.py",
-      "sha256": "bbc221aac2d6db4ceb517df8c64572e9add60f848bda069453bdd63699b1466e",
+      "sha256": "3514632feb5ec383effb8dfeff183c1b7bb4ec617e46320a1fac80c1e7a5763d",
       "symbols": [
         {
           "name": "PresetChart",
-          "line": 24
+          "line": 26
         },
         {
           "name": "MatchedPreset",
-          "line": 78
+          "line": 80
         },
         {
           "name": "FinancialRule",
-          "line": 99
+          "line": 112
         },
         {
           "name": "FinancialRulePreset",
-          "line": 117
+          "line": 130
         },
         {
           "name": "FinancialAccountPreset",
-          "line": 135
+          "line": 148
         },
         {
           "name": "FinancialRulePresetOverride",
-          "line": 149
+          "line": 162
         },
         {
           "name": "TemplateLine",
-          "line": 158
-        },
-        {
-          "name": "ApprovalIn",
-          "line": 166
-        },
-        {
-          "name": "RuleIn",
           "line": 171
         },
         {
+          "name": "ApprovalIn",
+          "line": 179
+        },
+        {
+          "name": "RuleIn",
+          "line": 184
+        },
+        {
           "name": "_tenant",
-          "line": 180
+          "line": 193
         },
         {
           "name": "_admin",
-          "line": 187
+          "line": 200
         },
         {
           "name": "_out",
-          "line": 195
+          "line": 208
         },
         {
           "name": "_validate",
-          "line": 199
+          "line": 212
         },
         {
           "name": "list_rules",
-          "line": 225
+          "line": 243
         },
         {
           "name": "list_presets",
-          "line": 230
+          "line": 248
         },
         {
           "name": "list_references",
-          "line": 241
+          "line": 259
         },
         {
           "name": "legal_library",
-          "line": 247
+          "line": 265
         },
         {
           "name": "export_legal_library",
-          "line": 253
+          "line": 271
         },
         {
           "name": "compare_standard_accounts",
-          "line": 302
+          "line": 320
         },
         {
           "name": "account_pack",
-          "line": 355
+          "line": 373
         },
         {
           "name": "_standard",
-          "line": 363
+          "line": 381
         },
         {
           "name": "_industry",
-          "line": 386
+          "line": 404
         },
         {
           "name": "_detail_plan",
-          "line": 431
+          "line": 449
         },
         {
           "name": "detail_preview",
-          "line": 473
+          "line": 491
         },
         {
           "name": "install_details",
-          "line": 478
+          "line": 496
         },
         {
           "name": "match_system_preset",
-          "line": 489
+          "line": 507
         },
         {
           "name": "system_pack_disabled",
-          "line": 531
+          "line": 549
         },
         {
           "name": "list_rule_packs",
-          "line": 552
+          "line": 570
         },
         {
           "name": "account_rule_coverage",
-          "line": 611
+          "line": 629
         },
         {
           "name": "automation_overview",
-          "line": 653
+          "line": 671
         },
         {
           "name": "PackSwitchIn",
-          "line": 658
+          "line": 676
         },
         {
           "name": "switch_rule_pack",
-          "line": 663
+          "line": 681
         },
         {
           "name": "export_model_feedback",
-          "line": 679
+          "line": 697
         },
         {
           "name": "create_rule",
-          "line": 685
+          "line": 703
         },
         {
           "name": "approve_rule",
-          "line": 701
+          "line": 719
         },
         {
           "name": "retire_rule",
-          "line": 730
+          "line": 748
         },
         {
           "name": "match_approved",
-          "line": 742
+          "line": 760
         },
         {
           "name": "preview_rule",
-          "line": 753
+          "line": 771
         },
         {
           "name": "DocumentPreviewIn",
-          "line": 762
+          "line": 780
         },
         {
           "name": "document_preview",
-          "line": 768
+          "line": 786
         },
         {
           "name": "AccountMigrationIn",
-          "line": 804
+          "line": 822
         },
         {
           "name": "account_migration_preview",
-          "line": 811
+          "line": 829
         },
         {
           "name": "account_migration_apply",
-          "line": 817
+          "line": 835
         }
       ],
       "usage_indices": [
@@ -12382,7 +12401,7 @@
     },
     {
       "path": "backend/app/ledger_archive.py",
-      "sha256": "669f58290056382eb7ab347b30d45cdce1975a0029e9bac86ec76b7b5503454a",
+      "sha256": "b5b699c7c74fd09990f6c798d47fb3f59495498ca1a5c2e4db58e8a912e6fc2b",
       "symbols": [
         {
           "name": "_safe",
@@ -13525,7 +13544,7 @@
     },
     {
       "path": "backend/app/seed_financial_rules.py",
-      "sha256": "6bb26eb168261b7a7efc9f3076ef318f94abd863d6eac1af18a63f2601c46bc7",
+      "sha256": "b4abd4630278e56f4133432c21b462e23c1af41f4db562ac7f92fcce91134f5a",
       "symbols": [
         {
           "name": "_line",
@@ -13548,8 +13567,12 @@
           "line": 140
         },
         {
+          "name": "_alipay_packs",
+          "line": 188
+        },
+        {
           "name": "seed_financial_rule_presets",
-          "line": 196
+          "line": 212
         }
       ],
       "usage_indices": [
@@ -13656,7 +13679,7 @@
     },
     {
       "path": "backend/app/settlement_operations_router.py",
-      "sha256": "36a3f6f27101f78cae1c8a8da3dd5fa2faefdad205a6bcd68fd7c0e557cd63c3",
+      "sha256": "1f65bc6f02c3dfe868f5247ff99bc702bd18a95b84bc3687d18f93c03dd402b6",
       "symbols": [
         {
           "name": "SettlementRequest",
@@ -14159,8 +14182,43 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/transaction_alipay.py",
+      "sha256": "e7baa8c1a173fcd77e72529457646f7f0b9025ac9a62733ff941ee214702449a",
+      "symbols": [
+        {
+          "name": "invoice_fact",
+          "line": 12
+        },
+        {
+          "name": "classification",
+          "line": 22
+        },
+        {
+          "name": "amounts",
+          "line": 30
+        },
+        {
+          "name": "confirmation_key",
+          "line": 45
+        },
+        {
+          "name": "confirmed",
+          "line": 54
+        },
+        {
+          "name": "confirm_review",
+          "line": 61
+        }
+      ],
+      "usage_indices": [
+        0,
+        123
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/transaction_backup.py",
-      "sha256": "f11c0b05c4961dc15af2496eb1d5240466eecb4d53482870227713ef7bb789cf",
+      "sha256": "31873e60da18e67be7a7772f6393b673f74ae388f50b8efc890ee60acd52b5df",
       "symbols": [
         {
           "name": "export",
@@ -14172,7 +14230,7 @@
         },
         {
           "name": "restore",
-          "line": 51
+          "line": 52
         }
       ],
       "usage_indices": [
@@ -14239,8 +14297,115 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/transaction_documents.py",
+      "sha256": "9b13629c92ab26567f906a89b45b763bb0c7e1820c662b2759ef309f3c63d4c6",
+      "symbols": [
+        {
+          "name": "queue_bill",
+          "line": 12
+        },
+        {
+          "name": "matches",
+          "line": 29
+        },
+        {
+          "name": "rows_for_document",
+          "line": 34
+        },
+        {
+          "name": "path_for",
+          "line": 40
+        },
+        {
+          "name": "attach",
+          "line": 52
+        },
+        {
+          "name": "available",
+          "line": 69
+        },
+        {
+          "name": "finish_bill",
+          "line": 77
+        },
+        {
+          "name": "fetch",
+          "line": 97
+        },
+        {
+          "name": "public",
+          "line": 125
+        },
+        {
+          "name": "invoice_matches",
+          "line": 129
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_invoices.py",
+      "sha256": "c57f636e3a1cfffe06cfbcf88b278496c3a25323dc4776565b9bc12f66ebe191",
+      "symbols": [
+        {
+          "name": "queue_owned_invoice",
+          "line": 12
+        },
+        {
+          "name": "fen",
+          "line": 39
+        },
+        {
+          "name": "verified_fact",
+          "line": 46
+        },
+        {
+          "name": "fetch_invoice",
+          "line": 77
+        },
+        {
+          "name": "apply_to_row",
+          "line": 104
+        },
+        {
+          "name": "queue_red",
+          "line": 152
+        },
+        {
+          "name": "archive_red",
+          "line": 192
+        }
+      ],
+      "usage_indices": [
+        0,
+        123
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_links.py",
+      "sha256": "581823206cb7f9c074d6626f78729881bb83f9a9e35e183a2f6585e7072e093b",
+      "symbols": [
+        {
+          "name": "siblings",
+          "line": 8
+        },
+        {
+          "name": "link_orders",
+          "line": 15
+        },
+        {
+          "name": "public",
+          "line": 24
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
       "path": "backend/app/transaction_models.py",
-      "sha256": "bff317fa558774a0e595f159947bc4b0683fab0a1b0b628bed03f568cef47a7f",
+      "sha256": "4468a50ac91e720e1230204d222a8a771516fe5fd0c0c8eb29d26bac4a7f4916",
       "symbols": [
         {
           "name": "ident",
@@ -14261,6 +14426,10 @@
         {
           "name": "ExternalTransaction",
           "line": 59
+        },
+        {
+          "name": "TransactionDocument",
+          "line": 85
         }
       ],
       "usage_indices": [],
@@ -14268,27 +14437,27 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "cd10c9fc37b163bb43ce893368543865bb63a83b4fd3950ab2602f87f505ca7b",
+      "sha256": "636d78a52d1993b84ed82bcc026f9bc4222b90f25ba670efbd3c56035a653108",
       "symbols": [
         {
           "name": "fen",
-          "line": 28
+          "line": 29
         },
         {
           "name": "normalized",
-          "line": 35
+          "line": 36
         },
         {
           "name": "decode",
-          "line": 73
+          "line": 77
         },
         {
           "name": "csv_rows",
-          "line": 79
+          "line": 83
         },
         {
           "name": "statement_rows",
-          "line": 98
+          "line": 102
         }
       ],
       "usage_indices": [
@@ -14298,7 +14467,7 @@
     },
     {
       "path": "backend/app/transaction_provider.py",
-      "sha256": "1d967f48f87891ffd63657c613a662c7a3bc3f090b5fe135ade87bb9af457508",
+      "sha256": "ff82c745437ad326931797b4007553976cc222a9f090168e9465ae536de1046a",
       "symbols": [
         {
           "name": "NoBill",
@@ -14319,14 +14488,41 @@
         {
           "name": "bill",
           "line": 50
+        },
+        {
+          "name": "invoice_pdf",
+          "line": 57
         }
       ],
       "usage_indices": [],
       "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
+      "path": "backend/app/transaction_refunds.py",
+      "sha256": "0d9446aabfb660decc1fa8f0658bcf69b220fd055ba1316027067d583abf8b8f",
+      "symbols": [
+        {
+          "name": "original_number",
+          "line": 11
+        },
+        {
+          "name": "same_original",
+          "line": 15
+        },
+        {
+          "name": "proposal",
+          "line": 21
+        }
+      ],
+      "usage_indices": [
+        0,
+        123
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/transaction_router.py",
-      "sha256": "2fe99464537b7973e4cce6da98bb0e65a934140fd5ba884d38e516dfa662a34e",
+      "sha256": "67b50ddccd6a13b54fc7518cc987c01c8c7ea9dd2be00e32f2562a7dae5c42ff",
       "symbols": [
         {
           "name": "admin",
@@ -14386,35 +14582,59 @@
         },
         {
           "name": "GenerateIn",
-          "line": 122
+          "line": 123
         },
         {
           "name": "generate",
-          "line": 127
+          "line": 128
         },
         {
-          "name": "review",
+          "name": "TransactionReviewIn",
           "line": 131
         },
         {
+          "name": "review",
+          "line": 136
+        },
+        {
           "name": "download",
-          "line": 137
+          "line": 142
         },
         {
           "name": "import_statement",
-          "line": 145
+          "line": 150
         },
         {
           "name": "ConfirmIn",
-          "line": 157
+          "line": 162
         },
         {
           "name": "confirm_source",
-          "line": 163
+          "line": 168
         },
         {
           "name": "notify",
-          "line": 173
+          "line": 178
+        },
+        {
+          "name": "documents_for_transaction",
+          "line": 207
+        },
+        {
+          "name": "queue_transaction_documents",
+          "line": 220
+        },
+        {
+          "name": "transaction_document_download",
+          "line": 237
+        },
+        {
+          "name": "RedInvoiceRequest",
+          "line": 246
+        },
+        {
+          "name": "request_red",
+          "line": 251
         }
       ],
       "usage_indices": [],
@@ -14422,64 +14642,65 @@
     },
     {
       "path": "backend/app/transaction_rules.py",
-      "sha256": "c097422dbe539804a4aa1c2cffab5bd00fa94c0a16863983aec6175c3b5bd818",
+      "sha256": "c4b6a271094dc1542d3bd8d7530409a4d31840e32f0fddfcd2791915dcae8788",
       "symbols": [
         {
           "name": "evidence",
-          "line": 20
+          "line": 21
         },
         {
           "name": "company",
-          "line": 30
+          "line": 37
         },
         {
           "name": "contexts",
-          "line": 34
+          "line": 41
         },
         {
           "name": "system_disabled",
-          "line": 40
-        },
-        {
-          "name": "compatible_context",
-          "line": 44
-        },
-        {
-          "name": "href",
           "line": 49
         },
         {
+          "name": "compatible_context",
+          "line": 53
+        },
+        {
+          "name": "href",
+          "line": 59
+        },
+        {
           "name": "_legacy_default",
-          "line": 60
+          "line": 70
         },
         {
           "name": "_binding",
-          "line": 65
+          "line": 75
         },
         {
           "name": "validate_binding",
-          "line": 90
+          "line": 100
         },
         {
           "name": "_render",
-          "line": 98
+          "line": 108
         },
         {
           "name": "resolve",
-          "line": 140
+          "line": 158
         },
         {
           "name": "catalog",
-          "line": 187
+          "line": 213
         },
         {
           "name": "policy_stamp",
-          "line": 226
+          "line": 252
         }
       ],
       "usage_indices": [
         0,
-        92
+        92,
+        123
       ],
       "status": "有整理映射，仍须核适用性"
     },
@@ -14503,7 +14724,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "34ebcdcfea8368e3dae46fb149c28205021b7b35e1342cd1b82a813c5224e92b",
+      "sha256": "039d4c4b912e8f77006e768940eebc867ead88babf528faa7e37d06d2af39a7a",
       "symbols": [
         {
           "name": "now",
@@ -14539,39 +14760,39 @@
         },
         {
           "name": "associations",
-          "line": 112
+          "line": 116
         },
         {
           "name": "account",
-          "line": 124
-        },
-        {
-          "name": "proposal",
           "line": 128
         },
         {
+          "name": "proposal",
+          "line": 132
+        },
+        {
           "name": "row_out",
-          "line": 178
+          "line": 190
         },
         {
           "name": "evidence_blob",
-          "line": 180
+          "line": 192
         },
         {
           "name": "generate",
-          "line": 183
+          "line": 195
         },
         {
           "name": "fingerprint",
-          "line": 215
+          "line": 235
         },
         {
           "name": "review",
-          "line": 244
+          "line": 268
         },
         {
           "name": "ensure_postable",
-          "line": 268
+          "line": 302
         }
       ],
       "usage_indices": [
@@ -14582,7 +14803,7 @@
     },
     {
       "path": "backend/app/transaction_worker.py",
-      "sha256": "dfc3164458551cd97a4575279ef5e9048306c49a11bab5c213ecc39b2271cff2",
+      "sha256": "664be769904088ea9a3b34de169b7fced6c9777330d1f3be156ffe438931dba7",
       "symbols": [
         {
           "name": "tick",
@@ -14590,11 +14811,11 @@
         },
         {
           "name": "start",
-          "line": 50
+          "line": 54
         },
         {
           "name": "queue_owned_account",
-          "line": 59
+          "line": 63
         }
       ],
       "usage_indices": [],
@@ -15275,6 +15496,349 @@
           "page": 183,
           "account_code": "2202",
           "label": "2202 应付账款主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_advance",
+      "name": "订阅预收待履约（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝订阅预收",
+      "role": "seller",
+      "event": "payment_confirmed",
+      "rationale": "订阅期间尚未履约先记预收；企业准则按实际合同负债科目核对，不因到账确认全部收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "enterprise_revenue",
+          "page": 18,
+          "label": "第四十一条：履约与付款关系，预收不直接确认全部收入"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_advance_invoice",
+      "name": "已开票订阅预收（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝开票预收",
+      "role": "seller",
+      "event": "invoice_only",
+      "rationale": "有正式发票纳税事实但服务尚未履约，按已核税额与剩余义务分开，不提前确认收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "enterprise_revenue",
+          "page": 18,
+          "label": "第四十一条：履约与付款关系，预收不直接确认全部收入"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 185,
+          "account_code": "2221",
+          "label": "2221 应交税费主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_advance_refund",
+      "name": "原订单预收退款（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝预收退款",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "按唯一已过账原交易预收余额反冲，后续履约/其他核销须先核剩余义务",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "enterprise_revenue",
+          "page": 18,
+          "label": "第四十一条：履约与付款关系，预收不直接确认全部收入"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_fee",
+      "name": "支付服务费（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝手续费",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "明确手续费支出，费用归属与票据税额另核；不混同银行账户手续费",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 210,
+          "account_code": "6603",
+          "label": "6603 财务费用主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_fee_refund",
+      "name": "原订单手续费退回（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝手续费退回",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "手续费退回按唯一原扣费及累计限额逆向，不当作销售收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 210,
+          "account_code": "6603",
+          "label": "6603 财务费用主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_interest",
+      "name": "支付账户结息（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝利息",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "明确支付账户结息收入，不把其他收款当利息",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 210,
+          "account_code": "6603",
+          "label": "6603 财务费用主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_refund",
+      "name": "原订单销售退款（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝退款",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "按唯一已过账原交易的原收入和税额、累计未冲余额分摊；已开票须核红字依据，不按当前税率重算原退款",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "enterprise_revenue",
+          "page": 18,
+          "label": "第四十一条：履约与付款关系，预收不直接确认全部收入"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 201,
+          "account_code": "6001",
+          "label": "6001 主营业务收入主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 185,
+          "account_code": "2221",
+          "label": "2221 应交税费主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_sale",
+      "name": "本期销售收款待复核（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝销售",
+      "role": "seller",
+      "event": "service_fulfilled",
+      "rationale": "含税价拆分净收入及增值税；1%仅在适用期间和小规模适用业务预填，实际发票优先，履约与免税事项需复核",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "enterprise_revenue",
+          "page": 18,
+          "label": "第四十一条：履约与付款关系，预收不直接确认全部收入"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 153,
+          "account_code": "1012",
+          "label": "1012 其他货币资金主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 201,
+          "account_code": "6001",
+          "label": "6001 主营业务收入主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 185,
+          "account_code": "2221",
+          "label": "2221 应交税费主要账务处理（2006基线，须叠加修订）"
         },
         {
           "document_id": "accounting_software",
@@ -17634,6 +18198,342 @@
           "page": 37,
           "label": "2202 应付账款主要账务处理",
           "account_code": "2202"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_advance",
+      "name": "订阅预收待履约（支付宝）",
+      "standard": "small",
+      "signal": "支付宝订阅预收",
+      "role": "seller",
+      "event": "payment_confirmed",
+      "rationale": "订阅期间尚未履约先记预收；企业准则按实际合同负债科目核对，不因到账确认全部收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 38,
+          "label": "2203 预收账款主要账务处理",
+          "account_code": "2203"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_advance_invoice",
+      "name": "已开票订阅预收（支付宝）",
+      "standard": "small",
+      "signal": "支付宝开票预收",
+      "role": "seller",
+      "event": "invoice_only",
+      "rationale": "有正式发票纳税事实但服务尚未履约，按已核税额与剩余义务分开，不提前确认收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 38,
+          "label": "2203 预收账款主要账务处理",
+          "account_code": "2203"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 39,
+          "label": "2221 应交税费主要账务处理",
+          "account_code": "2221"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_advance_refund",
+      "name": "原订单预收退款（支付宝）",
+      "standard": "small",
+      "signal": "支付宝预收退款",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "按唯一已过账原交易预收余额反冲，后续履约/其他核销须先核剩余义务",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 38,
+          "label": "2203 预收账款主要账务处理",
+          "account_code": "2203"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_fee",
+      "name": "支付服务费（支付宝）",
+      "standard": "small",
+      "signal": "支付宝手续费",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "明确手续费支出，费用归属与票据税额另核；不混同银行账户手续费",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 65,
+          "label": "5603 财务费用主要账务处理",
+          "account_code": "5603"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_fee_refund",
+      "name": "原订单手续费退回（支付宝）",
+      "standard": "small",
+      "signal": "支付宝手续费退回",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "手续费退回按唯一原扣费及累计限额逆向，不当作销售收入",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 65,
+          "label": "5603 财务费用主要账务处理",
+          "account_code": "5603"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_interest",
+      "name": "支付账户结息（支付宝）",
+      "standard": "small",
+      "signal": "支付宝利息",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "明确支付账户结息收入，不把其他收款当利息",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 65,
+          "label": "5603 财务费用主要账务处理",
+          "account_code": "5603"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_refund",
+      "name": "原订单销售退款（支付宝）",
+      "standard": "small",
+      "signal": "支付宝退款",
+      "role": "neutral",
+      "event": "payment_transaction_confirmed",
+      "rationale": "按唯一已过账原交易的原收入和税额、累计未冲余额分摊；已开票须核红字依据，不按当前税率重算原退款",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 58,
+          "label": "5001 主营业务收入主要账务处理",
+          "account_code": "5001"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 39,
+          "label": "2221 应交税费主要账务处理",
+          "account_code": "2221"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_sale",
+      "name": "本期销售收款待复核（支付宝）",
+      "standard": "small",
+      "signal": "支付宝销售",
+      "role": "seller",
+      "event": "service_fulfilled",
+      "rationale": "含税价拆分净收入及增值税；1%仅在适用期间和小规模适用业务预填，实际发票优先，履约与免税事项需复核",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 4,
+          "label": "1012 其他货币资金主要账务处理",
+          "account_code": "1012"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 58,
+          "label": "5001 主营业务收入主要账务处理",
+          "account_code": "5001"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 39,
+          "label": "2221 应交税费主要账务处理",
+          "account_code": "2221"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_d46f4f93c132",
+          "page": null,
+          "label": "2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人"
+        },
+        {
+          "document_id": "vat_accounting",
+          "page": 1,
+          "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
         },
         {
           "document_id": "accounting_software",

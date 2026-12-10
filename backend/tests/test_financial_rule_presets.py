@@ -51,9 +51,19 @@ def test_seed_presets_are_idempotent_and_never_approved():
             assert len(rows) == len(PRESETS) + len(AUTO_LEGACY) + 2 * len(PACK_PRESETS)
             assert all(len(row.code) <= 60 for row in rows)
             assert db.scalar(select(FinancialRule)) is None
-            assert all({line["account_code"] for line in row.lines} <= {code for code, *_ in ACCOUNTS} for row in rows)
+            assert all({line["account_code"] for line in row.lines} <= ({code for code, *_ in ACCOUNTS}|{'2205'}) for row in rows)
             assert all({line["side"] for line in row.lines} == {"debit", "credit"} for row in rows)
-            assert all(line["amount_basis"] == "manual" for row in rows for line in row.lines)
+            assert all(line["amount_basis"] in {"manual","gross","net","tax"} for row in rows for line in row.lines)
+            assert db.scalar(select(Account).where(Account.name=="合同负债")) is None
+            db.add(Account(tenant_id=1,code="2205",name="合同负债",category="liability",direction="credit"));db.flush()
+            # A saved tenant rule still requires the enterprise to enable its actual details.
+            accounts = {account.code: account for account in db.scalars(select(Account))}
+            extra_details = (("1012", "支付宝"), ("6603", "手续费"))
+            for code, name in extra_details:
+                account = accounts[code]
+                db.add(SubAccount(tenant_id=1, account_id=account.id,
+                                  code=f"{code}99", name=name, sort_no=99))
+            db.flush()
             for preset in rows:
                 _validate(db, RuleIn(name=preset.name, signal=preset.signal, role=preset.role,
                                      event=preset.event, lines=preset.lines,
@@ -113,8 +123,8 @@ def test_seed_presets_are_idempotent_and_never_approved():
                 material.extracted_fields["buyer_tax_id"] = "OTHER"
                 assert classify(material, company_tax_id="TEST", business_context=purpose).blocked
             coverage = account_rule_coverage(db)
-            assert coverage["account_count"] == len(ACCOUNTS)
-            assert coverage["subaccount_count"] == sum(len(items) for items in SUB_ACCOUNTS.values())
+            assert coverage["account_count"] == len(accounts)
+            assert coverage["subaccount_count"] == sum(map(len, SUB_ACCOUNTS.values())) + len(extra_details)
             assert any(item["code"] == inventory.code for item in list_rule_packs(db)["rules"])
             receipt = IntakeDocument(tenant_id=1, sha256="b" * 64, original_name="receipt.pdf",
                                      stored_path="/tmp/receipt.pdf", mime_type="application/pdf",

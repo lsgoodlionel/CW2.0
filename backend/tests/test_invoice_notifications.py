@@ -148,7 +148,7 @@ def test_platform_v42_backup_and_tenant_export_isolation(ready_invoice,monkeypat
     row_id,message_id,tid=row.id,message.id,t.id
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        payload=json.loads(z.read('data.json'));assert payload['version']==42
+        payload=json.loads(z.read('data.json'));assert payload['version']==43
         assert payload['platform_payments']['invoices'][0]['id']==row.id and payload['platform_payments']['notices']
         assert payload['platform_payments']['notices'][0]['username']
         from app.config import settings

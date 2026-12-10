@@ -76,7 +76,8 @@ def test_all_current_default_presets_have_non_fabricated_document_or_principle_e
     spec.loader.exec_module(module)
     data = library()
     assert data['presets'] == module.preset_index(data['documents'])
-    assert len(data['presets']) == 156
+    assert len(data['presets']) == 172
+    assert sum(p['name'].endswith('（支付宝）') for p in data['presets']) == 16
     docs = {d['id']: d for d in data['documents']}
     for preset in data['presets']:
         assert preset['required_evidence'] and preset['boundary'] and preset['references']

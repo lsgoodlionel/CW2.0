@@ -35,6 +35,10 @@ def tick():
                     queued.message='通知已核验，资金明细尚未生成；每日同步或手动续办后制证' if result.status=='no_data' and queued.source!='request' else result.message
                     queued.imported=result.imported;queued.duplicate=result.duplicate;queued.exceptions=result.exceptions
                     queued.finished_at=svc.now();db.commit()
+                from . import transaction_documents as documents
+                from .transaction_models import TransactionDocument
+                pending=db.scalar(select(TransactionDocument.id).where(TransactionDocument.connection_id==number,TransactionDocument.state.in_(['queued','awaiting']),((TransactionDocument.next_attempt_at.is_(None))|(TransactionDocument.next_attempt_at<=svc.now()))).order_by(TransactionDocument.created_at).limit(1))
+                if pending:documents.fetch(db,pending)
                 cst=svc.now()+timedelta(hours=8)
                 if conn.auto_sync and (cst.hour,cst.minute)>=(9,30):
                     day=(cst-timedelta(days=1)).date().isoformat()

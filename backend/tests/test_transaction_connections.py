@@ -222,7 +222,7 @@ def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeyp
     worker.tick();set_current_tenant(t.id);db.expire_all()
     row=db.scalar(select(ExternalTransaction));voucher=db.get(models.Voucher,row.voucher_id)
     assert voucher and voucher.status=='draft' and db.query(models.Voucher).count()==1
-    payload=dict(voucher_no=voucher.voucher_no,voucher_date=str(voucher.voucher_date),note=voucher.note,status='posted',required_attachment_kinds=['receipt'],entries=[dict(account_id=e.account_id,sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)) for e in voucher.entries])
+    payload=dict(voucher_no=voucher.voucher_no,voucher_date=str(voucher.voucher_date),note=voucher.note,status='posted',required_attachment_kinds=['payment_record'],entries=[dict(account_id=e.account_id,sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)) for e in voucher.entries])
     assert client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload).status_code==409
     assert client.post('/api/transaction-feed/'+row.id+'/review',headers=headers).status_code==200
     posted=client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload)
@@ -244,7 +244,7 @@ def test_full_tenant_zip_preserves_raw_bill_proofs_and_maps_accounts(connected):
     raw_hash=db.scalar(select(TransactionStatement.sha256));secret=cfg.unseal(conn)['private_key']
     payload_bytes=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(payload_bytes)) as archive:
-        payload=json.loads(archive.read('data.json'));assert payload['version']==42
+        payload=json.loads(archive.read('data.json'));assert payload['version']==43
         assert len(payload['tenant_transactions']['transactions'])==1
         data_io._restore(db,archive,payload)
     db.expire_all()
@@ -317,7 +317,7 @@ def test_subscription_prediction_does_not_invent_fulfillment_or_tax(connected):
     db,_,_,_,_=connected
     row=import_rows(connected,[cash(account_log_id='SUB-RECEIPT',type='交易收款',trans_memo='年度SaaS会员续费',direction='in',trans_amount='1200.00')])[0]
     p=svc.proposal(db,row)
-    assert p['scenario']['key']=='subscription' and not p['ready'] and not p['entries']
+    assert p['scenario']['key']=='advance' and not p['ready'] and not p['entries']
     assert '履约' in p['scenario']['require']
 
 

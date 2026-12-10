@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 MAX_FILE = 8 * 1024 * 1024
 MAX_ROWS = 20000
 ALIPAY_ACCOUNTLOG = 'alipay_accountlog'
+ALIPAY_BILL = 'alipay_official_bill'
 ALIASES = {
     'account_log_id': ['账务流水号', '支付宝业务流水号', '资金流水号', '流水号', 'account_log_id'],
     'alipay_order_no': ['支付宝交易号', '支付宝订单号', '支付宝交易订单号', '交易号', 'alipay_order_no'],
@@ -51,6 +52,9 @@ def normalized(row, *, source='accountlog', row_index=0, digest=''):
             if not direction: raise ValueError('支付宝账务流水缺少明确收支方向，未导入该批记录')
             if not amount or (amount>0)!=(direction=='in'):
                 raise ValueError('支付宝账务流水金额符号与收支方向不一致或金额为零，请核对原始接口记录')
+            amount=abs(amount)
+        elif source==ALIPAY_BILL:
+            if not direction or not amount or amount<0 and direction!='out':raise ValueError('官方账单金额与收支方向不一致')
             amount=abs(amount)
         elif amount<=0: raise ValueError('账务流水须使用正数金额及明确收支方向；红字请按原账单拆分核对')
     if not direction: raise ValueError('账务流水缺少可确认的收支方向')

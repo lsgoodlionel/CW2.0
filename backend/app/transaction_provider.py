@@ -10,7 +10,7 @@ from .transaction_parsing import MAX_FILE
 class NoBill(ValueError):pass
 
 def call(config,material,method,biz):
-    allowed={'alipay.data.bill.accountlog.query','alipay.data.dataservice.bill.downloadurl.query'}
+    allowed={'alipay.data.bill.accountlog.query','alipay.data.dataservice.bill.downloadurl.query','alipay.commerce.ec.industryinvoice.invoiceapply.query'}
     if method not in allowed:raise ValueError('交易连接只允许只读账务接口')
     params=gateway.alipay_sign(material,gateway.alipay_params(config,material,method,biz))
     raw,_=gateway.transport('POST',gateway.ALIPAY['production'],urlencode(params).encode(),{'Content-Type':'application/x-www-form-urlencoded;charset=utf-8'})
@@ -52,3 +52,15 @@ def bill(config,material,period):
     url=result.get('bill_download_url')
     if not isinstance(url,str):raise ValueError('接口未返回有效的资金账单下载地址')
     return safe_download(url)
+
+
+def invoice_pdf(url):
+    p=urlsplit(url)
+    if p.scheme!='https' or p.username or p.password or p.port not in (None,443) or p.fragment or not p.hostname or not any(p.hostname==d or p.hostname.endswith('.'+d) for d in ('alipay.com','alipay.net','alipayobjects.com')):
+        raise ValueError('发票文件不是允许的官方HTTPS来源')
+    try:
+        with build_opener(gateway.NoRedirect()).open(Request(url,headers={'User-Agent':'CW2-Transaction/1.0'}),timeout=15) as r:
+            raw=r.read(MAX_FILE+1)
+            if not raw.startswith(b'%PDF-') or len(raw)>MAX_FILE:raise ValueError('正式发票PDF格式或大小无效')
+            return raw
+    except (HTTPError,URLError,TimeoutError,OSError):raise gateway.PaymentError('发票原件下载未完成，请按原申请续办') from None

@@ -45,7 +45,7 @@ def test(db,conn,day):
     conn.validation=dict(ok=True,message=message,at=now().isoformat());conn.verified_fingerprint=cfg.signature(conn);db.commit();return conn.validation
 
 def ingest(db,conn,run,raw,rows,filename,mime,verified,*,source='statement'):
-    if source==parsing.ALIPAY_ACCOUNTLOG and (not verified or conn.provider!='alipay'):
+    if source in {parsing.ALIPAY_ACCOUNTLOG,parsing.ALIPAY_BILL} and (not verified or conn.provider!='alipay'):
         raise ValueError('支付宝有符号账务协议仅适用于已验签的支付宝账务接口')
     if len(raw)>parsing.MAX_FILE:raise ValueError('原始资金响应或账单超过8MB，未导入部分记录；请缩小查询期间或拆分原始账单')
     sha=digest(raw)
@@ -89,8 +89,12 @@ def sync(db,conn,day):
             raw=provider.bill(identity,material,day);rows=parsing.statement_rows(raw,identity.merchant_id);filename='alipay-funds-'+day+'.zip';mime='application/zip'
         if not rows:run.status='no_data';run.message='接口验签成功，当前日期无资金流水；未生成空凭证'
         else:
-            source=parsing.ALIPAY_ACCOUNTLOG if conn.settings_json['sync_mode']=='accountlog' else 'statement'
-            ingest(db,conn,run,raw,rows,filename,mime,True,source=source);run.status='completed';run.message='原账单已留存，资金流水已按唯一编号去重'
+            source=parsing.ALIPAY_ACCOUNTLOG if conn.settings_json['sync_mode']=='accountlog' else parsing.ALIPAY_BILL
+            ingest(db,conn,run,raw,rows,filename,mime,True,source=source)
+            from . import transaction_documents as documents
+            doc=documents.queue_bill(db,conn,day,run.id)
+            if conn.settings_json['sync_mode']=='bill':documents.finish_bill(db,doc,raw)
+            run.status='completed';run.message='原账单已留存，资金流水已按唯一编号去重'
         conn.last_sync_at=now();conn.lease_until=None;run.finished_at=now();db.commit()
     except provider.NoBill as exc:
         run.status='no_data';run.message=str(exc);run.finished_at=now();conn.lease_until=None;conn.last_sync_at=now();db.commit()
@@ -138,18 +142,26 @@ def proposal(db,row):
                 a=account(db,e.account_id)
                 entries.append(dict(account_id=e.account_id,account_name=a.name if a else '科目已失效',account_code=a.code if a else '',sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)))
         return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,
-            warnings=policy['warnings'],provisional=policy['provisional'],rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
+            warnings=policy['warnings'],provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
     if row.state!='pending':issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
     if conn.company_fingerprint!=cfg.company_stamp(cfg.company(db)):issues.append('企业身份已变化，请重新验证连接')
     funds=account(db,conn.settings_json.get('funds_account_id'))
     if not funds:issues.append('缺少本企业支付宝余额会计科目或科目已停用')
     from .transaction_scenarios import scenario,refund_proposal
-    predicted=scenario(row);refund=refund_proposal(db,row,conn)
+    predicted=scenario(row)
+    from .transaction_alipay import classification
+    business=classification(row)
+    if business:predicted=dict(key=business,name='支付宝订阅预收' if business=='advance' else '支付宝销售收款（履约/税务待复核）',require='服务期间、是否本期履约、适用税率及发票/未开票处理',basis='统一支付宝规则自动预填，确认事实后复核，不按到账直接过账')
+    from .transaction_refunds import proposal as detailed_refund
+    detailed=detailed_refund(db,row,conn)
+    refund=detailed if detailed is not None else refund_proposal(db,row,conn)
     from .transaction_rules import resolve
     resolved=resolve(db,conn,row)
     rules=[]
-    if refund is not None:
+    if detailed is not None:
+        issues.extend(detailed['issues']);resolved={**resolved,**detailed}
+    elif refund is not None:
         issues.extend(refund['issues'])
         if not refund['issues']:
             rules=[refund['rule']]
@@ -161,7 +173,7 @@ def proposal(db,row):
     if len(rules)==1 and not other:issues.append('规则对应科目缺失、停用或不属于本企业')
     if funds and other and funds.id==other.id:issues.append('资金科目与对方科目不能相同')
     related=associations(db,row)
-    if any(v['voucher_id'] for v in related):issues.append('存在相同交易/订单号的已制证原件；请先核对已有凭证，避免重复记账')
+    if classification(row) is not None and any(v['voucher_id'] for v in related):issues.append('存在相同交易/订单号的已制证原件；请先核对已有凭证，避免重复记账')
     entries=[]
     if not issues:
         if rules:
@@ -171,7 +183,7 @@ def proposal(db,row):
                 entries.append(dict(account_id=a.id,account_name=a.name,account_code=a.code,sub_account=sub,summary=summary,debit=n if debit else '0.00',credit='0.00' if debit else n))
         else:entries=resolved['entries']
     return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,
-        scenario=predicted,warnings=resolved['warnings'],provisional=resolved['provisional'],
+        scenario=predicted,warnings=resolved['warnings'],provisional=resolved['provisional'],sales_confirmation_required=resolved.get('sales_confirmation_required',False),
         rule_source=resolved['rule_source'],rule_name=resolved['rule_name'],rule_version=resolved['rule_version'],rule_href=resolved['rule_href'],
         voucher_date=row.occurred_at[:10],basis=(refund or {}).get('basis') or resolved.get('basis') or '本企业交易例外；不推断税额、履约或跨期')
 
@@ -184,7 +196,9 @@ def generate(db,ids):
     if not ids or len(ids)>100 or len(set(ids))!=len(ids):raise HTTPException(422,'请选择1至100条不重复的交易记录')
     lock(db)
     db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
-    rows=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==get_current_tenant(),ExternalTransaction.id.in_(ids)).order_by(ExternalTransaction.id).with_for_update().execution_options(populate_existing=True)))
+    rows=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==get_current_tenant(),ExternalTransaction.id.in_(ids)).order_by(ExternalTransaction.occurred_at,ExternalTransaction.id).with_for_update().execution_options(populate_existing=True)))
+    from .transaction_scenarios import scenario
+    rows.sort(key=lambda r:(r.occurred_at,scenario(r)['key']=='refund',r.id))
     if len(rows)!=len(ids):raise HTTPException(404,'所选资金记录不存在或不属于当前企业')
     results=[]
     from .routers.vouchers import _build_entries,_next_voucher_no
@@ -197,19 +211,25 @@ def generate(db,ids):
         p=proposal(db,row)
         if not p['ready']:results.append(dict(id=row.id,status='needs_review',issues=p['issues']));continue
         note='交易接口草稿；来源流水 '+row.external_key[:120]+'；规则 '+p.get('rule_name','')+' '+p.get('rule_version','')
-        if p.get('provisional'):note+='；暂记归属待核，禁止直接过账'
-        payload=schemas.VoucherCreate(voucher_date=date.fromisoformat(p['voucher_date']),note=note,status='draft',required_attachment_kinds=['receipt'],entries=[{k:v for k,v in e.items() if k not in ('account_name','account_code')} for e in p['entries']])
+        if p.get('provisional'):note+='；收入履约/适用税务待复核，禁止直接过账' if p.get('sales_confirmation_required') else '；暂记归属待核，禁止直接过账'
+        payload=schemas.VoucherCreate(voucher_date=date.fromisoformat(p['voucher_date']),note=note,status='draft',required_attachment_kinds=['payment_record'],entries=[{k:v for k,v in e.items() if k not in ('account_name','account_code')} for e in p['entries']])
         amount=Decimal(row.amount_fen)/100
-        voucher=models.Voucher(tenant_id=row.tenant_id,voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',required_attachment_kinds='receipt',total_debit=amount,total_credit=amount)
+        voucher=models.Voucher(tenant_id=row.tenant_id,voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',required_attachment_kinds='payment_record',total_debit=amount,total_credit=amount)
         _build_entries(db,voucher,payload);db.add(voucher);db.flush()
         # 每份凭证只附本笔资金原文及来源摘要，不把整月其他交易泄漏进单张凭证附件。
         proof=evidence_blob(row,tenant_get(db,TransactionStatement,row.statement_id))
         root=Path(settings.upload_dir)/'transaction-evidence'/str(row.tenant_id);root.mkdir(parents=True,exist_ok=True,mode=0o700)
         path=root/(row.id+'.json');path.write_bytes(proof);path.chmod(0o600)
-        db.add(attach_svc.make_attachment(kind='receipt',original_name='支付宝资金依据-'+row.id[:8]+'.json',stored_path=path,mime_type='application/json',size_bytes=len(proof),voucher_id=voucher.id))
+        db.add(attach_svc.make_attachment(kind='payment_record',original_name='支付宝资金依据-'+row.id[:8]+'.json',stored_path=path,mime_type='application/json',size_bytes=len(proof),voucher_id=voucher.id))
         row.voucher_id=voucher.id;row.state='draft';row.voucher_fingerprint='';row.reviewed_at=None
+        from . import transaction_documents as documents
+        original=tenant_get(db,TransactionStatement,row.statement_id)
+        documents.queue_bill(db,conn,row.occurred_at[:10],original.run_id)
+        for doc in documents.available(db,row):documents.attach(db,doc,row)
         results.append(dict(id=row.id,status='draft',voucher_id=voucher.id))
         db.flush()
+    from .transaction_links import link_orders
+    link_orders(db,rows)
     db.commit();return results
 
 def fingerprint(db,voucher,payload=None):
@@ -228,7 +248,11 @@ def fingerprint(db,voucher,payload=None):
         expected=Decimal(row.amount_fen)/100*(1 if row.direction=='in' else -1)
         if net!=expected:raise HTTPException(409,'凭证资金科目、方向或金额与原始流水不一致')
         from .transaction_rules import policy_stamp
-        facts.append([row.id,row.external_key,row.amount_fen,row.direction,statement.sha256,row.raw,policy_stamp(db,conn)])
+        from .transaction_models import TransactionDocument
+        confirmation=db.scalar(select(TransactionDocument).where(TransactionDocument.tenant_id==row.tenant_id,TransactionDocument.connection_id==row.connection_id,TransactionDocument.kind=='business_context',TransactionDocument.request_key==row.external_key,TransactionDocument.state=='ready'))
+        from .transaction_refunds import proposal as detailed_refund
+        refund=detailed_refund(db,row,conn)
+        facts.append([refund.get('source_stamp') if refund else None,row.id,row.external_key,row.amount_fen,row.direction,statement.sha256,row.raw,policy_stamp(db,conn),confirmation.verification if confirmation else None])
         expected_proofs.add(digest(evidence_blob(row,statement)))
     attachments=[]
     for a in db.scalars(select(models.Attachment).where(models.Attachment.voucher_id==voucher.id,models.Attachment.tenant_id==voucher.tenant_id)):
@@ -241,16 +265,26 @@ def fingerprint(db,voucher,payload=None):
     kinds=sorted(source.required_attachment_kinds if payload else parse_required_attachment_kinds(voucher.required_attachment_kinds))
     return digest({'date':str(source.voucher_date),'note':source.note,'number':source.voucher_no or voucher.voucher_no,'customer':source.customer_id,'required_kinds':kinds,'entries':[(e.account_id,e.sub_account,str(Decimal(e.debit).quantize(Decimal('.01'))),str(Decimal(e.credit).quantize(Decimal('.01'))),e.summary) for e in source.entries],'source':facts,'attachments':attachments,'company':cfg.company_stamp(cfg.company(db))})
 
-def review(db,row,actor_id):
+def review(db,row,actor_id,confirmed_business=False):
     voucher=tenant_get(db,models.Voucher,row.voucher_id) if row.voucher_id else None
     if not voucher or voucher.status!='draft' or voucher.workflow_instance_id:raise HTTPException(409,'仅未提交审批的草稿可复核')
     from .transaction_rules import resolve
+    if confirmed_business:
+        from .transaction_alipay import confirm_review
+        confirm_review(db,row,actor_id)
     for item in db.scalars(select(ExternalTransaction).where(ExternalTransaction.voucher_id==voucher.id)):
         conn=cfg.checked(db,item.connection_id)
         from .transaction_scenarios import refund_proposal
-        refund=refund_proposal(db,item,conn)
-        policy=dict(issues=[],provisional=False) if refund is not None and not refund['issues'] else resolve(db,conn,item)
+        from .transaction_refunds import proposal as detailed_refund
+        detailed=detailed_refund(db,item,conn)
+        refund=refund_proposal(db,item,conn) if detailed is None else None
+        policy=detailed if detailed is not None else (dict(issues=[],provisional=False) if refund is not None and not refund['issues'] else resolve(db,conn,item))
+        if policy.get('review_issues'):raise HTTPException(409,'；'.join(policy['review_issues']))
         if policy['issues']:raise HTTPException(409,'当前企业财务规则待核：'+'；'.join(policy['issues']))
+        if detailed is not None:
+            signature=lambda entries:sorted((e['account_id'],e['sub_account'],Decimal(e['debit']),Decimal(e['credit'])) for e in entries)
+            current=[dict(account_id=e.account_id,sub_account=e.sub_account,debit=e.debit,credit=e.credit) for e in voucher.entries]
+            if signature(current)!=signature(detailed['entries']):raise HTTPException(409,'退款草稿与原单累计净额/税额分摊不一致，请核对原单，不直接复核过账')
         funds_id=conn.settings_json.get('funds_account_id')
         unresolved={(e['account_id'],e['sub_account']) for e in policy.get('entries',[]) if e['account_id']!=funds_id}
         still_pending=False

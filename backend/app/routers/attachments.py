@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from ..database import get_db
 from ..config import settings
@@ -133,7 +134,8 @@ def delete_attachment(attachment_id: int, db: Session = Depends(get_db),
         raise HTTPException(status_code=404, detail="附件不存在")
     _guard_att(attachment, user, "delete")
     path = Path(attachment.stored_path)
-    if path.exists():
-        path.unlink(missing_ok=True)
+    # 官方整日账单可由同企业多份凭证引用；仅删除最后一个文件引用，避免破坏其他凭证。
+    shared=db.scalar(select(models.Attachment.id).where(models.Attachment.stored_path==str(path),models.Attachment.id!=attachment.id).execution_options(skip_tenant=True).limit(1))
     db.delete(attachment)
     db.commit()
+    if not shared and path.exists():path.unlink(missing_ok=True)

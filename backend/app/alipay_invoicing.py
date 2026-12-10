@@ -151,7 +151,11 @@ def query(db,ident):
         else:
             if row.state!='issued':row.state='failed'
             row.result='乐企开票状态需核验；错误码 '+str(data.get('invoice_fail_code','待核'))[:64]+'。请核开票员授权、商品、额度或税务状态，不自动另建申请'
-        row.provider_apply_id=str(data.get('invoice_apply_id',''))[:100];row.updated_at=payments.now();db.commit()
+        row.provider_apply_id=str(data.get('invoice_apply_id',''))[:100];row.updated_at=payments.now()
+        if row.state=='issued':
+            from .transaction_invoices import queue_owned_invoice
+            queue_owned_invoice(db,row,order)
+        db.commit()
     except (gateway.PaymentError,InvalidOperation) as exc:
         db.rollback();row=db.get(SubscriptionInvoice,ident);row.result=str(exc)[:500] if isinstance(exc,gateway.PaymentError) else '发票金额格式异常，请核原申请';row.updated_at=payments.now();db.commit()
     return row

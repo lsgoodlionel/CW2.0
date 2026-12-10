@@ -80,3 +80,28 @@ class ExternalTransaction(Base, TenantMixin):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class TransactionDocument(Base, TenantMixin):
+    """官方资金文件及可靠补件任务；连接/期间隔离，原件哈希不替代逐笔金额核验。"""
+    __tablename__ = 'transaction_documents'
+    __table_args__ = (UniqueConstraint('connection_id','kind','request_key',name='uq_transaction_document_request'),)
+    id: Mapped[str] = mapped_column(String(32),primary_key=True,default=ident)
+    connection_id: Mapped[str] = mapped_column(ForeignKey('transaction_connections.id'),index=True)
+    run_id: Mapped[str | None] = mapped_column(ForeignKey('transaction_runs.id'),nullable=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    period: Mapped[str] = mapped_column(String(10),index=True)
+    request_key: Mapped[str] = mapped_column(String(150))
+    business_ref: Mapped[str] = mapped_column(String(150),default='')
+    state: Mapped[str] = mapped_column(String(30),default='queued')
+    content: Mapped[bytes] = mapped_column(LargeBinary,default=b'')
+    sha256: Mapped[str] = mapped_column(String(64),default='')
+    filename: Mapped[str] = mapped_column(String(200),default='')
+    mime_type: Mapped[str] = mapped_column(String(100),default='application/octet-stream')
+    verification: Mapped[dict] = mapped_column(JSON,default=dict)
+    attempts: Mapped[int] = mapped_column(Integer,default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
+    message: Mapped[str] = mapped_column(String(500),default='等待取得官方原文件；已有资金流水不重复导入')
+    created_at: Mapped[datetime] = mapped_column(DateTime,server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime,server_default=func.now())

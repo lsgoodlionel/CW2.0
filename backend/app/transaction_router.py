@@ -116,7 +116,8 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
 def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):
     row=tenant_get(db,ExternalTransaction,number)
     if not row:raise HTTPException(404,'资金记录不存在')
-    return {**svc.row_out(row),'proposal':svc.proposal(db,row),'source':dict(statement_id=row.statement_id,sha256=tenant_get(db,TransactionStatement,row.statement_id).sha256),
+    from .transaction_links import public as order_chain
+    return {**svc.row_out(row),'order_chain':order_chain(db,row),'proposal':svc.proposal(db,row),'source':dict(statement_id=row.statement_id,sha256=tenant_get(db,TransactionStatement,row.statement_id).sha256),
         'review_hint':'仅按规则生成草稿；核对原账单、业务凭据、税额及归期后在本页确认复核，之后按现有凭证流程过账。'}
 
 class GenerateIn(BaseModel):
@@ -127,11 +128,15 @@ class GenerateIn(BaseModel):
 def generate(payload:GenerateIn,db:Session=Depends(get_db),_=Depends(writer)):
     return svc.generate(db,payload.ids)
 
+class TransactionReviewIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    confirmed_sales_treatment:bool=Field(default=False,strict=True)
+
 @router.post('/api/transaction-feed/{number}/review')
-def review(number:str,db:Session=Depends(get_db),user=Depends(writer)):
+def review(number:str,payload:TransactionReviewIn|None=None,db:Session=Depends(get_db),user=Depends(writer)):
     row=tenant_get(db,ExternalTransaction,number)
     if not row:raise HTTPException(404,'资金记录不存在')
-    svc.review(db,row,user.id);return {'reviewed':True,'voucher_id':row.voucher_id}
+    svc.review(db,row,user.id,confirmed_business=bool(payload and payload.confirmed_sales_treatment));return {'reviewed':True,'voucher_id':row.voucher_id}
 
 @router.get('/api/transaction-feed/statements/{number}/download')
 def download(number:str,db:Session=Depends(get_db),_=Depends(admin)):
@@ -196,3 +201,57 @@ async def notify(number:str,request:Request,db:Session=Depends(get_db)):
         db.commit();return PlainTextResponse('success')
     except (ValueError,TypeError,HTTPException):db.rollback();return PlainTextResponse('failure',status_code=400)
     finally:set_current_tenant(None)
+
+
+@router.get('/api/transaction-feed/{number}/documents')
+def documents_for_transaction(number:str,db:Session=Depends(get_db),_=Depends(finance)):
+    from . import transaction_documents as documents
+    from .transaction_models import TransactionDocument
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    from .transaction_refunds import original_number
+    from .transaction_scenarios import scenario
+    ref=original_number(row)
+    candidates=list(db.scalars(select(TransactionDocument).where(TransactionDocument.connection_id==row.connection_id,((TransactionDocument.kind=='official_bill')&(TransactionDocument.period==row.occurred_at[:10]))|((TransactionDocument.kind=='invoice')&(TransactionDocument.business_ref==ref)))))
+    return dict(can_red=bool(row.direction=='out' and row.voucher_id and scenario(row)['key']=='refund' and auth_svc.user_has(_,'voucher','create')),can_retry=auth_svc.user_has(_,'voucher','create'),items=[{**documents.public(d),'matches_transaction':documents.matches(d,row) if d.kind=='official_bill' else documents.invoice_matches(d,row),'integrity_ok':d.state=='ready' and svc.digest(d.content)==d.sha256} for d in candidates if d.kind=='official_bill' or d.kind in {'invoice','ereceipt'} and ref and d.business_ref==ref],explanation='官方文件按完整流水号、金额、方向与时间核对；当日资金账单通常次日生成，已有原接口依据不会冒充单笔官方PDF。')
+
+
+@router.post('/api/transaction-feed/{number}/documents',status_code=202)
+def queue_transaction_documents(number:str,db:Session=Depends(get_db),_=Depends(writer)):
+    from . import transaction_documents as documents
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    conn=cfg.checked(db,row.connection_id);svc.active(db,conn)
+    statement=tenant_get(db,TransactionStatement,row.statement_id)
+    doc=documents.queue_bill(db,conn,row.occurred_at[:10],statement.run_id,retry=True)
+    from .transaction_models import TransactionDocument
+    from .transaction_refunds import original_number
+    ref=original_number(row)
+    for pending in db.scalars(select(TransactionDocument).where(TransactionDocument.connection_id==conn.id,TransactionDocument.kind=='invoice',TransactionDocument.business_ref==ref,TransactionDocument.state.in_(['blocked','paused','awaiting']))):
+        if documents.invoice_matches(pending,row) and not (pending.lease_until and pending.lease_until>svc.now()):pending.state='queued';pending.next_attempt_at=svc.now();pending.message='已按本企业独立授权安排原开票申请续办'
+    db.commit()
+    return documents.public(doc)
+
+
+@router.get('/api/transaction-documents/{ident}/download')
+def transaction_document_download(ident:str,db:Session=Depends(get_db),_=Depends(finance)):
+    from .transaction_models import TransactionDocument
+    doc=tenant_get(db,TransactionDocument,ident)
+    if not doc:raise HTTPException(404,'交易凭据不存在')
+    if doc.state!='ready' or svc.digest(doc.content)!=doc.sha256:raise HTTPException(409,'官方凭据尚未取得或哈希变化，请查看补件进度')
+    ext={'application/zip':'zip','application/pdf':'pdf','text/csv':'csv'}.get(doc.mime_type,'bin')
+    return Response(doc.content,media_type=doc.mime_type,headers={'Content-Disposition':'attachment; filename="transaction-document-'+doc.id+'.'+ext+'"'})
+
+
+class RedInvoiceRequest(BaseModel):
+    outer_apply_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
+
+
+@router.post('/api/transaction-feed/{number}/red-invoice', status_code=202)
+def request_red(number: str, payload: RedInvoiceRequest, db: Session = Depends(get_db), user=Depends(writer)):
+    from .transaction_invoices import queue_red
+    from .transaction_documents import public
+    row = tenant_get(db, ExternalTransaction, number)
+    if not row:
+        raise HTTPException(404, '资金记录不存在')
+    return public(queue_red(db, row, payload.outer_apply_id, user.username))

@@ -19,6 +19,8 @@ from .seed_accounts import ACCOUNTS
 from .subaccounts_svc import get_or_create
 
 CW_CHART = {code: (name, category, direction) for code, name, category, direction in ACCOUNTS}
+# 模板语义键，按名称/类别绑定现有科目，不迁号或启动补种；企业准则合同负债与小企预收分开。
+CW_CHART["2205"]=("合同负债","liability","credit")
 
 
 class PresetChart:
@@ -56,7 +58,7 @@ class PresetChart:
         mapped, problems = [], []
         for line in lines:
             canonical = line["account_code"]
-            if canonical == '1002' and settlement_account is not None:
+            if canonical in {'1002','1012'} and settlement_account is not None:
                 if (settlement_account.tenant_id != _tenant() or not settlement_account.is_active
                         or settlement_account.category != 'asset'):
                     problems.append('实际结算科目不属于本企业启用资产科目')
@@ -90,7 +92,18 @@ from .financial_references import references, account_catalog, industry_account_
 
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
 SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "采购预付", "办公用品暂估", "审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
-EVENTS = {"invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
+ALIPAY_CONTEXTS = {
+    "支付宝手续费": ("neutral", "payment_transaction_confirmed"),
+    "支付宝手续费退回": ("neutral", "payment_transaction_confirmed"),
+    "支付宝利息": ("neutral", "payment_transaction_confirmed"),
+    "支付宝销售": ("seller", "service_fulfilled"),
+    "支付宝订阅预收": ("seller", "payment_confirmed"),
+    "支付宝开票预收": ("seller", "invoice_only"),
+    "支付宝退款": ("neutral", "payment_transaction_confirmed"),
+    "支付宝预收退款": ("neutral", "payment_transaction_confirmed"),
+}
+SIGNALS |= ALIPAY_CONTEXTS.keys()
+EVENTS = {"payment_transaction_confirmed","invoice_only", "payment_confirmed", "unpaid", "reimbursement", "service_fulfilled", "advance_fulfilled", "bank_interest_received", "inventory_received_paid", "inventory_received_unpaid", "bank_transaction_confirmed"}
 ROLES = {"buyer", "seller", "neutral"}
 NEUTRAL_SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "银行账户管理费", "银行手续费", "银行利息", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付", "交易收款待核", "交易付款待核"}
 SIGNALS |= NEUTRAL_SIGNALS
@@ -199,9 +212,14 @@ def _out(rule: FinancialRule) -> dict:
 def _validate(db: Session, payload: RuleIn) -> None:
     if payload.signal not in SIGNALS or payload.event not in EVENTS:
         raise HTTPException(422, "业务标签或事件不受支持")
-    if payload.role == "seller" and payload.event not in {"service_fulfilled", "advance_fulfilled"}:
+    if alipay_context := ALIPAY_CONTEXTS.get(payload.signal):
+        if (payload.role, payload.event) != alipay_context:
+            raise HTTPException(422, "支付宝业务标签须使用对应的角色及业务事件")
+    elif payload.event == "payment_transaction_confirmed":
+        raise HTTPException(422, "该业务标签不适用支付宝资金核实事件")
+    elif payload.role == "seller" and payload.event not in {"service_fulfilled", "advance_fulfilled"}:
         raise HTTPException(422, "销售方仅可在已履约场景设模板")
-    if payload.role == "neutral" and not (
+    elif payload.role == "neutral" and not (
             (payload.signal, payload.event) == ("银行利息", "bank_interest_received")
             or (payload.signal in NEUTRAL_SIGNALS and payload.event == "bank_transaction_confirmed")):
         raise HTTPException(422, "中性角色仅可用于已核实的银行/支付渠道资金往来")
@@ -365,7 +383,7 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
-PACK_VERSION = "2026.12.10"
+PACK_VERSION = "2026.12.10-alipay-2"
 INDUSTRIES = {
     "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
     "manufacturing": ("制造", ("制造", "工业")),

@@ -170,7 +170,7 @@ class RelatedAttachmentOut(AttachmentOut):
     source_label: str
 
 
-ATTACHMENT_KINDS = {"invoice", "receipt", "contract", "tax_payment", "approval", "other"}
+ATTACHMENT_KINDS = {"invoice", "receipt", "payment_record", "contract", "tax_payment", "approval", "other"}
 
 
 # ---------- 往来单位 ----------
@@ -486,7 +486,7 @@ class ExpenseApplicationOut(BaseModel):
 
 
 # ---------- 凭证关联 ----------
-RELATION_TYPES = {"advance", "on_account", "write_off", "receivable", "reversal", "other"}
+RELATION_TYPES = {"payment_order","advance", "on_account", "write_off", "receivable", "reversal", "other"}
 
 
 class VoucherLinkCreate(BaseModel):

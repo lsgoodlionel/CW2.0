@@ -19,7 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from . import models, ledger_excel, ledger_pdf, seals
 from .attach_svc import upload_root
-KIND_LABELS = {"invoice": "发票", "receipt": "银行回单", "contract": "合同",
+KIND_LABELS = {"invoice": "发票", "receipt": "银行回单", "payment_record": "交易记录（非银行）", "contract": "合同",
                "tax_payment": "完税证明", "approval": "审批记录", "other": "其他"}
 
 FONT = "STSong-Light"

@@ -82,4 +82,11 @@ def references_for_preset(standard: str, signal: str, lines: list[dict] | None =
             {"document_id": "rd_finance", "page": 1, "label": "研发项目归集"},
             {"document_id": "rd_guide", "page": 31, "label": "研发费用资本化及摊销"},
         ])
+    if signal.startswith('支付宝'):
+        result.append(dict(document_id='accounting_software',page=5,label='第二十一条：授权、核验与可追溯草稿'))
+        if signal in {'支付宝销售','支付宝开票预收','支付宝退款'}:
+            result.append(dict(document_id='law_d46f4f93c132',page=None,label='2026年第10号第三条（三）6：小规模适用业务/期间，不能套一般纳税人'))
+            result.append(dict(document_id='vat_accounting',page=1,label='增值税会计处理；以核实票面净额/税额及实际业务为准'))
+        if standard=='enterprise' and signal in {'支付宝销售','支付宝订阅预收','支付宝开票预收','支付宝退款','支付宝预收退款'}:
+            result.append(dict(document_id='enterprise_revenue',page=18,label='第四十一条：履约与付款关系，预收不直接确认全部收入'))
     return result
