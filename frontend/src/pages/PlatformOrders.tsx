@@ -4,7 +4,7 @@ import {http} from '../api'
 import {localTime} from '../time'
 import {paymentStates,fulfillmentStates} from './PlatformPayments'
 
-const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',bank:'银行直接付款'}
+const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',stripe:'Stripe信用卡',bank:'银行直接付款'}
 const fields:Record<string,string>={order:'订单快照',grant:'权益发放记录',before:'变更前',after:'变更后',payment_identity:'收款主体',tenant_current:'企业当前订阅',events:'已验签事件',order_no:'订单号',tenant_id:'企业编号',provider:'支付通道',amount_fen:'金额（分）',currency:'币种',plan_code:'套餐编码',plan_snapshot:'下单套餐',state:'收款状态',fulfillment:'套餐处理',issue:'异常原因',provider_trade_no:'网关交易号',expires_at:'截止时间',paid_at:'付款时间',created_at:'记录时间',tenant_hidden:'企业已隐藏',replaces_order_no:'替代的原订单',checkout_expired:'收银台已过期',config_version:'配置版本',app_id:'应用AppID',merchant_id:'收款商户号',environment:'支付环境',plan:'套餐',status:'订阅状态',max_users:'人数上限',is_active:'启用状态',source:'核验来源',digest:'事件摘要指纹',result:'核验结果',name:'套餐名称',code:'套餐编码',price:'价格（元）',billing_cycle:'计费周期',months:'服务月数',replace_confirmed:'已确认替换',note:'说明'}
 const values:Record<string,string>={...paymentStates,...fulfillmentStates,...names,production:'正式环境',sandbox:'沙箱',manual:'人工约定',month:'月',year:'年',active:'正常',trial:'试用',expired:'已到期',suspended:'已停用',query:'主动查单',notify:'验签通知',TRADE_SUCCESS:'支付成功',TRADE_FINISHED:'交易完成',TRADE_CLOSED:'交易关闭',WAIT_BUYER_PAY:'等待买家付款',CNY:'人民币',standard:'标准版',enterprise:'企业版'}
 function Evidence({value}:{value:any}) {
@@ -14,10 +14,10 @@ function Evidence({value}:{value:any}) {
  if(Array.isArray(value))return <Space direction="vertical">{value.length?value.map((v,i)=><Card size="small" key={i} title={`记录 ${i+1}`}><Evidence value={v}/></Card>):'暂无事件'}</Space>
  return <Descriptions bordered size="small" column={1}>{Object.entries(value).map(([key,v])=><Descriptions.Item key={key} label={fields[key] || `其他信息（${key}）`}><Evidence value={v}/></Descriptions.Item>)}</Descriptions>
 }
-export default function PlatformOrders(){
+export default function PlatformOrders({revision=0}:{revision?:number}){
  const [orders,setOrders]=useState<any[]>([]),[detail,setDetail]=useState<any>(null),[resolution,setResolution]=useState(''),[checking,setChecking]=useState(''),[feedback,setFeedback]=useState<Record<string,string>>({})
  async function load(){setOrders((await http.get('/platform/payments/orders')).data)}
- useEffect(()=>{void load()},[])
+ useEffect(()=>{void load()},[revision])
  async function check(number:string){
   setChecking(number);setFeedback(v=>({...v,[number]:'正在向网关核对…'}))
   try {

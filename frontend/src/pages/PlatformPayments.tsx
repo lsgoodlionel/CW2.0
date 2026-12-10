@@ -2,10 +2,13 @@ import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Collapse,Descriptions,Form,Input,List,message,Select,Space,Switch,Tabs,Tag,Upload,Typography} from 'antd'
 import {http} from '../api'
 import {useSearchParams} from 'react-router-dom'
+import StripeSettings from './StripeSettings'
+import AlipayInvoiceSettings from './AlipayInvoiceSettings'
+import AlipayMessageSettings from './AlipayMessageSettings'
 
-const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',bank:'银行直接付款'}
+const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',stripe:'Stripe信用卡',bank:'银行直接付款（历史预留）'}
 export const paymentStates:Record<string,string>={pending:'待支付',paid:'已核验收款',closed:'交易已关闭'}
-export const fulfillmentStates:Record<string,string>={awaiting_payment:'等待付款',applied:'套餐已生效',needs_review:'需平台人工核验',sandbox_verified:'仅沙箱核验',manual_resolved:'已记录人工处理'}
+export const fulfillmentStates:Record<string,string>={awaiting_payment:'等待付款',applied:'套餐已生效',needs_review:'需平台人工核验',sandbox_verified:'仅沙箱核验',manual_resolved:'已记录人工处理',refunded:'已全额退款'}
 
 export default function PlatformPayments(){
  const [channels,setChannels]=useState<any[]>([]),[busy,setBusy]=useState(false)
@@ -26,7 +29,7 @@ export default function PlatformPayments(){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台统一收款，与各租户财务账分开" description="仅平台超级管理员配置收款主体及证书。租户管理员在“套餐与支付”购买；订单金额、配额和周期来自服务端快照。回调/查单均验签，套餐只生效一次；网页返回或截图不能确认到账。"/>
   <Tabs activeKey={provider} onChange={setProvider} items={Object.entries(names).map(([key,label])=>({key,label}))}/>
-  {!current?.implemented ? <Alert type="warning" showIcon message="已预留通道，暂未实现收款协议" description="本版本不显示可支付按钮；后续接入后再维护认证材料并验收。"/> : <Card title={names[provider]+'配置'} extra={<Tag color={settings?.enabled?'green':'default'}>{settings?.enabled?'已启用':'未启用'}</Tag>}>
+  {!current?.implemented ? <Alert type="warning" showIcon message="已预留通道，暂未实现收款协议" description="本版本不显示可支付按钮；后续接入后再维护认证材料并验收。"/> : provider==='stripe' ? <StripeSettings settings={settings} reload={load}/> : <Card title={names[provider]+'配置'} extra={<Tag color={settings?.enabled?'green':'default'}>{settings?.enabled?'已启用':'未启用'}</Tag>}>
    <Form form={form} layout="vertical">
     <Space align="start" wrap>
      <Form.Item name="environment" label="环境"><Select style={{width:150}} options={[{value:'production',label:'正式环境'},...(provider==='alipay'?[{value:'sandbox',label:'沙箱（不改正式权益）'}]:[])]}/></Form.Item>
@@ -52,10 +55,10 @@ export default function PlatformPayments(){
     <Upload accept=".crt,.pem,.key,.txt,*" showUploadList={false} beforeUpload={async file=>{if(file.size>64000){message.error('文件超过64KB');return false}setBusy(true);try{const saved=await save(false);const body=new FormData();body.append('file',file);body.append('expected_config_id',saved.id);await http.post('/platform/payments/'+provider+'/materials/'+kind,body);await load();message.success('材料已加密保存，请核对校验结果')}catch{message.error('材料未保存，请核对文件和配置')}finally{setBusy(false)}return false}}><Button disabled={busy}>上传/替换</Button></Upload>
    </Space></List.Item>}/>
    <List header="离线校验反馈" dataSource={settings?.validation?.checks || []} renderItem={(c:any)=><List.Item><Space><Tag color={c.ok?'green':c.required===false?'blue':'orange'}>{c.ok?'通过':c.required===false?'需在线核对':'待完善'}</Tag><span>{c.label}</span><Typography.Text type="secondary">{c.message}</Typography.Text></Space></List.Item>}/>
-   {settings?.validation?.certificates && <Collapse items={[{key:'metadata',label:'证书序号、指纹与有效期',children:<pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(settings.validation.certificates,null,2)}</pre>}]} />}
+   {settings?.validation?.certificates && <Collapse items={[{key:'metadata',label:'证书序号、指纹与有效期',children:<Space direction="vertical" style={{width:'100%'}}>{Object.entries(settings.validation.certificates).map(([kind,certs]:any)=><Card key={kind} size="small" title={materialNames[kind]||kind}>{certs.map((cert:any,i:number)=><Descriptions key={i} size="small" column={{xs:1,md:2}}><Descriptions.Item label="有效状态"><Tag color={cert.valid_now===true?'green':cert.valid_now===false?'error':'default'}>{cert.valid_now===true?'有效':cert.valid_now===false?'已过期或尚未生效':'有效状态待核'}</Tag></Descriptions.Item><Descriptions.Item label="有效期至">{cert.expires_at?new Date(cert.expires_at).toLocaleString():'未提供'}</Descriptions.Item><Descriptions.Item label="证书序号"><Typography.Text copyable={{text:cert.serial}} ellipsis={{tooltip:cert.serial}} style={{maxWidth:260}}>{cert.serial}</Typography.Text></Descriptions.Item><Descriptions.Item label="SHA-256指纹"><Typography.Text copyable={{text:cert.fingerprint}} ellipsis={{tooltip:cert.fingerprint}} style={{maxWidth:260}}>{cert.fingerprint}</Typography.Text></Descriptions.Item></Descriptions>)}</Card>)}</Space>}]} />}
    {settings?.notify_url && <Descriptions column={1} style={{marginTop:12}}><Descriptions.Item label="支付通知地址"><Typography.Text copyable>{settings.notify_url}</Typography.Text></Descriptions.Item><Descriptions.Item label="连接校验">{settings.connection_test?.message || '尚未验证官方网关；本地证书校验不代表已完成真实付款'} {settings.connection_test?.at}</Descriptions.Item><Descriptions.Item label="真实付款验收">需部署公网通知端点后，由本人完成实际支付并核对订单和权益；本页连接校验不会付款。</Descriptions.Item></Descriptions>}
    <Alert type="warning" showIcon message="安全保存与恢复" description="密钥加密存储并依赖服务器AUTH_SECRET；不回显、不写操作日志。保留AUTH_SECRET的安全备份。证书过期或轮换、换环境/收款主体后重新校验；旧订单绑定原配置版本，不能转给新商户。"/>
   </Card>}
-
+  {provider==='alipay'&&<><AlipayInvoiceSettings/><AlipayMessageSettings/></>}
  </Space>
 }

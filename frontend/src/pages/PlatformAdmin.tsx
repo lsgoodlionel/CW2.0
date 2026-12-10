@@ -7,7 +7,9 @@ import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http } from '../api'
 import PlatformPayments from './PlatformPayments'
+import PlatformBusiness from './PlatformBusiness'
 import PlatformOrders from './PlatformOrders'
+import BillingAftercare from './BillingAftercare'
 import PlatformOverview from './PlatformOverview'
 import PlatformNotifications from './PlatformNotifications'
 import {useSearchParams} from 'react-router-dom'
@@ -88,8 +90,9 @@ interface TenantEditFormValues {
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
   const [query,setQuery]=useSearchParams()
-  const activeTab=['overview','tenants','members','super-admins','plans','payments','orders','notifications'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
+  const activeTab=['overview','business','tenants','members','super-admins','plans','payments','orders','notifications'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
   const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
+  const [billingRevision,setBillingRevision]=useState(0)
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>([])
   const load = useCallback(async () => {
@@ -118,13 +121,14 @@ export default function PlatformAdmin() {
         onChange={setActiveTab}
         items={[
           {key:'overview',label:'运营总览',children:<PlatformOverview/>},
+          {key:'business',label:'运营方信息',children:<PlatformBusiness/>},
           {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
           { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },
           { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
           { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
           { key: 'plans', label: '套餐设置', children: <PlanTab plans={plans} reload={load} /> },
           { key: 'payments', label: '支付管理', children: <PlatformPayments /> },
-          { key: 'orders', label: '订单管理', children: <PlatformOrders /> },
+          { key: 'orders', label: '订单管理', children: <Space direction="vertical" style={{width:'100%'}}><PlatformOrders revision={billingRevision}/><BillingAftercare platform onChanged={async()=>{setBillingRevision(v=>v+1)}}/></Space> },
         ]}
       />
     </Card>

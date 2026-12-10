@@ -3,6 +3,7 @@ import {Alert,Button,Card,Checkbox,Descriptions,message,Modal,QRCode,Select,Spac
 import {useSearchParams} from 'react-router-dom'
 import {http} from '../api'
 import {paymentStates,fulfillmentStates} from './PlatformPayments'
+import BillingAftercare from './BillingAftercare'
 
 export default function Subscription(){
  const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
@@ -50,11 +51,12 @@ export default function Subscription(){
     {title:'支付状态',dataIndex:'state',render:(v,o)=>o.checkout_expired?'收银台已过期，到账待核':paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
     {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}{(o.checkout_expired || o.state==='closed') && o.state!=='paid' && <><Button size="small" onClick={()=>void restart(o)}>重新发起</Button><Button size="small" onClick={()=>archive(o)}>{o.tenant_hidden?'恢复显示':'删除／隐藏'}</Button></>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
   ]}/></Card>
+  <BillingAftercare orders={data?.orders||[]} onChanged={load}/>
   <Modal title="套餐支付收银台" open={!!checkout} onCancel={()=>setCheckout(null)} footer={null}>
     {checkout && <Space direction="vertical" style={{width:'100%'}}>
-      <Alert type={checkout.environment==='sandbox'?'warning':'info'} message={checkout.environment==='sandbox'?'当前为沙箱支付，不变更正式租户权益':'请核对支付宝/微信收银台显示的商户和金额后，由本人确认付款'}/>
+      <Alert type={checkout.environment==='sandbox'?'warning':'info'} message={checkout.environment==='sandbox'?'当前为沙箱支付，不变更正式租户权益':'请核对官方收银台显示的商户和金额后，由本人确认付款'}/>
       <Typography.Text copyable>{selected?.order_no}</Typography.Text><Typography.Text strong>¥{((selected?.amount_fen || 0)/100).toFixed(2)}</Typography.Text>
-      {checkout.kind==='qrcode'?<QRCode value={checkout.url} size={220}/>:<Button type="primary" href={checkout.url} target="_blank" rel="noopener noreferrer">前往支付宝收银台</Button>}
+      {checkout.kind==='qrcode'?<QRCode value={checkout.url} size={220}/>:<Button type="primary" href={checkout.url} target="_blank" rel="noopener noreferrer">前往官方收银台</Button>}
       <Typography.Paragraph type="secondary">页面每10秒主动核对。关闭页面不丢失订单；可从订单列表继续核对。请勿重复付款，网络中断不代表支付失败。</Typography.Paragraph>
     </Space>}
   </Modal>

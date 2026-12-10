@@ -31,6 +31,7 @@ import Diagnostics from './pages/Diagnostics'
 import Contracts from './pages/Contracts'
 import Tax from './pages/Tax'
 import About from './pages/About'
+import NoticeCenter from './components/NoticeCenter'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Subscription from './pages/Subscription'
@@ -189,6 +190,7 @@ export default function App() {
           <span style={{ fontSize: 18, fontWeight: 600 }}>
             {visibleMenu.find((m) => m.key === selectedKey)?.label}
           </span>
+          <NoticeCenter/>
           <Dropdown trigger={['click']} menu={{ items: [
             {key:'identity',label:'邮箱与账号安全',onClick:()=>navigate('/identity')},
             ...(user.is_saas && !platformMode ? [{ key: 'tenant', label: '切换租户 / 查看身份', onClick: async () => {
