@@ -609,8 +609,10 @@ Chrome只读核实：现有支付宝返回“服务费”与“交易”，旧�
 - 支付结果使用HTTPS notify_url，FROM采用HTTPS应用网关及持久队列，均验签、幂等、核原业务和租户后通知。平台/对应租户分别接收站内及已验证邮箱通知；未知归属不向租户群发。消息页显示待处理、待运营核验及邮件队列统计。浏览器重新聚焦立即补取通知；离线依靠数据库与邮件，不依赖浏览器长连接。本版本未实现WebSocket，支付宝FROM订阅应选择HTTP；不以消息直接自动扣款、退款或开票。
 - 每个版本的官方双镜像额外导出同提交linux/amd64离线包及JSON身份、SHA256。可在网络较好电脑下载完整资产后断点传输，服务器只需Docker和Python标准库，无需pip/npm或GHCR访问。使用对应Release中的脚本：`python3 scripts/offline-images.py verify --directory /path/to/assets --version vX.Y.Z --commit FULL_SHA --component backend`，分别核前后端；改为`load`导入，脚本检查构建提交、标签、镜像配置摘要及平台，不切服务。然后在运维完成备份/独立恢复门槛后，可显式`CW_USE_VERIFIED_LOCAL_IMAGES=1 COMPOSE_PROJECT_NAME=cw2stage ./deploy.sh`，本地双镜像提交不匹配立即拒绝，启动`--pull never`。此选项不是替代备份、隔离恢复或财务验收的一键助手，上一轮助手停线候选不随本次发布。
 
-已核：正式HTTPS build-info与GitHub v2.0.16同完整SHA 3a1ea2e，三平台安装包已上传。新增及受影响后端35项通过，离线包6项通过；隔离发布树全量1221通过/7跳过，最终前端构建、313类型契约、版本及法规索引通过；发布CI及新版本资产仍待核。Chrome本人登录后已核正式v2.0.16：开票已核验启用（2026-12-11 14:29，默认商品通过），未重复网关调用或实际开票；已查看12条邮件记录均SMTP受理，本人收件仍待确认。当前商家授权误引用运营方网页应用，官方详情明确“网页应用”，需真正第三方应用后才能完成其他商家授权。支付宝应用网关未设置、已查看FROM订阅选择WebSocket，与本系统HTTP不匹配；本人支付密码验证待完成后才能配置网关/相关订阅。真实扫码及代理账单闭环仍待对应外部资格与本人授权，不以合成测试代替。实际开票、付款、审核过账由本人完成。
+已核：正式HTTPS build-info与GitHub v2.0.16同完整SHA 3a1ea2e，三平台安装包已上传。新增及受影响后端35项通过，离线包6项通过；隔离发布树全量1221通过/7跳过，最终前端构建、313类型契约、版本及法规索引通过；发布CI及新版本资产仍待核。Chrome本人登录后已核正式v2.0.16：开票已核验启用（2026-12-11 14:29，默认商品通过），未重复网关调用或实际开票；已查看12条邮件记录均SMTP受理，本人收件仍待确认。当前商家授权误引用运营方网页应用，官方详情明确“网页应用”，需真正第三方应用后才能完成其他商家授权。支付宝原应用网关未设置、已查看FROM订阅选择WebSocket，与本系统HTTP不匹配；本人安全验证后已保存RSA2 HTTPS应用网关。HTTP下拉两轮未选中，按AGENTS保留现场转本人处理，相关订阅改HTTP及真实通知送达仍待核。真实扫码及代理账单闭环仍待对应外部资格与本人授权，不以合成测试代替。实际开票、付款、审核过账由本人完成。
 
 官方依据：[支付宝接入模式](https://open.alipay.com/platform/accessProcessPage.htm)、[第三方应用授权说明](https://github.com/AlipayDocs/open-docs/blob/main/support/支付宝小程序/案例分析/第三方应用模式代调用接口准备.md)、[FROM接入说明](https://opendocs.alipay.com/common/02km9j)。
 
 浏览器长时间打开的页面可仍运行旧JS：升级后先刷新页面；新增入口HTML及build-info/version JSON不缓存，保留带内容哈希静态资源缓存。平台多个表单使用唯一名称，消除同名输入框ID导致标签串联。
+
+离线包追加真实Docker containerd模式验证：该模式inspect ID可能是manifest摘要，不能当作经典配置ID。本包分别记录官方registry digest、导出引擎ID与配置内容ID；加载后按实际保存的配置内容核验。无网络的合成scratch镜像完成export→verify→load，未建容器/未碰真实服务，8项离线回归通过。
