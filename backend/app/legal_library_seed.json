@@ -9308,7 +9308,7 @@
     },
     {
       "path": "backend/app/alipay_invoicing.py",
-      "sha256": "60f2fd6c2ee253a6f4a03bed0ed2a66a373595317a5d23e28856926724fcf2fd",
+      "sha256": "3a7b46e103bee5f5ef72a2bffc028bf6bb6bdddb93faa22a8037c3b9bda5e729",
       "symbols": [
         {
           "name": "settings",
@@ -9336,15 +9336,15 @@
         },
         {
           "name": "request",
-          "line": 109
+          "line": 111
         },
         {
           "name": "submit",
-          "line": 133
+          "line": 135
         },
         {
           "name": "query",
-          "line": 163
+          "line": 165
         }
       ],
       "usage_indices": [],

@@ -57,6 +57,30 @@ def query_result(row,order):
     return dict(code='10000',outer_apply_id=row.id,invoice_apply_id=row.provider_apply_id,tax_no=SELLER,seller_tax_no=SELLER,product_id=PRODUCT,buyer_name=row.buyer['name'],buyer_tax_no=BUYER,invoice_type='BLUE',invoice_status='INVOICE_SUCCESS',invoice_no='20260000000000000001',invoice_amount='100.00',pdf_file_url='https://files.alipay.net/synthetic.pdf')
 
 
+def test_invoice_permission_denial_does_not_disable_payment_or_entitlement(ready_invoice,monkeypatch):
+    db,t,p,u,e,o,buyer,_=ready_invoice
+    client,h,ph=client_for(ready_invoice,monkeypatch)
+    before=payments.snapshot(t)
+    original=gateway.alipay_call
+    def probe(config,material,method,biz):
+        if method.endswith('company.query'):
+            return dict(code='40006',sub_code='isv.insufficient-isv-permissions')
+        if method=='alipay.trade.query':
+            return dict(code='40004',sub_code='ACQ.TRADE_NOT_EXIST')
+        return original(config,material,method,biz)
+    monkeypatch.setattr(gateway,'alipay_call',probe)
+    result=client.post('/api/platform/payments/alipay/invoicing/test',headers=ph)
+    assert result.status_code==200 and not result.json()['ready']
+    assert not result.json()['settings']['enabled']
+    assert client.post('/api/platform/payments/alipay/test',headers=ph).json()['ok']
+    billing=client.get('/api/billing',headers=h)
+    assert billing.status_code==200 and any(c['provider']=='alipay' for c in billing.json()['channels'])
+    assert not client.get('/api/billing/aftercare',headers=h).json()['invoice_available']
+    request=client.post('/api/billing/orders/'+o.order_no+'/invoice',headers=h,json={**buyer,'confirmed':True})
+    assert request.status_code==409 and not list(db.scalars(select(SubscriptionInvoice)))
+    assert payments.snapshot(t)==before and db.get(type(o),o.order_no).state=='paid'
+
+
 def test_invoice_unique_request_and_verified_query(ready_invoice,monkeypatch):
     db,t,platform,owner,engine,o,buyer,calls=ready_invoice
     row=invoice.request(db,o.order_no,t,buyer,True)
