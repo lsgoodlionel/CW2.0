@@ -23,7 +23,7 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
   }catch(e:any){if(!e?.errorFields)setError(e?.response?.data?.detail||'配置未保存，请核对字段及材料')}
   finally{setBusy(false)}
  }
- return <Card title="支付宝服务商应用 · 企业交易接入" extra={<Tag color={saved?.enabled?'green':'default'}>{saved?.enabled?'可发起授权':'未开放'}</Tag>}>
+ return <Card title="支付宝服务商应用 · 企业交易接入" extra={<Tag color={saved?.enabled&&!saved?.authorization_issue?'green':'orange'}>{saved?.enabled&&!saved?.authorization_issue?'可发起授权':saved?.enabled?'待核对第三方应用资格':'未开放'}</Tag>}>
   <Alert type="info" showIcon message="请在支付宝开放平台核对该 AppID 属于服务商第三方应用，且应用和商户具备资金账单产品权限。"
    description="自研应用用于运营方自身收款与开票；其他企业授权必须使用已上线的第三方应用。不能仅引用自研应用材料来获得服务商资格；不申请或调用个人手机号接口。每次变更生成新版本，已接入企业需重新扫码。"/>
   {saved?.authorization_issue&&<Alert type="warning" showIcon message={saved.authorization_issue}/>}
