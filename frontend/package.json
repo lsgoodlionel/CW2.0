@@ -1,7 +1,7 @@
 {
   "name": "finance-web",
   "private": true,
-  "version": "2.0.17",
+  "version": "2.0.18",
   "type": "module",
   "scripts": {
     "prebuild": "node scripts/build-info.mjs",
