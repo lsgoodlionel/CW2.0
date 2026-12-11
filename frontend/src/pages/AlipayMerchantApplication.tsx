@@ -49,6 +49,7 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
     </Form.Item>)}]}/>
    </>}
    {saved?.callback_url&&<p>在支付宝配置授权回跳地址 <Typography.Text copyable>{saved.callback_url}</Typography.Text></p>}
+   {saved?.message_gateway_url&&<p>第三方应用专用 HTTP 应用网关 <Typography.Text copyable>{saved.message_gateway_url}</Typography.Text><br/><Typography.Text type="secondary">仅接收本应用的授权取消通知，按商家应用与当前令牌核验后暂停查询；请订阅 alipay.open.auth.appauth.cancelled。不要改动原收款应用的网关。</Typography.Text></p>}
    {saved?.validation&&!saved.validation.ready&&<p>{saved.validation.checks.filter((v:any)=>v.required!==false&&!v.ok).map((v:any)=>v.label).join('、')}</p>}
    <Form.Item name="enabled" valuePropName="checked" label="已核对第三方应用、资金账单产品和公网回跳配置，开放租户扫码"><Switch/></Form.Item>
    <Button type="primary" htmlType="submit" loading={busy}>保存应用配置</Button>

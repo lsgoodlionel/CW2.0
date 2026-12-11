@@ -98,6 +98,7 @@ def app_public(db, app):
         material = {}
     return dict(revision=app.revision, enabled=app.enabled, authorization_issue=application_issue(app), **app.settings_json,
                 callback_url=app.settings_json['public_origin'] + CALLBACK,
+                message_gateway_url=app.settings_json['public_origin'] + '/api/alipay/merchant-authorization/messages',
                 validation=validation, material_status={key: bool(value) for key, value in material.items()})
 
 

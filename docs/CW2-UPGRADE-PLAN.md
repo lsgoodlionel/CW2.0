@@ -982,3 +982,13 @@ Chrome只读核实：现有支付宝返回“服务费”与“交易”，旧�
 浏览器长时间打开的页面可仍运行旧JS：升级后先刷新页面；新增入口HTML及build-info/version JSON不缓存，保留带内容哈希静态资源缓存。平台多个表单使用唯一名称，消除同名输入框ID导致标签串联。
 
 离线包追加真实Docker containerd模式验证：该模式inspect ID可能是manifest摘要，不能当作经典配置ID。本包分别记录官方registry digest、导出引擎ID与配置内容ID；加载后按实际保存的配置内容核验。无网络的合成scratch镜像完成export→verify→load，未建容器/未碰真实服务，8项离线回归通过。
+
+## 2026-12-11 第三方应用授权取消通知（待新版本部署）
+
+- 第三方应用与运营方自研收款应用分开登记、分开验签。新第三方应用的加签和AES均由本人在支付宝登记；注册回调不等于应用已上线或具备账单代调用权限。
+- 在第三方应用开发设置中使用专用HTTP网关 `/api/alipay/merchant-authorization/messages`，仅订阅本系统使用的 `alipay.open.auth.appauth.cancelled`；原收款应用网关不变。必须先部署包含本入口的版本、在CW保存同AppID专用材料，再在支付宝设置与验证网关。不能指向尚未部署的入口。
+- 入口限64KB、拒绝重复字段、RSA2验签后解析JSON/AES报文；精确核对接收AppID、商家PID、商家应用ID和当前授权令牌。只取消匹配的当前授权，暂停查询/排队补件、清空令牌、通知本企业管理员，账单/附件/凭证和支付权益不变。旧授权延迟通知、其他商家应用与未知消息不能停用当前连接；审计不保存原始令牌，重复通知不重复处理。忙碌连接返回失败，等待支付宝重试，不与同步竞争覆盖。
+- 官方依据：[第三方应用创建与配置](https://opendocs.alipay.com/third-party-apps/0kmmbh?pathHash=aec7091e)、[商家授权流程](https://opendocs.alipay.com/third-party-apps/0kmnld?pathHash=58d47c4c)、[授权取消消息字段](https://opendocs.alipay.com/apis/009yoi)。仅代理读取商家资金账单，不申请个人手机号权限。
+- [x] 新通知真实HTTP合成签名、外部商家/应用隔离、旧令牌、冲突重放、AES、超限、忙碌重试等测试通过；现有扫码/同步合成回归通过；前端构建通过。
+- [x] 发布索引干净副本全量1235通过/7既有跳过；独立Docker PostgreSQL专项47通过；313类型契约、版本/手册及法规索引通过。初次超限报文测试发现HTTPException导入遗漏已修复；PG首轮因专用库名称不符安全断言停在夹具，改用规定的cw_payment_test后47通过，不记首轮为全绿。
+- [ ] GitHub CI/镜像/资产；新第三方应用上线和实际资金账单授权；真实消息投递和本人邮箱收件；新版本部署后Chrome验证。

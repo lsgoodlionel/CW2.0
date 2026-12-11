@@ -17,6 +17,7 @@ _OPEN = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/regi
          "/api/auth/setup", "/api/auth/setup-state", "/api/payments/alipay/notify", "/api/payments/wechat/notify", "/api/payments/stripe/notify", "/api/payments/alipay/messages"}
 _OPEN.update({'/api/auth/email/request','/api/auth/email/state','/api/auth/email/complete'})
 _OPEN.add('/api/alipay/merchant-authorization/callback')
+_OPEN.add('/api/alipay/merchant-authorization/messages')
 
 
 def _token_from_request(request: Request) -> str:

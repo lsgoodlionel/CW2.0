@@ -3,12 +3,13 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from . import alipay_merchant as merchant
+from . import alipay_merchant_notifications as notifications
 from .database import get_db
 from .routers.platform import require_super_admin
 from .transaction_router import admin
@@ -17,6 +18,17 @@ router = APIRouter(tags=['alipay-merchant-authorization'])
 PLATFORM = '/api/platform/alipay-merchant-application'
 TENANT = '/api/company/transaction-connections/alipay/authorization'
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
+
+
+@router.post(notifications.PATH, include_in_schema=False)
+async def merchant_messages(request: Request, db: Session = Depends(get_db)):
+    from .payment_router import bounded_body
+    try:
+        raw = await bounded_body(request, 65536)
+    except HTTPException:
+        return PlainTextResponse('fail', status_code=400, headers=HEADERS)
+    ok = notifications.receive(db, raw)
+    return PlainTextResponse('success' if ok else 'fail', status_code=200 if ok else 400, headers=HEADERS)
 
 
 class ApplicationIn(BaseModel):
