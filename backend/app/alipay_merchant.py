@@ -78,6 +78,15 @@ def app_credentials(db, app):
     return identity, material
 
 
+def application_issue(app):
+    if not app or not app.enabled:
+        return '平台服务商第三方应用尚未开放，请联系平台管理员'
+    if app.settings_json.get('application_type') != 'third_party' or app.settings_json.get('funds_bill_delegation_confirmed') is not True:
+        return ('平台尚未确认服务商第三方应用及资金账单代调用资格。支付宝提示“应用不能作为被授权方授权”时，'
+                '请在开放平台创建并上线第三方应用，不能用自研收款应用代替；无需申请个人手机号权限。')
+    return ''
+
+
 def app_public(db, app):
     if not app:
         return None
@@ -87,7 +96,7 @@ def app_public(db, app):
     except HTTPException:
         validation = {'ready': False, 'checks': [{'label': '配置材料', 'ok': False, 'message': '当前配置材料不可用'}]}
         material = {}
-    return dict(revision=app.revision, enabled=app.enabled, **app.settings_json,
+    return dict(revision=app.revision, enabled=app.enabled, authorization_issue=application_issue(app), **app.settings_json,
                 callback_url=app.settings_json['public_origin'] + CALLBACK,
                 validation=validation, material_status={key: bool(value) for key, value in material.items()})
 
@@ -125,6 +134,8 @@ def save_application(db, values, updates):
     app.settings_json = values
     app.encrypted_material = '' if values['reference'] or not material else payment_crypto.seal(material)
     identity, _ = app_credentials(db, app)
+    if enabled and application_issue(app):
+        raise HTTPException(409, application_issue(app))
     if enabled and not identity.validation['ready']:
         raise HTTPException(409, '第三方应用材料校验未通过')
     result = app_public(db, app)
@@ -139,8 +150,8 @@ def save_application(db, values, updates):
 def start(db, actor_id):
     company = cfg.company(db)
     app = application(db)
-    if not app or not app.enabled:
-        raise HTTPException(409, '平台服务商第三方应用尚未开放，请联系平台管理员')
+    if application_issue(app):
+        raise HTTPException(409, application_issue(app))
     identity, _ = app_credentials(db, app)
     if not identity.validation['ready']:
         raise HTTPException(409, '平台第三方应用待重新校验，请联系平台管理员')
@@ -298,8 +309,8 @@ def status(db, actor_id, cookie):
                     attempt='', last_sync_at=None, message='请先在企业信息中完善本企业名称和税号')
     conn = cfg.get(db, 'alipay')
     attempt = attempt_by_cookie(db, cookie)
-    result = dict(available=bool(app and app.enabled), status='unlinked', company=owner.name,
-                  merchant_tail='', products=[], message='', attempt='', last_sync_at=conn.last_sync_at if conn else None,
+    result = dict(available=not bool(application_issue(app)), status='unlinked', company=owner.name,
+                  merchant_tail='', products=[], message=application_issue(app), attempt='', last_sync_at=conn.last_sync_at if conn else None,
                   enabled=bool(conn and conn.enabled and managed(conn)))
     if grant:
         result.update(status=grant.status, merchant_tail=grant.merchant_id[-4:], message=grant.message,
@@ -386,6 +397,9 @@ def confirm(db, actor_id, cookie, entered_pid):
         db.add(conn)
     conn.settings_json = {**settings, 'access_mode': MODE, 'merchant_id': pid, 'owner_name': owner.name,
                           'ownership_confirmed': True, 'sync_mode': 'bill', 'app_id': app.settings_json['app_id']}
+    # 新授权已核验同一商户后才替换认证方式；不删除历史账单/流水/凭证。
+    conn.encrypted_material = ''
+    conn.secret_scope = None
     conn.company_fingerprint = attempt.company_fingerprint
     conn.revision = (conn.revision or 0) + 1
     conn.enabled = conn.auto_sync = conn.auto_draft = True

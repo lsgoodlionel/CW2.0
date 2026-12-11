@@ -81,7 +81,7 @@ def save(db,provider,payload,material_updates=None):
         if conn.lease_until and conn.lease_until>datetime.now(timezone.utc).replace(tzinfo=None):raise HTTPException(409,'连接正在同步，请完成后再改设置或材料')
     expected=payload.pop('expected_revision',None)
     if conn and expected!=conn.revision:raise HTTPException(409,'连接已更新，请刷新后修改')
-    managed=bool(conn and conn.settings_json.get('access_mode')=='alipay_merchant')
+    managed=bool(conn and conn.settings_json.get('access_mode') in {'alipay_merchant','retired_legacy'})
     if managed:
         financial_fields={'funds_account_id','funds_sub_account','bank_account_id','bank_sub_account'}
         values=payload.get('settings') or {}
@@ -162,3 +162,28 @@ def save(db,provider,payload,material_updates=None):
         for job in db.scalars(select(TransactionRun).where(TransactionRun.connection_id==conn.id,TransactionRun.status=='queued')):
             job.status='paused';job.message='连接停用或材料变化，原任务暂停；重新验证后可显式续办'
     conn.revision=(conn.revision or 0)+1;db.commit();return public(db,conn)
+
+
+def retire_legacy(db, expected_revision):
+    """只退役当前租户认证材料；保留账单/凭证，不触及平台支付材料。"""
+    from . import alipay_merchant as merchant
+    from .alipay_merchant_models import MerchantAttempt
+    from sqlalchemy import update
+    from .transaction_service import lock, now
+    lock(db)
+    conn=merchant.lock_connection(db,get(db,'alipay'))
+    if not conn:raise HTTPException(404,'当前企业没有历史支付宝连接')
+    if merchant.managed(conn):raise HTTPException(409,'当前是商家扫码授权，请使用停止同步操作')
+    if conn.revision!=expected_revision:raise HTTPException(409,'连接已变化，请刷新后再操作')
+    conn.enabled=conn.auto_sync=False
+    conn.encrypted_material=''
+    conn.secret_scope=None
+    conn.verified_fingerprint=''
+    conn.settings_json={**conn.settings_json,'access_mode':'retired_legacy'}
+    conn.validation={'ok':False,'message':'历史接入已停用并清除认证材料，请重新扫码；原账单、流水与凭证保留','at':now().isoformat()}
+    conn.revision+=1
+    for run in db.scalars(select(TransactionRun).where(TransactionRun.connection_id==conn.id,TransactionRun.status=='queued')):
+        run.status='paused';run.message='历史接入已退役，待完成新授权后按原账单唯一键核对续办'
+    db.execute(update(MerchantAttempt).where(MerchantAttempt.tenant_id==conn.tenant_id).values(status='cancelled',encrypted_result=''))
+    db.commit()
+    return public(db,conn)

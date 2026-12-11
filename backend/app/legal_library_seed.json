@@ -9629,7 +9629,7 @@
     },
     {
       "path": "backend/app/billing_aftercare.py",
-      "sha256": "b26e2fb39de372d53b0f326c1a3d45932ebb82cdc689f1db74220235313c1219",
+      "sha256": "6c66ced269cfb14b3a983d27541211364b1045919545b380dcccdf34c3236900",
       "symbols": [
         {
           "name": "config",
@@ -9673,7 +9673,7 @@
     },
     {
       "path": "backend/app/billing_notifications.py",
-      "sha256": "bc4a63eb1d7d44281d492cc7b454d201d4c8f643e0b0cb5d3cc6938d59fa6bfd",
+      "sha256": "09d75d67503cedd8fbb41cff3728ded426302f845707fc079e48d053f4bf7d1f",
       "symbols": [
         {
           "name": "admins",
@@ -9705,19 +9705,19 @@
         },
         {
           "name": "receive",
-          "line": 96
+          "line": 106
         },
         {
           "name": "route",
-          "line": 128
+          "line": 138
         },
         {
           "name": "tick",
-          "line": 154
+          "line": 164
         },
         {
           "name": "start",
-          "line": 171
+          "line": 181
         }
       ],
       "usage_indices": [],
@@ -14240,7 +14240,7 @@
     },
     {
       "path": "backend/app/transaction_config.py",
-      "sha256": "ad7e52a40ed99509e2f64339db598110711bb384176daa8b197ab21422abbe0a",
+      "sha256": "d58cce099425e3476aec34dd5fa5ff0b562496bec96e87b40a09965bed2463f3",
       "symbols": [
         {
           "name": "vault",
@@ -14289,6 +14289,10 @@
         {
           "name": "save",
           "line": 76
+        },
+        {
+          "name": "retire_legacy",
+          "line": 167
         }
       ],
       "usage_indices": [
@@ -14522,7 +14526,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "280f539c049b609cddce3e07da91fd14d8e668b8e3cec2e7e08bf16ca6a22c59",
+      "sha256": "870c728e201730da3e367ca4be75d3eac562a44a84d05fe97b7c4b89e7893bee",
       "symbols": [
         {
           "name": "admin",
@@ -14549,92 +14553,100 @@
           "line": 50
         },
         {
-          "name": "DayIn",
+          "name": "RetireLegacyIn",
           "line": 59
         },
         {
-          "name": "test_connection",
-          "line": 64
+          "name": "retire_legacy",
+          "line": 65
         },
         {
-          "name": "synchronize",
+          "name": "DayIn",
           "line": 69
         },
         {
-          "name": "run_out",
+          "name": "test_connection",
+          "line": 74
+        },
+        {
+          "name": "synchronize",
           "line": 79
         },
         {
+          "name": "run_out",
+          "line": 89
+        },
+        {
           "name": "scenarios",
-          "line": 82
-        },
-        {
-          "name": "rule_library",
-          "line": 87
-        },
-        {
-          "name": "feed",
           "line": 92
         },
         {
+          "name": "rule_library",
+          "line": 97
+        },
+        {
+          "name": "feed",
+          "line": 102
+        },
+        {
           "name": "preview",
-          "line": 116
+          "line": 126
         },
         {
           "name": "GenerateIn",
-          "line": 123
+          "line": 133
         },
         {
           "name": "generate",
-          "line": 128
+          "line": 138
         },
         {
           "name": "TransactionReviewIn",
-          "line": 131
+          "line": 141
         },
         {
           "name": "review",
-          "line": 136
+          "line": 146
         },
         {
           "name": "download",
-          "line": 142
+          "line": 152
         },
         {
           "name": "import_statement",
-          "line": 150
+          "line": 160
         },
         {
           "name": "ConfirmIn",
-          "line": 162
+          "line": 172
         },
         {
           "name": "confirm_source",
-          "line": 168
-        },
-        {
-          "name": "notify",
           "line": 178
         },
         {
+          "name": "notify",
+          "line": 188
+        },
+        {
           "name": "documents_for_transaction",
-          "line": 208
+          "line": 218
         },
         {
           "name": "queue_transaction_documents",
-          "line": 221
+          "line": 231
         },
         {
           "name": "transaction_document_download",
-          "line": 238
+          "line": 248
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 247
+          "line": 257
         },
         {
           "name": "request_red",
-          "line": 252
+          "line": 262
         }
       ],
       "usage_indices": [],

@@ -54,7 +54,7 @@ def system(ledger, keys, monkeypatch, tmp_path):
     app.include_router(router)
     app.include_router(transactions_router)
     client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
-    payload = dict(app_id=APP, merchant_id=PID, public_origin=ORIGIN, enabled=True,
+    payload = dict(application_type='third_party', funds_bill_delegation_confirmed=True, app_id=APP, merchant_id=PID, public_origin=ORIGIN, enabled=True,
                    signing_mode='certificate', encryption_mode='none', secret_material=keys['material'])
     response = client.put(PLATFORM, headers=authorization(platform), json=payload)
     assert response.status_code == 200, response.text
@@ -192,8 +192,47 @@ def test_missing_product_and_legacy_migration(system, keys, monkeypatch):
     assert not client.get(TENANT, headers=auth).json()['ownership_required']
     assert client.post(TENANT+'/confirm', headers=auth, json={}).status_code == 200
     db.refresh(conn)
-    assert merchant.managed(conn) and conn.encrypted_material == original
+    assert merchant.managed(conn) and not conn.encrypted_material and conn.secret_scope is None
     count = calls.count(merchant.EXCHANGE)
     params = redirect_flow(client, auth, code=CODE+'-right')
     assert client.get(merchant.CALLBACK, params=params).status_code == 303
     assert calls.count(merchant.EXCHANGE) == count
+
+
+def test_self_developed_or_unconfirmed_application_cannot_start(system):
+    db,tenant,other,user,platform,client,calls,switches=system
+    app=merchant.application(db)
+    app.settings_json={k:v for k,v in app.settings_json.items() if k not in {'application_type','funds_bill_delegation_confirmed'}}
+    db.commit()
+    h=authorization(user,tenant)
+    result=client.get(TENANT,headers=h)
+    assert result.status_code==200 and not result.json()['available']
+    rejected=client.post(TENANT+'/start',headers=h)
+    assert rejected.status_code==409 and '第三方应用' in rejected.json()['detail'] and not calls
+    payload=dict(app_id=APP,merchant_id=PID,public_origin=ORIGIN,enabled=True,expected_revision=app.revision,reference=None)
+    assert client.put(PLATFORM,headers=authorization(platform),json=payload).status_code==409
+
+
+def test_retire_legacy_preserves_ledger_and_platform_material(system,keys):
+    from app.payment_models import PaymentConfig
+    db,tenant,other,user,platform,client,calls,switches=system
+    before={r.id:r.encrypted_material for r in db.scalars(select(PaymentConfig))}
+    set_current_tenant(tenant.id)
+    cfg.save(db,'alipay',{'settings':{'merchant_id':MERCHANT,'app_id':APP,'public_origin':ORIGIN,'owner_name':tenant.name,'ownership_confirmed':True}},keys['material'])
+    conn=cfg.get(db,'alipay');ident=conn.id;revision=conn.revision
+    db.add(TransactionRun(tenant_id=tenant.id,connection_id=ident,status='queued',source='request',period='2026-12-08'))
+    db.commit()
+    h=authorization(user,tenant)
+    endpoint='/api/company/transaction-connections/alipay/retire-legacy'
+    assert client.post(endpoint,headers=h,json={'expected_revision':revision+1}).status_code==409
+    assert conn.encrypted_material
+    assert client.post(endpoint,headers=authorization(platform),json={'expected_revision':revision}).status_code==403
+    result=client.post(endpoint,headers=h,json={'expected_revision':revision})
+    assert result.status_code==200,result.text
+    db.refresh(conn)
+    assert conn.id==ident and not conn.encrypted_material and not conn.enabled and not conn.auto_sync
+    assert conn.settings_json['access_mode']=='retired_legacy'
+    assert db.scalar(select(TransactionRun)).status=='paused'
+    assert before=={r.id:r.encrypted_material for r in db.scalars(select(PaymentConfig))}
+    assert client.put('/api/company/transaction-connections/alipay',headers=h,json={'expected_revision':conn.revision,'enabled':True}).status_code==409
+    assert not calls

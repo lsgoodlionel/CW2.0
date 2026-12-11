@@ -86,7 +86,17 @@ def read_notice(ident:str,request:Request,db=Depends(get_db),user=Depends(curren
 @router.get('/api/platform/payments/messages')
 def messages(db=Depends(get_db),_=Depends(require_super_admin)):
     current=configs.get_current(db,'alipay')
+    from .identity_models import MailOutbox
+    counts=dict(db.execute(select(ProviderMessage.state,func.count()).group_by(ProviderMessage.state)).all())
+    mail_counts=dict(db.execute(select(MailOutbox.state,func.count()).group_by(MailOutbox.state)).all())
     return dict(gateway_url=(current.public_origin if current else '')+'/api/payments/alipay/messages',transport='HTTP',
+        health=dict(messages=counts,mail=mail_counts),
+        transports=[
+            dict(scene='支付 / 退款结果',choice='HTTPS通知 + 验签查单',reason='服务端先核原订单、金额和主体，幂等保存；前台断线不影响权益核验'),
+            dict(scene='FROM开票 / 订阅 / 产品消息',choice='HTTPS应用网关 + 持久队列',reason='当前已有公网HTTPS，优先可靠留存再分类，失败重试；不据通知直接执行资金动作'),
+            dict(scene='个人消息 / 同步进度',choice='带身份鉴权的HTTP轮询',reason='页面可见时刷新，重新聚焦立即刷新；页面离线后恢复时补取持久化结果'),
+            dict(scene='WebSocket长连接',choice='本版本未接入，勿在支付宝订阅时误选',reason='仅未来需要高频双向交互或无公网回调的独立连接器时再接入官方协议；不作为收款或开票成功依据'),
+        ],
         setup='开发者平台当前相关消息需选择HTTP接入并将应用网关设为本地址。保留支付notify_url用于收款；无须修改OAuth授权回调。WebSocket订阅不会投递到HTTP网关。',
         routes=[dict(method=k,title=v[0],audience='平台运营' if v[1]=='platform' else '核实本地原订单/开票申请后通知对应租户管理员及平台；无法唯一关联只通知平台',effect='仅提醒/查询原业务；不按通知直接扣款、退款、开票或撤销服务期') for k,v in ROUTES.items()],
         events=[dict(id=r.id,method=r.method,state=r.state,result=r.result,tenant_id=r.tenant_id,attempts=r.attempts,created_at=r.created_at) for r in db.scalars(select(ProviderMessage).order_by(ProviderMessage.created_at.desc()).limit(100))])

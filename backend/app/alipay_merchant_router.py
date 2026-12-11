@@ -28,6 +28,8 @@ class ApplicationIn(BaseModel):
     signing_mode: Literal['certificate', 'public_key'] = 'certificate'
     encryption_mode: Literal['AES', 'none'] = 'AES'
     reference: str | None = Field(default=None, max_length=32)
+    application_type: Literal['unconfirmed', 'third_party'] = 'unconfirmed'
+    funds_bill_delegation_confirmed: bool = False
     enabled: bool = False
     secret_material: dict[str, str] = Field(default_factory=dict, max_length=6)
 

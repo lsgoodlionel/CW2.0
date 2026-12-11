@@ -307,3 +307,18 @@ def test_http_gateway_failures_return_persisted_diagnostics_not_502(ready_invoic
     providers=client.get('/api/platform/payments',headers=ph).json()
     assert 'stripe' in [p['provider'] for p in providers] and 'bank' not in [p['provider'] for p in providers]
     assert client.post('/api/platform/payments/alipay/invoicing/test',headers=h).status_code==403
+
+
+def test_platform_transport_health_and_invoice_order_content(ready_invoice,monkeypatch):
+    db,t,p,u,e,o,buyer,_=ready_invoice
+    client,h,ph=client_for(ready_invoice,monkeypatch)
+    row=invoice.request(db,o.order_no,t,buyer,True)
+    result=client.get('/api/platform/billing/aftercare',headers=ph)
+    assert result.status_code==200
+    out=next(x for x in result.json()['invoices'] if x['id']==row.id)
+    assert out['issuer']['seller_name']=='合成软件运营企业' and out['buyer']['name']==buyer['name']
+    assert 'private_key' not in str(out) and out['order_no']==o.order_no
+    result=client.get('/api/platform/payments/messages',headers=ph)
+    assert result.status_code==200 and result.json()['transport']=='HTTP'
+    assert len(result.json()['transports'])==4 and 'mail' in result.json()['health']
+    assert client.get('/api/platform/payments/messages',headers=h).status_code==403

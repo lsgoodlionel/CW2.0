@@ -139,6 +139,16 @@ rollback() {
 if [ "${FORCE_BUILD:-0}" = "1" ]; then
   info "FORCE_BUILD=1,本地构建并启动..."
   $DC "${UP_ARGS[@]}" --build backend frontend || { rollback; exit 1; }
+elif [ "${CW_USE_VERIFIED_LOCAL_IMAGES:-0}" = "1" ]; then
+  info "使用已核验的本地发布镜像，不访问镜像仓库..."
+  for component in backend frontend; do
+    ref="ghcr.io/lsgoodlionel/cw2-${component}:sha-${HEAD_SHA:0:7}"
+    if [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null)" != "$HEAD_SHA" ]; then
+      err "本地 ${component} 镜像缺失或构建提交不匹配，未切换容器。"
+      exit 1
+    fi
+  done
+  $DC "${UP_ARGS[@]}" --no-build --pull never backend frontend || { rollback; exit 1; }
 elif timeout 180 $DC pull backend frontend >/dev/null 2>&1; then
   info "已拉取预构建镜像(GHCR),直接启动(免本地构建)..."
   $DC "${UP_ARGS[@]}" --no-build backend frontend || { rollback; exit 1; }

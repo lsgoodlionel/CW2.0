@@ -15,8 +15,9 @@ function Evidence({value}:{value:any}) {
  return <Descriptions bordered size="small" column={1}>{Object.entries(value).map(([key,v])=><Descriptions.Item key={key} label={fields[key] || `其他信息（${key}）`}><Evidence value={v}/></Descriptions.Item>)}</Descriptions>
 }
 export default function PlatformOrders({revision=0}:{revision?:number}){
- const [orders,setOrders]=useState<any[]>([]),[detail,setDetail]=useState<any>(null),[resolution,setResolution]=useState(''),[checking,setChecking]=useState(''),[feedback,setFeedback]=useState<Record<string,string>>({})
- async function load(){setOrders((await http.get('/platform/payments/orders')).data)}
+ const [orders,setOrders]=useState<any[]>([]),[invoices,setInvoices]=useState<any[]>([]),[invoiceDetail,setInvoiceDetail]=useState<any>(null),[detail,setDetail]=useState<any>(null),[resolution,setResolution]=useState(''),[checking,setChecking]=useState(''),[feedback,setFeedback]=useState<Record<string,string>>({})
+ async function load(){const [o,a]=await Promise.all([http.get('/platform/payments/orders'),http.get('/platform/billing/aftercare')]);setOrders(o.data);setInvoices(a.data.invoices||[])}
+ const invoiceStates:Record<string,string>={requested:'申请待审核',processing:'申请处理中',submitted:'已提交待开具',unknown:'结果待核对',issued:'已开具',rejected:'已驳回',canceled:'已撤销',failed:'办理未完成'}
  useEffect(()=>{void load()},[revision])
  async function check(number:string){
   setChecking(number);setFeedback(v=>({...v,[number]:'正在向网关核对…'}))
@@ -31,8 +32,14 @@ export default function PlatformOrders({revision=0}:{revision?:number}){
   <Card title="订单管理" extra={<Button onClick={()=>void load()}>刷新</Button>}><Table rowKey="order_no" size="small" dataSource={orders} pagination={{pageSize:10}} scroll={{x:900}} columns={[
    {title:'订单号',dataIndex:'order_no'},{title:'租户',dataIndex:'tenant_id'},{title:'通道',dataIndex:'provider',render:v=>names[v]},{title:'金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
    {title:'收款状态',dataIndex:'state',render:v=>paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
+   {title:'发票',render:(_,o)=>{const r=invoices.find(v=>v.order_no===o.order_no);return r?<Space direction="vertical"><Tag color={r.state==='issued'?'green':'orange'}>{invoiceStates[r.state]||'需核验状态'}</Tag><span>{r.invoice_no||'尚无正式发票号码'}</span><Button size="small" onClick={()=>setInvoiceDetail(r)}>查看发票内容</Button></Space>:<span>{o.state==='paid'?'尚未申请':'未付款，不开票'}</span>}},
    {title:'操作',render:(_,o)=><Space><Button size="small" onClick={async()=>setDetail((await http.get('/platform/payments/orders/'+o.order_no)).data)}>查看依据</Button><Button size="small" loading={checking===o.order_no} disabled={!!checking} onClick={()=>void check(o.order_no)}>向网关核对</Button>{feedback[o.order_no] && <span>{feedback[o.order_no]}</span>}</Space>}
   ]}/></Card>
+  <Modal title="原订单订阅费用发票" open={!!invoiceDetail} onCancel={()=>setInvoiceDetail(null)} footer={null} width={720}>{invoiceDetail&&<Space direction="vertical" style={{width:'100%'}}>
+   <Descriptions bordered size="small" column={1}><Descriptions.Item label="原订单">{invoiceDetail.order_no}</Descriptions.Item><Descriptions.Item label="企业 / 状态">租户 {invoiceDetail.tenant_id} · {invoiceStates[invoiceDetail.state]||invoiceDetail.state}</Descriptions.Item><Descriptions.Item label="购买方抬头 / 税号">{invoiceDetail.buyer?.name} / {invoiceDetail.buyer?.tax_no}</Descriptions.Item><Descriptions.Item label="销售方抬头 / 税号">{invoiceDetail.issuer?.seller_name||'原申请未记录'} / {invoiceDetail.issuer?.tax_no||'原申请未记录'}</Descriptions.Item><Descriptions.Item label="含税金额">¥{(invoiceDetail.amount_fen/100).toFixed(2)}</Descriptions.Item><Descriptions.Item label="正式发票号">{invoiceDetail.invoice_no||'尚未取得'}</Descriptions.Item><Descriptions.Item label="办理说明">{invoiceDetail.result}</Descriptions.Item></Descriptions>
+   <Alert type="info" message="内容与税额以官方正式发票原件为准；申请受理或支付成功不代表已开票。退款前须先核对撤销 / 红冲。"/>
+   {invoiceDetail.state==='issued'&&invoiceDetail.file_url&&<Button href={invoiceDetail.file_url} target="_blank" rel="noreferrer">查看正式发票 / 下载原件</Button>}
+  </Space>}</Modal>
   <Modal title="订单与权益依据" open={!!detail} onCancel={()=>{setDetail(null);setResolution('')}} footer={null} width={800}><Alert type="info" message="订单快照、已验签事件摘要和权益前后值；不显示密钥或付款人敏感信息。退款或权益例外由平台核验，不能用截图手动标记已付款。"/>{detail && <Evidence value={detail} />}
    {detail?.order.fulfillment==='needs_review' && <Space direction="vertical" style={{width:'100%'}}><Alert type="warning" message="先向网关核对，按事实在租户管理调整权益；下方仅登记人工处理完成，不自动改套餐、不发起退款。"/><Input.TextArea value={resolution} onChange={e=>setResolution(e.target.value)} placeholder="填写已核对的支付/退款及人工权益处理依据，至少8字"/><Button disabled={resolution.trim().length<8} onClick={async()=>{await http.post('/platform/payments/orders/'+detail.order.order_no+'/resolve',{reason:resolution.trim(),expected_subscription:detail.tenant_current});setDetail(null);setResolution('');await load();message.success('已记录人工处理，未再次叠加权益')}}>记录已人工处理（不再自动发放）</Button></Space>}
   </Modal>

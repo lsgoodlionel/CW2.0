@@ -56,6 +56,16 @@ async def upload_material(source:str,kind:str,file:UploadFile=File(...),expected
     if not text:raise HTTPException(422,'材料为空')
     return cfg.save(db,source,dict(expected_revision=expected_revision,enabled=False),{kind:text})
 
+class RetireLegacyIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    expected_revision:int=Field(ge=1)
+
+
+@router.post('/api/company/transaction-connections/alipay/retire-legacy')
+def retire_legacy(payload:RetireLegacyIn,db:Session=Depends(get_db),_=Depends(admin)):
+    return cfg.retire_legacy(db,payload.expected_revision)
+
+
 class DayIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     day:date

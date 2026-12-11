@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {Alert,Button,Card,Collapse,Form,Input,Select,Space,Switch,Tag,Typography,message} from 'antd'
+import {Alert,Button,Card,Checkbox,Collapse,Form,Input,Select,Space,Switch,Tag,Typography,message} from 'antd'
 import {http} from '../api'
 
 const endpoint='/platform/alipay-merchant-application'
@@ -11,7 +11,7 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
  const signing=Form.useWatch('signing_mode',form),encryption=Form.useWatch('encryption_mode',form)
  const reference=Form.useWatch('reference',form)
  const materials=['private_key',...(signing==='public_key'?['alipay_public_key']:['app_cert','alipay_cert','root_cert']),...(encryption==='AES'?['aes_key']:[])]
- function show(value:any){setSaved(value);form.resetFields();form.setFieldsValue(value||{signing_mode:'certificate',encryption_mode:'none',enabled:false,public_origin:window.location.origin})}
+ function show(value:any){setSaved(value);form.resetFields();form.setFieldsValue(value||{signing_mode:'certificate',encryption_mode:'none',enabled:false,public_origin:window.location.origin,application_type:'unconfirmed',funds_bill_delegation_confirmed:false})}
  useEffect(()=>{http.get(endpoint).then(r=>show(r.data)).catch(()=>setError('暂时无法读取第三方应用配置'))},[])
  async function save(){
   setBusy(true);setError('')
@@ -25,9 +25,12 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
  }
  return <Card title="支付宝服务商应用 · 企业交易接入" extra={<Tag color={saved?.enabled?'green':'default'}>{saved?.enabled?'可发起授权':'未开放'}</Tag>}>
   <Alert type="info" showIcon message="请在支付宝开放平台核对该 AppID 属于服务商第三方应用，且应用和商户具备资金账单产品权限。"
-   description="此配置管理企业代理账单。每次变更会生成新版本，已接入企业需要重新扫码。"/>
+   description="自研应用用于运营方自身收款与开票；其他企业授权必须使用已上线的第三方应用。不能仅引用自研应用材料来获得服务商资格；不申请或调用个人手机号接口。每次变更生成新版本，已接入企业需重新扫码。"/>
+  {saved?.authorization_issue&&<Alert type="warning" showIcon message={saved.authorization_issue}/>}
   {error&&<Alert style={{marginTop:12}} type="error" showIcon message={typeof error==='string'?error:'配置字段校验未通过'}/>}
-  <Form form={form} layout="vertical" style={{marginTop:12}} onFinish={()=>void save()}>
+  <Form form={form} name="alipayMerchantApplication" layout="vertical" style={{marginTop:12}} onFinish={()=>void save()}>
+   <Form.Item name="application_type" label="开放平台实际应用类型"><Select options={[{value:'unconfirmed',label:'待核对 / 当前是自研应用'},{value:'third_party',label:'已核对为第三方应用（服务商代开发）'}]}/></Form.Item>
+   <Form.Item name="funds_bill_delegation_confirmed" valuePropName="checked"><Checkbox>已在该第三方应用确认上线状态、资金账单产品代调用权限及商家授权范围（本项是管理员声明，最终以支付宝授权验签为准）</Checkbox></Form.Item>
    <Form.Item name="app_id" label="服务商第三方应用 AppID" rules={[{required:true}]}><Input maxLength={32}/></Form.Item>
    <Form.Item name="merchant_id" label="平台运营方 PID" rules={[{required:true}]}><Input maxLength={16}/></Form.Item>
    <Form.Item name="public_origin" label="企业访问的公网 HTTPS 地址" rules={[{required:true}]}><Input/></Form.Item>

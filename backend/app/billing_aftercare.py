@@ -22,7 +22,7 @@ def refund_out(row):
 
 
 def invoice_out(row):
-    return {k:getattr(row,k) for k in ('id','order_no','tenant_id','amount_fen','buyer','state','result','provider_apply_id','invoice_no','file_url','created_at','updated_at')}
+    return {**{k:getattr(row,k) for k in ('id','order_no','tenant_id','amount_fen','buyer','state','result','provider_apply_id','invoice_no','file_url','created_at','updated_at')},'issuer':{k:row.issuer_snapshot.get(k,'') for k in ('seller_name','tax_no','invoice_kind')}}
 
 
 def locked_order(db,number,tenant_id=None):

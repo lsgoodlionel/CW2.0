@@ -20,7 +20,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -73,6 +73,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           push: true
+          load: ${{ startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}
@@ -80,3 +81,16 @@ jobs:
           build-args: BUILD_COMMIT=${{ steps.source.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: 导出同一发布镜像为可校验离线包（仅版本发布）
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          COMPONENT: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$SOURCE_SHA"
+          python3 scripts/offline-images.py export --directory offline --version "$RELEASE_TAG" --commit "$SOURCE_SHA" --component "$COMPONENT"
+          gh release upload "$RELEASE_TAG" offline/* -R "$GITHUB_REPOSITORY" --clobber

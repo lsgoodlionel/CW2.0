@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Checkbox,Collapse,DatePicker,Descriptions,Form,Input,Modal,Select,Space,Switch,Table,Tag,Upload,message} from 'antd'
-import {useNavigate} from 'react-router-dom'
+import {useNavigate,useSearchParams} from 'react-router-dom'
 import dayjs from 'dayjs'
 import {http} from '../api'
 import {localTime} from '../time'
@@ -17,14 +17,17 @@ async function downloadStatement(number:string){
 }
 
 export function TransactionConnections(){
- const [form]=Form.useForm(),[rows,setRows]=useState<any[]>([]),[provider,setProvider]=useState('alipay'),[accounts,setAccounts]=useState<any[]>([]),[rules,setRules]=useState<any[]>([]),[busy,setBusy]=useState(false),[day,setDay]=useState(dayjs().subtract(1,'day'))
+ const [query,setQuery]=useSearchParams()
+ const provider=Object.keys(labels).includes(query.get('provider')||'')?query.get('provider')!:'alipay'
+ const setProvider=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('provider',value);return next})
+ const [form]=Form.useForm(),[rows,setRows]=useState<any[]>([]),[accounts,setAccounts]=useState<any[]>([]),[rules,setRules]=useState<any[]>([]),[busy,setBusy]=useState(false),[day,setDay]=useState(dayjs().subtract(1,'day'))
  const [scenarios,setScenarios]=useState<any[]>([]),[progress,setProgress]=useState<any>(null),[refreshed,setRefreshed]=useState('')
  const [library,setLibrary]=useState<any>(null),[binding,setBinding]=useState<any>(null),[dirty,setDirty]=useState(false)
  async function loadProgress(){const r=await http.get('/transaction-feed',{params:{connection_id:current?.id,page_size:1}});setProgress(r.data);setRefreshed(dayjs().format('YYYY-MM-DD HH:mm:ss'))}
  useEffect(()=>{http.get('/company/transaction-scenarios').then(r=>setScenarios(r.data))},[])
  const current=rows.find(r=>r.provider===provider)?.settings
  const [advanced,setAdvanced]=useState(false)
- const managed=current?.settings.access_mode==='alipay_merchant'
+ const managed=['alipay_merchant','retired_legacy'].includes(current?.settings.access_mode)
  const navigate=useNavigate()
  async function load(){
   const [r,a,c,l]=await Promise.all([http.get('/company/transaction-connections'),http.get('/accounts/tree'),http.get('/company'),http.get('/company/transaction-rule-library')]);setRows(r.data);setAccounts(a.data.filter((v:any)=>v.is_active));setLibrary(l.data);return {rows:r.data,accounts:a.data,company:c.data}
@@ -48,7 +51,6 @@ export function TransactionConnections(){
  const options=accounts.map(a=>({value:a.id,label:a.code+' '+a.name}))
  const materialNames:Record<string,string>={private_key:'应用签名私钥',app_cert:'应用公钥证书',alipay_cert:'支付宝公钥证书',root_cert:'支付宝根证书链',aes_key:'AES密钥'}
  return <Space direction="vertical" style={{width:'100%'}}>
-  {provider==='alipay'&&<AlipayMerchantAuthorization reload={load}/>}
   {current && <Card title="同步任务与结果" extra={<Button onClick={async()=>{await loadProgress();message.success('已刷新同步结果')}}>刷新结果</Button>}>
    <p>最近刷新：{refreshed || '加载中'}；已接收资金数据 {progress?.total ?? '—'} 笔；已有草稿 {progress?.state_counts?.draft ?? 0} 笔（仍须复核）。<Button onClick={()=>navigate('/vouchers?transactions=1')}>查看流水、草稿与例外</Button></p>
    <Table<any> rowKey="id" size="small" dataSource={progress?.runs?.filter((r:any)=>r.connection_id===current.id).slice(0,5)} pagination={false} columns={[
@@ -57,7 +59,9 @@ export function TransactionConnections(){
    ]}/>
   </Card>}
   <Space wrap>{Object.entries(labels).map(([key,label])=><Button key={key} type={provider===key?'primary':'default'} onClick={()=>setProvider(key)}>{label}</Button>)}</Space>
+  {provider==='alipay'&&<AlipayMerchantAuthorization reload={load}/>}
   {provider!=='alipay' && <Alert type="warning" message="仅保存申请/对接信息，不进行未实现的银行或微信接口调用；以后取得官方接口与认证材料后接入适配器。"/>}
+  {provider==='alipay'&&!managed&&current&&<Alert type="warning" showIcon message="正在使用历史自带密钥连接，与商家扫码授权是两条独立接入方式" description="扫码确认同一商户后，将沿用本连接的账单、流水和草稿，并清除历史密钥；不读取平台收款资金作为其他企业账单。若暂未具备第三方应用，可保留当前连接，或主动停用旧接入。" action={<Button danger onClick={()=>Modal.confirm({title:'停用历史连接并清除本企业接入密钥？',content:'停止后不会再同步；账单、流水与凭证保留。此操作不影响平台收款和开票配置。重新接入须完成商家扫码授权。',okText:'确认停用并清除密钥',onOk:async()=>{await http.post('/company/transaction-connections/alipay/retire-legacy',{expected_revision:current.revision});await load();message.success('历史密钥已清除，业务记录保留')}})}>停用旧接入</Button>}/>}
   {provider==='alipay'&&<Button type="link" onClick={()=>setAdvanced(!advanced)}>{advanced?'收起高级设置':managed?'会计科目与同步设置':'高级设置与历史自带材料连接'}</Button>}
   <Card style={{display:provider==='alipay'&&!advanced?'none':undefined}} title={managed?'会计科目与同步设置':labels[provider]+'交易对接'}>
    <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>

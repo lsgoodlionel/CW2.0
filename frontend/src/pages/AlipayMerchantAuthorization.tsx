@@ -23,6 +23,7 @@ export default function AlipayMerchantAuthorization({reload}:{reload:()=>Promise
  const pending=status?.attempt==='pending'
  return <Card title="支付宝企业商家授权">
   <Space direction="vertical" style={{width:'100%'}}>
+   <Alert type="info" showIcon message="企业支付宝 → 授权服务商第三方应用 → 确认本企业商户 → 同步资金账单 → 待复核草稿" description="无需提供个人手机号或在租户页面重复上传应用证书。若支付宝提示应用不能作为被授权方授权，请联系平台核对应用类型；自研收款应用不具备第三方应用授权身份。"/>
    {error&&<Alert type="error" showIcon message={error}/>}
    {status&&<>
     <Descriptions size="small" column={1}>

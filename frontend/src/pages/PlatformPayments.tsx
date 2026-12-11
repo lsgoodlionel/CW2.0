@@ -16,6 +16,9 @@ export default function PlatformPayments(){
  const [query,setQuery]=useSearchParams()
  const provider=Object.keys(names).includes(query.get('channel') || '') ? query.get('channel')! : 'alipay'
  const setProvider=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab','payments');next.set('channel',value);return next})
+ const sectionKeys=['config','merchant','invoice','messages']
+ const section=sectionKeys.includes(query.get('alipayTab')||'')?query.get('alipayTab')!:'config'
+ const setSection=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab','payments');next.set('channel','alipay');next.set('alipayTab',value);return next})
  const [form]=Form.useForm()
  const current=channels.find(c=>c.provider===provider),settings=current?.settings
  async function load(){const c=await http.get('/platform/payments');setChannels(c.data);return c.data}
@@ -30,9 +33,10 @@ export default function PlatformPayments(){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台统一收款，与各租户财务账分开" description="仅平台超级管理员配置收款主体及证书。租户管理员在“套餐与支付”购买；订单金额、配额和周期来自服务端快照。回调/查单均验签，套餐只生效一次；网页返回或截图不能确认到账。"/>
   <Tabs activeKey={provider} onChange={setProvider} items={Object.entries(names).map(([key,label])=>({key,label}))}/>
-  {!current?.implemented ? <Alert type="warning" showIcon message="已预留通道，暂未实现收款协议" description="本版本不显示可支付按钮；后续接入后再维护认证材料并验收。"/> : provider==='stripe' ? <StripeSettings settings={settings} reload={load}/> : <Card title={names[provider]+'配置'} extra={<Tag color={settings?.enabled?'green':'default'}>{settings?.enabled?'已启用':'未启用'}</Tag>}>
+  {provider==='alipay'&&<Tabs activeKey={section} onChange={setSection} items={[{key:'config',label:'收款配置'},{key:'merchant',label:'企业扫码接入'},{key:'invoice',label:'订阅发票'},{key:'messages',label:'消息与通知'}]}/>}
+  {provider==='alipay'&&section!=='config'?null:!current?.implemented ? <Alert type="warning" showIcon message="已预留通道，暂未实现收款协议" description="本版本不显示可支付按钮；后续接入后再维护认证材料并验收。"/> : provider==='stripe' ? <StripeSettings settings={settings} reload={load}/> : <Card title={names[provider]+'配置'} extra={<Tag color={settings?.enabled?'green':'default'}>{settings?.enabled?'已启用':'未启用'}</Tag>}>
    {checkFailure&&<Alert showIcon type="error" message="本次连接核验未完成" description={checkFailure}/>}
-   <Form form={form} layout="vertical">
+   <Form form={form} name={'platformPayment-'+provider} layout="vertical">
     <Space align="start" wrap>
      <Form.Item name="environment" label="环境"><Select style={{width:150}} options={[{value:'production',label:'正式环境'},...(provider==='alipay'?[{value:'sandbox',label:'沙箱（不改正式权益）'}]:[])]}/></Form.Item>
      <Form.Item name="signing_mode" label="接口加签方式"><Select style={{width:180}} options={[{value:'certificate',label:provider==='alipay'?'RSA2证书模式':'平台证书验签'},{value:'public_key',label:provider==='alipay'?'RSA2公钥模式':'微信支付公钥验签'}]}/></Form.Item>
@@ -61,6 +65,8 @@ export default function PlatformPayments(){
    {settings?.notify_url && <Descriptions column={1} style={{marginTop:12}}><Descriptions.Item label="支付通知地址"><Typography.Text copyable>{settings.notify_url}</Typography.Text></Descriptions.Item><Descriptions.Item label="连接校验">{settings.connection_test?.message || '尚未验证官方网关；本地证书校验不代表已完成真实付款'} {settings.connection_test?.at} {settings.connection_test?.diagnostic_id&&` · 核验编号 ${settings.connection_test.diagnostic_id} · ${settings.connection_test.elapsed_ms} 毫秒`}</Descriptions.Item><Descriptions.Item label="真实付款验收">需部署公网通知端点后，由本人完成实际支付并核对订单和权益；本页连接校验不会付款。</Descriptions.Item></Descriptions>}
    <Alert type="warning" showIcon message="安全保存与恢复" description="密钥加密存储并依赖服务器AUTH_SECRET；不回显、不写操作日志。保留AUTH_SECRET的安全备份。证书过期或轮换、换环境/收款主体后重新校验；旧订单绑定原配置版本，不能转给新商户。"/>
   </Card>}
-  {provider==='alipay'&&<><AlipayMerchantApplication paymentConfig={settings}/><AlipayInvoiceSettings/><AlipayMessageSettings/></>}
+  {provider==='alipay'&&section==='merchant'&&<AlipayMerchantApplication paymentConfig={settings}/>}
+  {provider==='alipay'&&section==='invoice'&&<AlipayInvoiceSettings/>}
+  {provider==='alipay'&&section==='messages'&&<AlipayMessageSettings/>}
  </Space>
 }
