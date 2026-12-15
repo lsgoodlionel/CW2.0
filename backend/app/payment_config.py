@@ -84,7 +84,7 @@ def validate(config,material):
                         # 真实应用证书CN可为收款PID而非AppID；绑定关系由网关登记及连接校验确认。
                         merchant_candidate=next((v for v in cn if re.fullmatch(r'2088\d{12}',v)),'')
                         if not merchant_candidate and any(re.fullmatch(r'20\d{14}',v) for v in cn):check('应用证书AppID信息',config.app_id in cn)
-                        check('应用证书与AppID平台登记关系',False,'证书CN不必是AppID；保存后使用官方网关连接校验确认登记关系',required=False)
+                        check('应用证书与AppID平台登记关系',False,'证书CN不必是AppID；请在开放平台核对登记关系，公开证书查询不能证明AppID登记',required=False)
                         if merchant_candidate:check('证书PID与配置收款方一致',merchant_candidate==config.merchant_id)
                         try:check('私钥与应用证书配对',bool(key and key.public_key().public_numbers()==leaf.public_key().public_numbers()))
                         except Exception:check('私钥与应用证书配对',False)

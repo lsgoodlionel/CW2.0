@@ -1,4 +1,6 @@
 import json
+import base64
+from urllib.parse import parse_qs
 import pytest
 from app import alipay_merchant as merchant, payment_crypto as crypto
 from app.alipay_material_upload import identify
@@ -79,15 +81,18 @@ def test_intermediate_and_rotated_signers(keys):
 
 
 @pytest.mark.parametrize('accepted',[True,False])
-def test_saved_probe(system, monkeypatch, accepted):
+def test_saved_probe(system, keys, monkeypatch, accepted):
     db,tenant,other,user,platform,client,calls,switches=system
     revision = merchant.application(db).revision
-    def probe(identity, material, method, biz):
-        assert method == 'alipay.open.app.alipaycert.download'
-        assert biz == {'alipay_cert_sn': identity.validation['serials']['alipay_cert']}
-        calls.append(method)
-        return {'code': '10000' if accepted else '40004', 'alipay_cert_content':'synthetic-private-response'}
-    monkeypatch.setattr(merchant.gateway, 'alipay_call', probe)
+    def probe(method, url, body, headers):
+        params = {k:v[0] for k,v in parse_qs(body.decode()).items()}
+        assert params['method'] == 'alipay.open.app.alipaycert.download'
+        assert 'encrypt_type' not in params
+        calls.append(params['method'])
+        value = {'code': '10000' if accepted else '40004',
+                 'alipay_cert_content':base64.b64encode(keys['material']['alipay_cert'].encode()).decode()}
+        return json.dumps({'alipay_open_app_alipaycert_download_response':value}), {'Content-Type':'text/html'}
+    monkeypatch.setattr(merchant.gateway, 'transport', probe)
     path = '/api/platform/alipay-merchant-application/verify'
     assert client.post(path, params={'revision':revision},headers=authorization(user,tenant)).status_code == 403
     assert client.post(path, params={'revision':'stale'},headers=authorization(platform)).status_code == 409

@@ -68,7 +68,7 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
     <List size="small" header="服务器材料状态" dataSource={materials} renderItem={key=><List.Item>{fields[key]} <Tag color={saved?.app_id===appId&&!saved?.reference&&saved?.material_status?.[key]?'green':'default'}>{saved?.app_id===appId&&!saved?.reference&&saved?.material_status?.[key]?'已加密保存':'待上传'}</Tag></List.Item>}/>
    </>}
    {saved?.callback_url&&<p>在支付宝配置授权回跳地址 <Typography.Text copyable>{saved.callback_url}</Typography.Text></p>}
-   {saved?.message_gateway_url&&<p>第三方应用专用 HTTP 应用网关 <Typography.Text copyable>{saved.message_gateway_url}</Typography.Text><br/><Typography.Text type="secondary">仅接收本应用的授权取消通知，按商家应用与当前令牌核验后暂停查询；请订阅 alipay.open.auth.appauth.cancelled。不要改动原收款应用的网关。</Typography.Text></p>}
+   {saved?.message_gateway_url&&<p>第三方应用专用 HTTP 应用网关 <Typography.Text copyable>{saved.message_gateway_url}</Typography.Text><br/><Typography.Text type="secondary">支持同AppID已验签的开发设置网关握手；业务通知仅接收 alipay.open.auth.appauth.cancelled，按商家应用与当前令牌核验后暂停查询。网关握手不代替本人授权或账单权限。不要改动原收款应用的网关。</Typography.Text></p>}
    {saved?.validation&&!dirty&&<List size="small" header="已保存配置的离线校验（不等于商家已授权）" dataSource={saved.validation.checks} renderItem={(v:any)=><List.Item><Space><Tag color={v.ok?'green':v.required===false?'orange':'error'}>{v.ok?'通过':v.required===false?'待在线确认':'待补齐'}</Tag>{v.label} {v.message}</Space></List.Item>}/>}
    {!dirty&&Object.entries(saved?.validation?.certificates||{}).map(([kind,entries])=><List key={kind} size="small" header={fields[kind]} dataSource={entries as any[]} renderItem={(c:any)=><List.Item>{c.valid_now?'有效期内':'已过期或尚未生效'} · 到期 {c.expires_at} · 序号末八位 {c.serial.slice(-8)} · SHA-256 前十六位 {c.fingerprint.slice(0,16)}</List.Item>}/>)}
    {dirty&&<Alert type="info" message="配置有改动，请先保存并重新验证"/>}
@@ -79,8 +79,9 @@ export default function AlipayMerchantApplication({paymentConfig}:{paymentConfig
     try{const r=await http.post(endpoint+'/verify',null,{params:{revision:saved.revision}});setProbe(r.data)}
     catch(e:any){setError(e?.response?.data?.detail||'验证请求失败，请刷新后重试')}
     finally{setBusy(false)}
-   }}>只读官方网关验证（不付款）</Button>
-   {probe&&<Alert type={probe.accepted?'success':'warning'} message={probe.message} description={probe.scope+' 耗时 '+probe.elapsed_ms+' 毫秒 · 诊断编号 '+probe.diagnostic_id}/>}
+   }}>只读官方网关证书查询（不付款）</Button>
+   {probe&&<><Alert type={probe.certificate_trusted?'info':'warning'} message={probe.message} description={probe.scope+' 耗时 '+probe.elapsed_ms+' 毫秒 · 诊断编号 '+probe.diagnostic_id}/>
+    <List size="small" header="本次查询分阶段结果（不代替商家授权）" dataSource={probe.checks||[]} renderItem={(c:any)=><List.Item><Space><Tag color={c.ok===true?'green':c.ok===false?'error':'orange'}>{c.ok===true?'通过':c.ok===false?'未通过':'不作为通过依据'}</Tag>{c.label}</Space></List.Item>}/></>}
   </Form>
  </Card>
 }

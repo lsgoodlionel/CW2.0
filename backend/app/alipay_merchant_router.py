@@ -29,6 +29,11 @@ async def merchant_messages(request: Request, db: Session = Depends(get_db)):
         raw = await bounded_body(request, 65536)
     except HTTPException:
         return PlainTextResponse('fail', status_code=400, headers=HEADERS)
+    from .alipay_gateway_check import reply
+    handled, xml = reply(db, raw)
+    if handled:
+        return Response(xml or 'fail', status_code=200 if xml else 400,
+                        media_type='application/xml' if xml else 'text/plain', headers=HEADERS)
     ok = notifications.receive(db, raw)
     return PlainTextResponse('success' if ok else 'fail', status_code=200 if ok else 400, headers=HEADERS)
 
@@ -88,24 +93,10 @@ def verify_saved(revision: str, db: Session = Depends(get_db), _=Depends(require
     if not app or app.revision != revision:
         raise HTTPException(409, '配置版本已变化，请刷新并重新校验')
     identity, material = merchant.app_credentials(db, app)
-    accepted = False
-    if not identity.validation['ready']:
-        message = '离线校验未通过，请补齐材料后保存并重试'
-    elif identity.signing_mode != 'certificate':
-        message = '当前为裸公钥模式，证书查询不适用；请在开放平台核对应用登记'
-    else:
-        serial = identity.validation['serials']['alipay_cert']
-        try:
-            reply = merchant.gateway.alipay_call(identity, material, 'alipay.open.app.alipaycert.download',
-                                                {'alipay_cert_sn': serial})
-            accepted = reply.get('code') == '10000' and bool(reply.get('alipay_cert_content'))
-            message = ('网关已接受本版本签名的证书查询，返回证书且响应验签通过' if accepted else
-                       '响应验签通过，但证书查询未成功；请核对开放平台的应用登记、证书和接口配置')
-        except merchant.gateway.PaymentError:
-            message = '未取得可验签的网关响应，请检查网络、证书链、应用登记及加密设置'
-    return JSONResponse(dict(revision=revision, accepted=accepted, message=message,
-                             diagnostic_id=secrets.token_hex(6), elapsed_ms=round((monotonic()-started)*1000),
-                             scope='本次只校验平台应用。上线状态和产品签约请在开放平台核对；商家授权及账单权限须本人扫码后按授权接口清单核验，账单可用性须另行只读查询。'),
+    from .alipay_certificate_probe import probe
+    result = probe(identity, material)
+    return JSONResponse(dict(**result, revision=revision,
+                             diagnostic_id=secrets.token_hex(6), elapsed_ms=round((monotonic()-started)*1000)),
                         headers=HEADERS)
 
 
