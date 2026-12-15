@@ -34,7 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 43
+EXPORT_VERSION = 44
+# 44：订阅分月草稿引用重映射与复核清除；旧程序不能解释月度收入过账保护。
 # 43：官方支付交易原件/可靠补件任务与非银行交易附件；恢复暂停补件、不重复导入资金。
 # 42：平台运营主体、订阅退款与发票台账；恢复不自动发起金融及开票操作。
 # 41：交易引用统一财务模板（稳定名称/目录编码），保留暂记草稿核验边界；旧程序不能安全解释该政策。

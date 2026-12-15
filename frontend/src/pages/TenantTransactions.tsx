@@ -5,6 +5,7 @@ import dayjs from 'dayjs'
 import {http} from '../api'
 import {localTime} from '../time'
 import TransactionDocuments,{TransactionOrderChain} from '../components/TransactionDocuments'
+import SubscriptionRevenue from '../components/SubscriptionRevenue'
 import TransactionReviewButton from '../components/TransactionReviewButton'
 import AlipayMerchantAuthorization from './AlipayMerchantAuthorization'
 
@@ -171,6 +172,7 @@ export function TransactionFeed(){
    <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
    <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始接口响应 / 导入账单（企业管理员）</Button>
    {detail.proposal.platform_context&&<Descriptions column={1} title="平台原订单补充依据（不替代官方资金账单）"><Descriptions.Item label="交易企业">{detail.proposal.platform_context.buyer_name} · {detail.proposal.platform_context.name_basis}</Descriptions.Item><Descriptions.Item label="订阅及订单">{detail.proposal.platform_context.plan_name} · {detail.proposal.platform_context.platform_order_no} · {detail.proposal.platform_context.alipay_trade_no}</Descriptions.Item><Descriptions.Item label="退款请求">{detail.proposal.platform_context.refund_request_no||'无'}</Descriptions.Item></Descriptions>}
+   {detail.proposal.platform_context?.kind==='payment'&&<SubscriptionRevenue transactionId={detail.id}/>}
    <TransactionDocuments transactionId={detail.id}/>
    <TransactionOrderChain rows={detail.order_chain||[]} onOpen={id=>navigate('/vouchers/'+id)}/>
    {detail.proposal.rule_name&&<Alert type="info" message={'引用财务规则：'+detail.proposal.rule_name+' · '+detail.proposal.rule_version} action={<Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看模板与依据</Button>}/>}

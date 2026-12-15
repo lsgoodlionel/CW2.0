@@ -59,6 +59,8 @@ def tick():
                 from .transaction_models import TransactionDocument
                 pending=db.scalar(select(TransactionDocument.id).where(TransactionDocument.connection_id==number,TransactionDocument.state.in_(['queued','awaiting']),((TransactionDocument.next_attempt_at.is_(None))|(TransactionDocument.next_attempt_at<=svc.now()))).order_by(TransactionDocument.created_at).limit(1))
                 if pending:documents.fetch(db,pending)
+                from .transaction_subscription import scan as scan_subscription
+                scan_subscription(db,conn)
                 cst=svc.now()+timedelta(hours=8)
                 if conn.auto_sync and (cst.hour,cst.minute)>=(9,30):
                     day=(cst-timedelta(days=1)).date().isoformat()

@@ -82,6 +82,8 @@ def references_for_preset(standard: str, signal: str, lines: list[dict] | None =
             {"document_id": "rd_finance", "page": 1, "label": "研发项目归集"},
             {"document_id": "rd_guide", "page": 31, "label": "研发费用资本化及摊销"},
         ])
+    if signal=='支付宝订阅分月收入':
+        result.append(dict(document_id='small_standard' if standard=='small' else 'enterprise_revenue',page=21 if standard=='small' else 6,label='第六十二、六十三条：劳务收入及完工进度，持续服务按月结算' if standard=='small' else '第十一、十二条：时段履约及按进度确认收入，SaaS时间进度按月汇总'))
     if signal.startswith('支付宝'):
         result.append(dict(document_id='accounting_software',page=5,label='第二十一条：授权、核验与可追溯草稿'))
         if signal in {'支付宝销售','支付宝开票预收','支付宝退款'}:

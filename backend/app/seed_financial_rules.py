@@ -189,6 +189,7 @@ def _alipay_packs():
     def line(side,code,basis,sub=''):
         return dict(side=side,account_code=code,amount_basis=basis,sub_account_name=sub,note='仅支付宝已核企业资金；按实际纳税人身份、履约及原单税额生成待复核草稿')
     for slug,title,signal,role,event,lines,basis in (
+      ('subscription_monthly','软件订阅分月履约收入','支付宝订阅分月收入','seller','service_fulfilled',[line('debit','2203','net'),line('credit','6001','net')],'收入准则第九、十一、十二、四十一条：SaaS持续使用权按服务进度按月确认，收款/开票不等于全部履约；原预收净额按实际服务天数直线分配并按自然月汇总，累计分币取整，已核税额不重复计入收入；未来月份禁止提前过账'),
       ('fee','支付服务费','支付宝手续费','neutral','payment_transaction_confirmed',[line('debit','6603','gross','手续费'),line('credit','1012','gross','支付宝')],'明确手续费支出，费用归属与票据税额另核；不混同银行账户手续费'),
       ('fee_refund','原订单手续费退回','支付宝手续费退回','neutral','payment_transaction_confirmed',[line('debit','1012','gross','支付宝'),line('credit','6603','gross','手续费')],'手续费退回按唯一原扣费及累计限额逆向，不当作销售收入'),
       ('interest','支付账户结息','支付宝利息','neutral','payment_transaction_confirmed',[line('debit','1012','gross','支付宝'),line('credit','6603','gross','利息收入')],'明确支付账户结息收入，不把其他收款当利息'),

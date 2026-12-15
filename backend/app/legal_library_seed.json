@@ -1573,13 +1573,28 @@
       "effective_until": "",
       "locations": [
         {
+          "path": "README.md",
+          "line": 1418,
+          "kind": "history"
+        },
+        {
           "path": "backend/app/statutory_notes.py",
           "line": 29,
           "kind": "runtime"
         },
         {
+          "path": "docs/CW2-MULTI-AGENT-PLAN.md",
+          "line": 721,
+          "kind": "history"
+        },
+        {
           "path": "docs/CW2-UPGRADE-PLAN.md",
           "line": 368,
+          "kind": "history"
+        },
+        {
+          "path": "docs/CW2-UPGRADE-PLAN.md",
+          "line": 1087,
           "kind": "history"
         }
       ],
@@ -10425,7 +10440,7 @@
     },
     {
       "path": "backend/app/financial_references.py",
-      "sha256": "643651d5cbd4932b7e32496ac37d88fc8d45f59becf911bf41ad3c4b9fa90ec6",
+      "sha256": "41be8f952a6a627810ac2cad626e0692c06d2e1ca0795334dde479c96e786f18",
       "symbols": [
         {
           "name": "references",
@@ -10460,7 +10475,7 @@
     },
     {
       "path": "backend/app/financial_rules.py",
-      "sha256": "3514632feb5ec383effb8dfeff183c1b7bb4ec617e46320a1fac80c1e7a5763d",
+      "sha256": "a7680383b60726847071c22d751f6e2bf490fbb7bcedf578854c6c8f02c543f2",
       "symbols": [
         {
           "name": "PresetChart",
@@ -10472,167 +10487,167 @@
         },
         {
           "name": "FinancialRule",
-          "line": 112
+          "line": 113
         },
         {
           "name": "FinancialRulePreset",
-          "line": 130
+          "line": 131
         },
         {
           "name": "FinancialAccountPreset",
-          "line": 148
+          "line": 149
         },
         {
           "name": "FinancialRulePresetOverride",
-          "line": 162
+          "line": 163
         },
         {
           "name": "TemplateLine",
-          "line": 171
+          "line": 172
         },
         {
           "name": "ApprovalIn",
-          "line": 179
+          "line": 180
         },
         {
           "name": "RuleIn",
-          "line": 184
+          "line": 185
         },
         {
           "name": "_tenant",
-          "line": 193
+          "line": 194
         },
         {
           "name": "_admin",
-          "line": 200
+          "line": 201
         },
         {
           "name": "_out",
-          "line": 208
+          "line": 209
         },
         {
           "name": "_validate",
-          "line": 212
+          "line": 213
         },
         {
           "name": "list_rules",
-          "line": 243
+          "line": 244
         },
         {
           "name": "list_presets",
-          "line": 248
+          "line": 249
         },
         {
           "name": "list_references",
-          "line": 259
+          "line": 260
         },
         {
           "name": "legal_library",
-          "line": 265
+          "line": 266
         },
         {
           "name": "export_legal_library",
-          "line": 271
+          "line": 272
         },
         {
           "name": "compare_standard_accounts",
-          "line": 320
+          "line": 321
         },
         {
           "name": "account_pack",
-          "line": 373
+          "line": 374
         },
         {
           "name": "_standard",
-          "line": 381
+          "line": 382
         },
         {
           "name": "_industry",
-          "line": 404
+          "line": 405
         },
         {
           "name": "_detail_plan",
-          "line": 449
+          "line": 450
         },
         {
           "name": "detail_preview",
-          "line": 491
+          "line": 492
         },
         {
           "name": "install_details",
-          "line": 496
+          "line": 497
         },
         {
           "name": "match_system_preset",
-          "line": 507
+          "line": 508
         },
         {
           "name": "system_pack_disabled",
-          "line": 549
+          "line": 550
         },
         {
           "name": "list_rule_packs",
-          "line": 570
+          "line": 571
         },
         {
           "name": "account_rule_coverage",
-          "line": 629
+          "line": 630
         },
         {
           "name": "automation_overview",
-          "line": 671
+          "line": 672
         },
         {
           "name": "PackSwitchIn",
-          "line": 676
+          "line": 677
         },
         {
           "name": "switch_rule_pack",
-          "line": 681
+          "line": 682
         },
         {
           "name": "export_model_feedback",
-          "line": 697
+          "line": 698
         },
         {
           "name": "create_rule",
-          "line": 703
+          "line": 704
         },
         {
           "name": "approve_rule",
-          "line": 719
+          "line": 720
         },
         {
           "name": "retire_rule",
-          "line": 748
+          "line": 749
         },
         {
           "name": "match_approved",
-          "line": 760
+          "line": 761
         },
         {
           "name": "preview_rule",
-          "line": 771
+          "line": 772
         },
         {
           "name": "DocumentPreviewIn",
-          "line": 780
+          "line": 781
         },
         {
           "name": "document_preview",
-          "line": 786
+          "line": 787
         },
         {
           "name": "AccountMigrationIn",
-          "line": 822
+          "line": 823
         },
         {
           "name": "account_migration_preview",
-          "line": 829
+          "line": 830
         },
         {
           "name": "account_migration_apply",
-          "line": 835
+          "line": 836
         }
       ],
       "usage_indices": [
@@ -13544,7 +13559,7 @@
     },
     {
       "path": "backend/app/seed_financial_rules.py",
-      "sha256": "b4abd4630278e56f4133432c21b462e23c1af41f4db562ac7f92fcce91134f5a",
+      "sha256": "d6a5ad69051210787044bf777380bf9ab497aff4f3ee1e90ecd3fd4fe5776705",
       "symbols": [
         {
           "name": "_line",
@@ -13572,7 +13587,7 @@
         },
         {
           "name": "seed_financial_rule_presets",
-          "line": 212
+          "line": 213
         }
       ],
       "usage_indices": [
@@ -14183,7 +14198,7 @@
     },
     {
       "path": "backend/app/transaction_alipay.py",
-      "sha256": "e7baa8c1a173fcd77e72529457646f7f0b9025ac9a62733ff941ee214702449a",
+      "sha256": "4380798d5965599b9f6e3f53c550216cf895afc46c9c465854ef833fe121a4db",
       "symbols": [
         {
           "name": "invoice_fact",
@@ -14195,19 +14210,19 @@
         },
         {
           "name": "amounts",
-          "line": 30
+          "line": 34
         },
         {
           "name": "confirmation_key",
-          "line": 45
+          "line": 49
         },
         {
           "name": "confirmed",
-          "line": 54
+          "line": 58
         },
         {
           "name": "confirm_review",
-          "line": 61
+          "line": 65
         }
       ],
       "usage_indices": [
@@ -14218,7 +14233,7 @@
     },
     {
       "path": "backend/app/transaction_backup.py",
-      "sha256": "9cc451271441af539a59ef26170600a63f6d699ead3aa347f350730d7d4745df",
+      "sha256": "7ad9d0555894006c1b1803d327b32f769ba31fc47253a91db2766891828888ce",
       "symbols": [
         {
           "name": "export",
@@ -14574,7 +14589,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "9e5c8e4d51fc3f5d66ccae58e3e88ff260303488f8d622f3934f5dcf019ba170",
+      "sha256": "14cf77509a76c6e06ec2c179ad75e1903765086379760c339fb1e99190a8f955",
       "symbols": [
         {
           "name": "admin",
@@ -14699,6 +14714,26 @@
         {
           "name": "request_red",
           "line": 280
+        },
+        {
+          "name": "subscription_plan",
+          "line": 290
+        },
+        {
+          "name": "subscription_generate",
+          "line": 298
+        },
+        {
+          "name": "subscription_review",
+          "line": 308
+        },
+        {
+          "name": "SubscriptionTaxIn",
+          "line": 317
+        },
+        {
+          "name": "subscription_tax_confirm",
+          "line": 324
         }
       ],
       "usage_indices": [],
@@ -14706,7 +14741,7 @@
     },
     {
       "path": "backend/app/transaction_rules.py",
-      "sha256": "c4b6a271094dc1542d3bd8d7530409a4d31840e32f0fddfcd2791915dcae8788",
+      "sha256": "e54acdcb7563cff0410b5ee1e96acaaeeea658353e1b98b8ebf98ce8a78daa79",
       "symbols": [
         {
           "name": "evidence",
@@ -14788,7 +14823,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "74b54edbd1075a62b22646ae784ba5962263df86bd60fbbc3adbd6391fbf9574",
+      "sha256": "be2fb9691dbc956565825d8ae775dc4ca22587ac0af66d0862760b0080f6f97a",
       "symbols": [
         {
           "name": "now",
@@ -14836,27 +14871,27 @@
         },
         {
           "name": "row_out",
-          "line": 229
+          "line": 232
         },
         {
           "name": "evidence_blob",
-          "line": 231
-        },
-        {
-          "name": "generate",
           "line": 234
         },
         {
+          "name": "generate",
+          "line": 237
+        },
+        {
           "name": "fingerprint",
-          "line": 278
+          "line": 283
         },
         {
           "name": "review",
-          "line": 311
+          "line": 319
         },
         {
           "name": "ensure_postable",
-          "line": 345
+          "line": 353
         }
       ],
       "usage_indices": [
@@ -14866,8 +14901,72 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/transaction_subscription.py",
+      "sha256": "5a210d54b7900630f63592e23ffc9139ffdc5438460a1bb6740dc55398fb1e8a",
+      "symbols": [
+        {
+          "name": "periods",
+          "line": 21
+        },
+        {
+          "name": "policy",
+          "line": 36
+        },
+        {
+          "name": "ledger_source",
+          "line": 61
+        },
+        {
+          "name": "tax_fact",
+          "line": 95
+        },
+        {
+          "name": "confirm_unbilled",
+          "line": 107
+        },
+        {
+          "name": "plan",
+          "line": 142
+        },
+        {
+          "name": "generate",
+          "line": 235
+        },
+        {
+          "name": "evidence_document",
+          "line": 272
+        },
+        {
+          "name": "checked",
+          "line": 277
+        },
+        {
+          "name": "review",
+          "line": 313
+        },
+        {
+          "name": "ensure_postable",
+          "line": 334
+        },
+        {
+          "name": "on_delete",
+          "line": 343
+        },
+        {
+          "name": "scan",
+          "line": 356
+        },
+        {
+          "name": "protect_source_update",
+          "line": 378
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
       "path": "backend/app/transaction_worker.py",
-      "sha256": "2f380960ad3016246ad7634c5a101547419b96761a09fa0b0ed607bb26edfe4f",
+      "sha256": "182ea1751c2e90ab275aa5ba369317d55566ced0a1cb13149d8c5b36e90877de",
       "symbols": [
         {
           "name": "tick",
@@ -14875,11 +14974,11 @@
         },
         {
           "name": "start",
-          "line": 77
+          "line": 79
         },
         {
           "name": "queue_owned_account",
-          "line": 86
+          "line": 88
         }
       ],
       "usage_indices": [],
@@ -15903,6 +16002,41 @@
           "page": 185,
           "account_code": "2221",
           "label": "2221 应交税费主要账务处理（2006基线，须叠加修订）"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "e_pack_alipay_subscription_monthly",
+      "name": "软件订阅分月履约收入（支付宝）",
+      "standard": "enterprise",
+      "signal": "支付宝订阅分月收入",
+      "role": "seller",
+      "event": "service_fulfilled",
+      "rationale": "收入准则第九、十一、十二、四十一条：SaaS持续使用权按服务进度按月确认，收款/开票不等于全部履约；原预收净额按实际服务天数直线分配并按自然月汇总，累计分币取整，已核税额不重复计入收入；未来月份禁止提前过账",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《企业会计准则》及应用指南；本系统现有科目表并非完整企业准则科目表，建议仅作常见业务草案。",
+      "references": [
+        {
+          "document_id": "enterprise_revenue",
+          "page": 6,
+          "label": "第十一、十二条：时段履约及按进度确认收入，SaaS时间进度按月汇总"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
+        },
+        {
+          "document_id": "law_e66bc70a04bd",
+          "page": 201,
+          "account_code": "6001",
+          "label": "6001 主营业务收入主要账务处理（2006基线，须叠加修订）"
         },
         {
           "document_id": "accounting_software",
@@ -18598,6 +18732,47 @@
           "document_id": "vat_accounting",
           "page": 1,
           "label": "增值税会计处理；以核实票面净额/税额及实际业务为准"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：有授权及校验依据的自动关联与制证；规则可查询、可校验、可追溯"
+        }
+      ],
+      "boundary": "仅为当前系统默认模板入口，不代表企业例外规则已批准、原文逐字规定本分录或足以直接申报。"
+    },
+    {
+      "code": "s_pack_alipay_subscription_monthly",
+      "name": "软件订阅分月履约收入（支付宝）",
+      "standard": "small",
+      "signal": "支付宝订阅分月收入",
+      "role": "seller",
+      "event": "service_fulfilled",
+      "rationale": "收入准则第九、十一、十二、四十一条：SaaS持续使用权按服务进度按月确认，收款/开票不等于全部履约；原预收净额按实际服务天数直线分配并按自然月汇总，累计分币取整，已核税额不重复计入收入；未来月份禁止提前过账",
+      "required_evidence": "本企业完整交易号/商户订单号、原始账务响应及官方账单；销售/税额/退款另核履约、发票和原单余额。",
+      "source_note": "财政部《小企业会计准则》及科目附录、增值税会计处理规定；科目编码仅对应 CW 初始科目表，须按本账套复核。",
+      "references": [
+        {
+          "document_id": "small_appendix",
+          "page": 38,
+          "label": "2203 预收账款主要账务处理",
+          "account_code": "2203"
+        },
+        {
+          "document_id": "small_appendix",
+          "page": 58,
+          "label": "5001 主营业务收入主要账务处理",
+          "account_code": "5001"
+        },
+        {
+          "document_id": "small_standard",
+          "page": 21,
+          "label": "第六十二、六十三条：劳务收入及完工进度，持续服务按月结算"
+        },
+        {
+          "document_id": "accounting_software",
+          "page": 5,
+          "label": "第二十一条：授权、核验与可追溯草稿"
         },
         {
           "document_id": "accounting_software",

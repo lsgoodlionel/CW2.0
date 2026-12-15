@@ -341,6 +341,8 @@ def update_voucher(
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    from ..transaction_subscription import protect_source_update
+    protect_source_update(db,voucher,payload)
     _validate_accounts(db, payload)
     _validate_customer(db, payload.customer_id)
     if payload.status == "posted":
@@ -433,6 +435,8 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
             document.status = "assigned" if document.expense_claim_id else "needs_review"
             document.extracted_fields = {k:v for k,v in document.extracted_fields.items()
                 if k not in ("_settlement_operations", "_settlement_plan", "_intake_write_off")}
+    from ..transaction_subscription import on_delete as subscription_delete
+    subscription_delete(db,voucher)
     db.delete(voucher)
     db.commit()
 

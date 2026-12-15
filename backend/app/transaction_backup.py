@@ -91,8 +91,27 @@ def restore(db,value,scope,tenant_refs,accounts,vouchers):
                     adjustment=vouchers.get(old_adjustment)
                     if not adjustment or adjustment.tenant_id!=row['tenant_id']:raise ValueError('发票调整凭证引用不属于同企业')
                     verification['adjustment_voucher_id']=adjustment.id
+                if row['kind']=='subscription_revenue':
+                    cancelled=row['state']=='cancelled'
+                    monthly=vouchers.get(verification.get('voucher_id'));parent=vouchers.get(verification.get('source_voucher_id'))
+                    source_transaction=refs['transactions'].get(verification.get('source_transaction_id'))
+                    if ((not monthly and not cancelled) or not parent or not source_transaction or
+                        (monthly and monthly.tenant_id!=row['tenant_id']) or parent.tenant_id!=row['tenant_id'] or
+                        source_transaction.connection_id!=row['connection_id'] or source_transaction.voucher_id!=parent.id):
+                        raise ValueError('订阅分月来源或凭证不属于同企业同连接')
+                    verification.update(voucher_id=monthly.id if monthly else None,source_voucher_id=parent.id,source_transaction_id=source_transaction.id,
+                        reviewed_stamp='',reviewer_id=None,reviewed_at=None)
+                    row.update(business_ref=str(monthly.id) if monthly else '',request_key=source_transaction.id+':'+row['period'],state='cancelled' if cancelled else 'paused',
+                        message='恢复后分月依据保留归档原文，须重新授权、核服务期与来源并按期复核')
+                if row['kind']=='subscription_tax':
+                    parent=vouchers.get(verification.get('source_voucher_id'));source_transaction=refs['transactions'].get(verification.get('source_transaction_id'))
+                    if (not parent or not source_transaction or parent.tenant_id!=row['tenant_id'] or source_transaction.connection_id!=row['connection_id'] or source_transaction.voucher_id!=parent.id):
+                        raise ValueError('未开票税务依据引用不属于同企业同连接')
+                    verification.update(source_voucher_id=parent.id,source_transaction_id=source_transaction.id,entry_stamp='',actor_id=None)
+                    row.update(request_key=source_transaction.id,state='paused',message='恢复后未开票税务依据须财务重新核定')
+                if row['kind']=='subscription_scan':verification={}
                 row['verification']=verification
-                if row['state']!='ready' or row['kind']=='business_context':row.update(state='paused',next_attempt_at=None,message='恢复后凭据补件暂停，请核原连接后显式续办')
+                if row['state'] not in {'ready','cancelled'} or row['kind']=='business_context':row.update(state='paused',next_attempt_at=None,message='恢复后凭据补件暂停，请核原连接后显式续办')
             if key=='transactions':
                 statement=refs['statements'].get(row['statement_id'])
                 if not statement or statement.tenant_id!=row['tenant_id'] or statement.connection_id!=row['connection_id']:raise ValueError('资金明细原账单引用无效')

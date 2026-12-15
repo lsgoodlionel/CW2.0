@@ -25,7 +25,7 @@ def evidence(row,db=None):
     if row.direction == 'in' and kind in INTEREST_TYPES:
         return Evidence('neutral','payment_transaction_confirmed',('支付宝利息',),())
     from .transaction_alipay import classification
-    business=classification(row)
+    business=classification(row,db)
     if business=='advance' and db is not None:
         from .transaction_alipay import invoice_fact
         if invoice_fact(db,row):return Evidence('seller','invoice_only',('支付宝开票预收',),())

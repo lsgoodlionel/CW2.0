@@ -65,7 +65,7 @@ def test_platform_hints_do_not_create_ledger_and_do_not_read_other_company(conne
 
 def test_exact_order_receipt_customer_and_idempotent_draft_supplement(connected,platform_order):
     db,t,u,engine,conn=connected
-    income=models.Account(tenant_id=t.id,code='6001',name='主营业务收入',category='profit',direction='credit');db.add(income);db.flush()
+    income=models.Account(tenant_id=t.id,code='2203',name='预收账款',category='liability',direction='credit');db.add(income);db.flush()
     conn.rules=[{'kind':'交易','direction':'in','enabled':True,'account_id':income.id,'sub_account':'订阅'}];conn.verified_fingerprint=cfg.signature(conn);db.commit()
     row=receipt(connected)
     context=platform.context(db,row)

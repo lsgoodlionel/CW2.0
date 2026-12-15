@@ -93,6 +93,7 @@ from .financial_references import references, account_catalog, industry_account_
 router = APIRouter(prefix="/api/financial-rules", tags=["financial-rules"])
 SIGNALS = {"支付可退押金", "收取可退押金", "员工归还备用金", "采购预付", "办公用品暂估", "审计服务", "财务代理", "公务用车", "业务招待", "银行账户管理费", "银行手续费", "银行利息", "服务器租赁", "车辆租赁", "通讯服务", "车辆燃油", "技术服务", "办公租赁", "软件服务", "办公用品", "物业服务", "办公电费", "办公水费", "差旅服务", "办公维修", "广告推广", "销售运输", "借款利息", "生产材料", "库存商品采购", "股东出资", "短期借款到账", "短期借款归还", "客户回款", "供应商付款", "工资发放", "税费缴纳", "备用金借支", "报销款支付"}
 ALIPAY_CONTEXTS = {
+    "支付宝订阅分月收入": ("seller", "service_fulfilled"),
     "支付宝手续费": ("neutral", "payment_transaction_confirmed"),
     "支付宝手续费退回": ("neutral", "payment_transaction_confirmed"),
     "支付宝利息": ("neutral", "payment_transaction_confirmed"),
@@ -383,7 +384,7 @@ def _standard(company: models.CompanyInfo | None) -> str | None:
         company.accounting_standard if company else "")
 
 
-PACK_VERSION = "2026.12.10-alipay-2"
+PACK_VERSION = "2026.12.15-saas-monthly-1"
 INDUSTRIES = {
     "technology": ("科技信息", ("软件", "信息技术", "科技", "互联网")),
     "manufacturing": ("制造", ("制造", "工业")),

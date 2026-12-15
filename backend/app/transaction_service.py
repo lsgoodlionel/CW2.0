@@ -188,7 +188,7 @@ def proposal(db,row):
     from .transaction_scenarios import scenario,refund_proposal
     predicted=scenario(row)
     from .transaction_alipay import classification
-    business=classification(row)
+    business=classification(row,db)
     if business:predicted=dict(key=business,name='支付宝订阅预收' if business=='advance' else '支付宝销售收款（履约/税务待复核）',require='服务期间、是否本期履约、适用税率及发票/未开票处理',basis='统一支付宝规则自动预填，确认事实后复核，不按到账直接过账')
     from .transaction_refunds import proposal as detailed_refund
     detailed=detailed_refund(db,row,conn)
@@ -210,7 +210,7 @@ def proposal(db,row):
     if len(rules)==1 and not other:issues.append('规则对应科目缺失、停用或不属于本企业')
     if funds and other and funds.id==other.id:issues.append('资金科目与对方科目不能相同')
     related=associations(db,row)
-    if classification(row) is not None and any(v['voucher_id'] for v in related):issues.append('存在相同交易/订单号的已制证原件；请先核对已有凭证，避免重复记账')
+    if classification(row,db) is not None and any(v['voucher_id'] for v in related):issues.append('存在相同交易/订单号的已制证原件；请先核对已有凭证，避免重复记账')
     entries=[]
     if not issues:
         if rules:
@@ -219,6 +219,9 @@ def proposal(db,row):
             for a,sub,debit in [(funds,conn.settings_json.get('funds_sub_account',''),row.direction=='in'),(other,r.get('sub_account',''),row.direction!='in')]:
                 entries.append(dict(account_id=a.id,account_name=a.name,account_code=a.code,sub_account=sub,summary=summary,debit=n if debit else '0.00',credit='0.00' if debit else n))
         else:entries=resolved['entries']
+    if business=='advance' and any((a:=account(db,e['account_id'])) and a.category=='profit' and Decimal(e['credit'])>0 for e in entries):
+        issues.append('SaaS订阅收款须先记预收/合同负债，不能按收款当天确认收入；请调整该企业例外模板')
+        entries=[]
     if platform_context:
         for entry in entries:entry['summary']=transaction_platform.summary(platform_context)
     return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,platform_context=platform_context,
@@ -269,7 +272,9 @@ def generate(db,ids):
         original=tenant_get(db,TransactionStatement,row.statement_id)
         documents.queue_bill(db,conn,row.occurred_at[:10],original.run_id)
         for doc in documents.available(db,row):documents.attach(db,doc,row)
-        results.append(dict(id=row.id,status='draft',voucher_id=voucher.id))
+        from . import transaction_subscription
+        monthly=transaction_subscription.generate(db,row)
+        results.append(dict(id=row.id,status='draft',voucher_id=voucher.id,subscription=monthly))
         db.flush()
     from .transaction_links import link_orders
     link_orders(db,rows)
@@ -284,6 +289,9 @@ def fingerprint(db,voucher,payload=None):
         if row.issues:raise HTTPException(409,'交易来源存在冲突或待核事项，不能直接过账')
         statement=tenant_get(db,TransactionStatement,row.statement_id)
         if not statement or digest(statement.content)!=statement.sha256:raise HTTPException(409,'原始资金账单缺失或哈希变化，请恢复后核对')
+        from .transaction_alipay import classification
+        if classification(row,db)=='advance' and any((a:=account(db,e.account_id)) and a.category=='profit' and Decimal(e.credit)>0 for e in source.entries):
+            raise HTTPException(409,'订阅收款凭证不能直接确认收入，请先按预收/合同负债记录并按服务期分月结转')
         conn=cfg.checked(db,row.connection_id)
         if conn.company_fingerprint!=cfg.company_stamp(cfg.company(db)):raise HTTPException(409,'企业身份变化，请重新核原始交易归属')
         funds_id=conn.settings_json.get('funds_account_id')
@@ -343,6 +351,8 @@ def review(db,row,actor_id,confirmed_business=False):
     db.commit()
 
 def ensure_postable(db,voucher,payload=None):
+    from .transaction_subscription import ensure_postable as subscription_guard
+    subscription_guard(db,voucher,payload)
     rows=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==voucher.tenant_id,ExternalTransaction.voucher_id==voucher.id)))
     if not rows:return
     if any(not r.voucher_fingerprint for r in rows):raise HTTPException(409,'交易接口草稿须先在交易核对页复核原账单与分录')

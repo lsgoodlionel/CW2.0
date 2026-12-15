@@ -284,3 +284,48 @@ def request_red(number: str, payload: RedInvoiceRequest, db: Session = Depends(g
     if not row:
         raise HTTPException(404, '资金记录不存在')
     return public(queue_red(db, row, payload.outer_apply_id, user.username))
+
+
+@router.get('/api/transaction-feed/{number}/subscription')
+def subscription_plan(number:str,db:Session=Depends(get_db),_=Depends(finance)):
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    from .transaction_subscription import plan
+    return plan(db,row)
+
+
+@router.post('/api/transaction-feed/{number}/subscription')
+def subscription_generate(number:str,db:Session=Depends(get_db),user=Depends(writer)):
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    svc.lock(db);db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
+    from .transaction_subscription import generate
+    result=generate(db,row);db.commit();return result
+
+
+@router.post('/api/transaction-feed/subscription-vouchers/{voucher_id}/review')
+def subscription_review(voucher_id:int,db:Session=Depends(get_db),user=Depends(writer)):
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    svc.lock(db);db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
+    from .transaction_subscription import review
+    return review(db,voucher,user.id)
+
+
+class SubscriptionTaxIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    basis:str=Field(min_length=10,max_length=1000)
+    confirmed:bool
+
+
+@router.post('/api/transaction-feed/{number}/subscription/tax')
+def subscription_tax_confirm(number:str,payload:SubscriptionTaxIn,db:Session=Depends(get_db),user=Depends(writer)):
+    if not payload.confirmed:raise HTTPException(422,'请先核原预收净额/税额及未开票适用税务依据，不把未开票当免税')
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    svc.lock(db);db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
+    from .transaction_subscription import confirm_unbilled
+    return confirm_unbilled(db,row,user.id,payload.basis.strip())
