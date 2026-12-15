@@ -1,5 +1,6 @@
 """平台维护第三方应用，企业管理员在原浏览器完成扫码和归属确认。"""
 import secrets
+import logging
 from time import monotonic
 from datetime import datetime
 from typing import Literal
@@ -20,6 +21,7 @@ router = APIRouter(tags=['alipay-merchant-authorization'])
 PLATFORM = '/api/platform/alipay-merchant-application'
 TENANT = '/api/company/transaction-connections/alipay/authorization'
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
+CALLBACK_LOG = logging.getLogger('uvicorn.error')
 
 
 @router.post(notifications.PATH, include_in_schema=False)
@@ -150,12 +152,19 @@ def start(db: Session = Depends(get_db), actor=Depends(admin)):
 
 @router.get(merchant.CALLBACK, include_in_schema=False)
 def callback(request: Request, db: Session = Depends(get_db)):
+    diagnostic = secrets.token_hex(6)
+    outcome = 'invalid_parameters'
     fields = {key: request.query_params.getlist(key) for key in ('app_auth_code', 'app_id', 'state')}
     if all(len(values) <= 1 and all(value.isascii() for value in values) for values in fields.values()):
-        merchant.capture(db, request.cookies.get(merchant.COOKIE),
+        outcome = merchant.capture_result(db, request.cookies.get(merchant.COOKIE),
                          request.query_params.get('app_auth_code'), request.query_params.get('app_id'),
                          request.query_params.get('state'))
-    return RedirectResponse(merchant.TENANT_PATH + '?alipay_authorization=return', status_code=303, headers=HEADERS)
+    # 只记录固定阶段及存在性，不记录 URL、cookie、state、授权码、令牌或上游正文。
+    CALLBACK_LOG.info('alipay_callback diagnostic=%s outcome=%s browser_present=%s code_present=%s state_present=%s app_present=%s',
+                      diagnostic, outcome, bool(request.cookies.get(merchant.COOKIE)),
+                      bool(fields['app_auth_code']), bool(fields['state']), bool(fields['app_id']))
+    query = urlencode(dict(alipay_authorization='return', alipay_result=outcome, alipay_diagnostic=diagnostic))
+    return RedirectResponse(merchant.TENANT_PATH + '?' + query, status_code=303, headers=HEADERS)
 
 
 @router.post(TENANT + '/confirm', response_model=MerchantAuthorizationOut)

@@ -31,6 +31,7 @@ NOT_AUTHORIZED = {'isv.invalid-app-auth-token', 'aop.invalid-app-auth-token',
 PID = re.compile(r'2088[0-9]{12}')
 APP_ID = re.compile(r'[0-9]{16,32}')
 OPAQUE = re.compile(r'[A-Za-z0-9_.~-]{16,256}')
+LONG_LIVED = datetime(9999, 12, 31)  # 官方 expires_in 已作废；每次代调用仍查询授权状态。
 
 
 class GrantRejected(gateway.PaymentError):
@@ -186,32 +187,50 @@ def attempt_by_cookie(db, cookie, *, locked=False):
     return db.scalar(query)
 
 
+def authorization_call(identity, material, method, payload):
+    if method not in {EXCHANGE, INSPECT}:
+        raise ValueError('Not an authorization endpoint')
+    # 官方这两个 Request.needEncrypt=false；仅授权请求采用该接口默认，业务配置不变。
+    request_identity = SimpleNamespace(**{**vars(identity), 'encryption_mode': 'none'})
+    return gateway.alipay_call(request_identity, material, method, payload)
+
+
 def exchange(identity, material, *, code=None, refresh=None):
     payload = {'grant_type': 'authorization_code', 'code': code} if code else {
         'grant_type': 'refresh_token', 'refresh_token': refresh,
     }
-    result = gateway.alipay_call(identity, material, EXCHANGE, payload)
+    result = authorization_call(identity, material, EXCHANGE, payload)
     if result.get('code') != '10000':
         raise GrantRejected('reauthorize', '支付宝未签发有效授权，请核对服务商应用权限后重新扫码')
-    tokens = {key: result.get(key) for key in ('app_auth_token', 'app_refresh_token')}
+    if 'tokens' in result:
+        batch = result['tokens']
+        if not isinstance(batch, list) or len(batch) != 1 or not isinstance(batch[0], dict):
+            raise GrantRejected('reauthorize', '授权返回多个或无明确应用，请选择单个本企业应用重新授权')
+        if any(result.get(key) not in (None, '') for key in ('app_auth_token', 'app_refresh_token', 'user_id', 'auth_app_id')):
+            raise GrantRejected('reauthorize', '授权响应同时包含冲突的单应用与批量结果，已停止接入')
+        result = batch[0]
+    tokens = {'app_auth_token': result.get('app_auth_token'),
+              'app_refresh_token': '' if result.get('app_refresh_token') is None else result['app_refresh_token']}
     merchant = result.get('user_id', '')
     merchant_app = result.get('auth_app_id', '')
     try:
-        if not all(isinstance(value, str) and OPAQUE.fullmatch(value) for value in tokens.values()):
+        if (not isinstance(tokens['app_auth_token'], str) or not OPAQUE.fullmatch(tokens['app_auth_token'])
+                or not isinstance(tokens['app_refresh_token'], str)
+                or (tokens['app_refresh_token'] and not OPAQUE.fullmatch(tokens['app_refresh_token']))):
             raise ValueError()
         if not PID.fullmatch(merchant) or not APP_ID.fullmatch(merchant_app):
             raise ValueError()
-        lifetimes = [str(result[key]) for key in ('expires_in', 're_expires_in')]
-        if any(not re.fullmatch(r'[0-9]{1,10}', value) or int(value) < 1 for value in lifetimes):
+        refresh_lifetime = str(0 if result.get('re_expires_in') is None else result['re_expires_in'])
+        if not re.fullmatch(r'[0-9]{1,10}', refresh_lifetime):
             raise ValueError()
     except (ValueError, KeyError, TypeError):
         raise GrantRejected('reauthorize', '支付宝授权响应缺少可核验的商户身份或令牌有效期') from None
     return dict(tokens=tokens, merchant_id=merchant, merchant_app_id=merchant_app,
-                expires=int(lifetimes[0]), refresh_expires=int(lifetimes[1]))
+                expires=None, refresh_expires=int(refresh_lifetime))
 
 
 def inspect_grant(identity, material, result):
-    response = gateway.alipay_call(identity, material, INSPECT, {'app_auth_token': result['tokens']['app_auth_token']})
+    response = authorization_call(identity, material, INSPECT, {'app_auth_token': result['tokens']['app_auth_token']})
     if response.get('sub_code') in NOT_AUTHORIZED or response.get('status') == 'invalid':
         raise GrantRejected('revoked', '支付宝授权已撤销或失效，请在商家平台核对后重新扫码')
     if response.get('code') != '10000' or response.get('status') != 'valid':
@@ -225,25 +244,33 @@ def inspect_grant(identity, material, result):
         raise GrantRejected('reauthorize', '该授权未覆盖支付宝资金账单下载，请核对第三方应用产品签约与商家授权范围')
 
 
-def capture(db, cookie, code, app_id, state):
-    if not cookie or not OPAQUE.fullmatch(cookie) or (state is not None and not secrets.compare_digest(cookie, state)):
-        return False
+def capture_result(db, cookie, code, app_id, state):
+    if not cookie or not OPAQUE.fullmatch(cookie):
+        return 'browser_missing'
+    if state is not None and not secrets.compare_digest(cookie, state):
+        return 'state_mismatch'
     if not code or not OPAQUE.fullmatch(code):
-        return False
+        return 'code_invalid'
     svc.lock(db)
     attempt = attempt_by_cookie(db, cookie, locked=True)
     app = application(db)
-    if not attempt or attempt.status != 'waiting' or attempt.expires_at <= svc.now():
-        return False
-    if not app or not app.enabled or app.revision != attempt.app_revision or app_id != app.settings_json['app_id']:
-        return False
+    if not attempt:
+        return 'attempt_missing'
+    if attempt.expires_at <= svc.now():
+        return 'attempt_expired'
+    if attempt.status != 'waiting':
+        return 'attempt_used'
+    if not app or not app.enabled or app.revision != attempt.app_revision:
+        return 'application_changed'
+    if app_id != app.settings_json['app_id']:
+        return 'application_mismatch'
     attempt.code_digest = hashlib.sha256(code.encode()).hexdigest()
     attempt.status = 'processing'
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        return False
+        return 'code_replayed'
     try:
         identity, material = app_credentials(db, app)
         if not identity.validation['ready']:
@@ -260,7 +287,11 @@ def capture(db, cookie, code, app_id, state):
     db.execute(update(MerchantAttempt).where(MerchantAttempt.id == attempt.id, MerchantAttempt.status == 'processing',
                                             MerchantAttempt.expires_at > svc.now()).values(**changes))
     db.commit()
-    return True
+    return 'pending' if changes['status'] == 'pending' else 'verification_failed'
+
+
+def capture(db, cookie, code, app_id, state):
+    return capture_result(db, cookie, code, app_id, state) in {'pending', 'verification_failed'}
 
 
 def grant_for(db, tenant_id):
@@ -318,7 +349,7 @@ def status(db, actor_id, cookie):
                       products=['支付宝资金账单'] if grant.status == 'active' else [])
         if grant.status == 'active' and (not app or not app.enabled or app.revision != grant.app_revision
                                         or cfg.company_stamp(owner) != grant.company_fingerprint
-                                        or grant.refresh_expires_at <= svc.now()):
+                                        or (grant.access_expires_at <= svc.now() and grant.refresh_expires_at <= svc.now())):
             result.update(status='reauthorize', enabled=False, products=[],
                           message='应用版本、企业身份或授权有效期已变化，请重新扫码')
     elif conn and managed(conn):
@@ -359,6 +390,16 @@ def legacy_owner_matches(conn, owner, pid):
                 and conn.settings_json.get('merchant_id') == pid)
 
 
+def verified_operator_ledger(db, conn, owner, pid):
+    # 仅运营企业自己的已核验历史连接可迁移；不能把运营方钱包引入其他企业。
+    from .billing_aftercare import config
+    operator = config(db, 'operator')
+    return bool(legacy_owner_matches(conn, owner, pid)
+                and owner.name.strip() == str(operator.get('company_name', '')).strip()
+                and owner.tax_number.strip().upper()
+                and owner.tax_number.strip().upper() == str(operator.get('credit_code', '')).strip().upper())
+
+
 def confirm(db, actor_id, cookie, entered_pid):
     from . import subscription
     svc.lock(db)
@@ -375,7 +416,8 @@ def confirm(db, actor_id, cookie, entered_pid):
         raise HTTPException(409, '交易连接在扫码期间已变化，请重新扫码')
     result = scoped_secret(tid, attempt.id, ciphertext=attempt.encrypted_result)
     pid = result['merchant_id']
-    if pid in {app.settings_json['merchant_id'], getattr(payment_config.get_current(db, 'alipay'), 'merchant_id', None)}:
+    if (pid in {app.settings_json['merchant_id'], getattr(payment_config.get_current(db, 'alipay'), 'merchant_id', None)}
+            and not verified_operator_ledger(db, conn, owner, pid)):
         raise HTTPException(409, '平台运营方支付账户不能作为租户商家授权')
     if conn and conn.settings_json.get('merchant_id') and conn.settings_json['merchant_id'] != pid:
         raise HTTPException(409, '授权商户与历史连接不同，请核对后重新扫码，原连接和原件已保留')
@@ -409,7 +451,7 @@ def confirm(db, actor_id, cookie, entered_pid):
     if grant and grant.merchant_id != pid:
         raise HTTPException(409, '无法更换已绑定的商户身份，请保留原连接并联系平台核对')
     issued_at = datetime.fromisoformat(result['issued_at'])
-    if issued_at + timedelta(seconds=result['expires']) <= svc.now():
+    if result['expires'] is not None and issued_at + timedelta(seconds=result['expires']) <= svc.now():
         raise HTTPException(409, '授权窗口已过期，请重新扫码')
     try:
         db.flush()
@@ -446,7 +488,7 @@ def confirm(db, actor_id, cookie, entered_pid):
 def write_tokens(grant, result, issued_at):
     purpose = f'{grant.connection_id}:{grant.app_revision}:{grant.merchant_id}:{grant.merchant_app_id}'
     grant.encrypted_tokens = scoped_secret(grant.tenant_id, purpose, result['tokens'])
-    grant.access_expires_at = issued_at + timedelta(seconds=result['expires'])
+    grant.access_expires_at = LONG_LIVED if result['expires'] is None else issued_at + timedelta(seconds=result['expires'])
     grant.refresh_expires_at = issued_at + timedelta(seconds=result['refresh_expires'])
 
 
@@ -509,12 +551,12 @@ def verified_credentials(db, conn):
         identity, material = app_credentials(db, app)
         if not identity.validation['ready']:
             raise GrantRejected('reauthorize', '平台第三方应用配置不可用，请重新核验')
-        if grant.refresh_expires_at <= svc.now():
-            raise GrantRejected('reauthorize', '支付宝授权续期已过期，请重新扫码')
         purpose = f'{grant.connection_id}:{grant.app_revision}:{grant.merchant_id}:{grant.merchant_app_id}'
         tokens = scoped_secret(grant.tenant_id, purpose, ciphertext=grant.encrypted_tokens)
         result = dict(tokens=tokens, merchant_id=grant.merchant_id, merchant_app_id=grant.merchant_app_id)
         if grant.access_expires_at <= svc.now() + timedelta(minutes=5):
+            if grant.refresh_expires_at <= svc.now():
+                raise GrantRejected('reauthorize', '支付宝授权续期已过期，请重新扫码')
             refreshed = exchange(identity, material, refresh=tokens['app_refresh_token'])
             if (refreshed['merchant_id'], refreshed['merchant_app_id']) != (grant.merchant_id, grant.merchant_app_id):
                 raise GrantRejected('reauthorize', '支付宝续期返回不同商户身份，已停止查询')
