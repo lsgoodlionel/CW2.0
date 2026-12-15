@@ -85,7 +85,7 @@ def test_foreign_or_old_cancel_never_revokes_current_grant(system, keys, changes
     assert db.scalar(select(ProviderMessage)).state == 'ignored'
 
 
-@pytest.mark.parametrize('mode', ['bad-signature', 'wrong-app', 'wrong-biz-app', 'duplicate', 'oversize', 'unknown'])
+@pytest.mark.parametrize('mode', ['bad-signature', 'wrong-app', 'wrong-biz-app', 'duplicate', 'oversize', 'unknown', 'mixed-service', 'mixed-unicode'])
 def test_untrusted_or_invalid_notifications_fail_without_changes(system, keys, mode):
     db, tenant, client = bound(system)
     body = notification(keys)
@@ -95,6 +95,8 @@ def test_untrusted_or_invalid_notifications_fail_without_changes(system, keys, m
     elif mode == 'duplicate': body += '&app_id=' + APP
     elif mode == 'oversize': body = 'x' * 65537
     elif mode == 'unknown': body = notification(keys, envelope={'msg_method': 'alipay.fund.trans.order.changed'})
+    elif mode == 'mixed-service': body = notification(keys, envelope={'service': 'alipay.service.check'})
+    elif mode == 'mixed-unicode': body = notification(keys, changes={'note': '混合报文'}, envelope={'service': 'alipay.service.check'})
     assert send(client, body).status_code == 400
     set_current_tenant(tenant.id)
     db.expire_all()

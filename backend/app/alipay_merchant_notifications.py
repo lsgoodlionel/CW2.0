@@ -24,7 +24,7 @@ def receive(db, raw):
     try:
         pairs = parse_qsl(raw.decode('utf-8'), keep_blank_values=True, max_num_fields=100)
         data = dict(pairs)
-        if len(data) != len(pairs) or data.get('msg_method') != METHOD:
+        if len(data) != len(pairs) or 'service' in data or data.get('msg_method') != METHOD:
             raise ValueError()
         ident = data.get('notify_id', '')
         if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', ident):
