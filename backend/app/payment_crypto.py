@@ -123,3 +123,27 @@ def response_value(raw,name):
         i+=1
     if found is None:raise ValueError('缺少网关响应对象')
     return found
+
+
+def certificate_authority(cert):
+    try:
+        return cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except x509.ExtensionNotFound:
+        return False
+
+
+def alipay_signers(bundle, roots):
+    """只允许有效 RSA 叶证书沿 CA 路径回到单独配置的根。"""
+    anchors = [c for c in roots if certificate_authority(c) and c.subject == c.issuer]
+    intermediates = [c for c in [*roots, *bundle] if certificate_authority(c) and c.subject != c.issuer]
+    signers = []
+    for leaf in bundle:
+        if certificate_authority(leaf) or not chained(leaf, anchors + intermediates):
+            continue
+        try:
+            key = leaf.public_key()
+        except UnsupportedAlgorithm:
+            continue
+        if isinstance(key, rsa.RSAPublicKey) and key.key_size >= 2048:
+            signers.append(leaf)
+    return signers

@@ -70,9 +70,11 @@ def validate(config,material):
             roots=bundles.get('root_cert',[])
             for name in ('app_cert','alipay_cert'):
                 certs=bundles.get(name,[])
+                if name == 'alipay_cert':
+                    certs = crypto.alipay_signers(certs, roots)
                 leaf=certs[0] if certs else None
                 valid=False
-                try:valid=bool(leaf and isinstance(leaf.public_key(),rsa.RSAPublicKey) and crypto.current(leaf) and (name=='app_cert' or crypto.chained(leaf,roots+certs[1:])))
+                try:valid=bool(leaf and isinstance(leaf.public_key(),rsa.RSAPublicKey) and crypto.current(leaf))
                 except Exception:pass
                 check(('应用证书有效期及RSA' if name=='app_cert' else '支付宝证书有效期、RSA及根链'),valid)
                 if leaf:

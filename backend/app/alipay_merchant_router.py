@@ -1,9 +1,11 @@
 """平台维护第三方应用，企业管理员在原浏览器完成扫码和归属确认。"""
+import secrets
+from time import monotonic
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.responses import JSONResponse, RedirectResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -77,6 +79,64 @@ def platform_status(db: Session = Depends(get_db), _=Depends(require_super_admin
 @router.put(PLATFORM)
 def platform_save(payload: ApplicationIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
     return merchant.save_application(db, payload.model_dump(exclude={'secret_material'}), payload.secret_material)
+
+
+@router.post(PLATFORM + '/verify')
+def verify_saved(revision: str, db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    started = monotonic()
+    app = merchant.application(db)
+    if not app or app.revision != revision:
+        raise HTTPException(409, '配置版本已变化，请刷新并重新校验')
+    identity, material = merchant.app_credentials(db, app)
+    accepted = False
+    if not identity.validation['ready']:
+        message = '离线校验未通过，请补齐材料后保存并重试'
+    elif identity.signing_mode != 'certificate':
+        message = '当前为裸公钥模式，证书查询不适用；请在开放平台核对应用登记'
+    else:
+        serial = identity.validation['serials']['alipay_cert']
+        try:
+            reply = merchant.gateway.alipay_call(identity, material, 'alipay.open.app.alipaycert.download',
+                                                {'alipay_cert_sn': serial})
+            accepted = reply.get('code') == '10000' and bool(reply.get('alipay_cert_content'))
+            message = ('网关已接受本版本签名的证书查询，返回证书且响应验签通过' if accepted else
+                       '响应验签通过，但证书查询未成功；请核对开放平台的应用登记、证书和接口配置')
+        except merchant.gateway.PaymentError:
+            message = '未取得可验签的网关响应，请检查网络、证书链、应用登记及加密设置'
+    return JSONResponse(dict(revision=revision, accepted=accepted, message=message,
+                             diagnostic_id=secrets.token_hex(6), elapsed_ms=round((monotonic()-started)*1000),
+                             scope='本次只校验平台应用。上线状态和产品签约请在开放平台核对；商家授权及账单权限须本人扫码后按授权接口清单核验，账单可用性须另行只读查询。'),
+                        headers=HEADERS)
+
+
+@router.post(PLATFORM + '/materials')
+async def upload_materials(configuration: str = Form(...), files: list[UploadFile] = File(...),
+                           db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .alipay_material_upload import identify, LABELS
+    from pydantic import ValidationError
+    try:
+        payload = ApplicationIn.model_validate(merchant.payment_crypto.json_unique(configuration))
+    except (ValueError, ValidationError):
+        raise HTTPException(422, '上传配置格式无效，请刷新后重试') from None
+    if payload.reference or payload.secret_material:
+        raise HTTPException(422, '上传独立材料前请取消引用运营方材料；不能混合文本凭据')
+    if not 1 <= len(files) <= 6:
+        raise HTTPException(422, '一次请选择1至6份材料')
+    selected = []
+    for file in files:
+        raw = await file.read(64001)
+        if len(raw) > 64000:
+            raise HTTPException(413, '每份材料最多64KB')
+        selected.append((file.filename or '', raw))
+    try:
+        updates = identify(selected, payload.app_id, payload.signing_mode)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    values = payload.model_dump(exclude={'secret_material'})
+    values['enabled'] = False  # 上传轮换一律停用；不可顺带开放扫码。
+    saved = merchant.save_application(db, values, updates)
+    return {'configuration': saved, 'detected': [LABELS[k] for k in updates],
+            'message': '材料已识别并加密保存为未开放配置，请核对校验结果后再启用'}
 
 
 @router.get(TENANT, response_model=MerchantAuthorizationOut)

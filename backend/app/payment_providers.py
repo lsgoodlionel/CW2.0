@@ -52,8 +52,7 @@ def alipay_keys(config,material):
     if config.signing_mode=='certificate':
         certs=crypto.certificates(material.get('alipay_cert',''))
         roots=crypto.certificates(material.get('root_cert',''))
-        leaf=certs[0]
-        return [(crypto.cert_sn(leaf),leaf.public_key())] if crypto.chained(leaf,roots+certs[1:]) else []
+        return [(crypto.cert_sn(c), c.public_key()) for c in crypto.alipay_signers(certs, roots)]
     return [('',crypto.public_key(material['alipay_public_key']))]
 
 def alipay_response(config,material,method,raw):

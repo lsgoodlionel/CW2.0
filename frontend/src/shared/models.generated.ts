@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 312 个类型。
+ * 共 313 个类型。
  */
 /* eslint-disable */
 
@@ -138,6 +138,8 @@ export interface ApplicationIn {
   signing_mode?: 'certificate' | 'public_key'
   encryption_mode?: 'AES' | 'none'
   reference?: string | null
+  application_type?: 'unconfirmed' | 'third_party'
+  funds_bill_delegation_confirmed?: boolean
   enabled?: boolean
   secret_material?: Record<string, string>
 }
@@ -2241,6 +2243,10 @@ export interface RetainedChange {
   complete?: boolean
   local_change: number | string
   transaction_rate: number | string
+}
+
+export interface RetireLegacyIn {
+  expected_revision: number
 }
 
 export interface ReversalConfirmation {
