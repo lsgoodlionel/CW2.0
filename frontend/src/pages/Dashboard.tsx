@@ -87,13 +87,20 @@ export default function Dashboard() {
         <Tag color="blue">{lab}</Tag>
       </Space>
 
+      <Card size="small" title="资金汇总" extra={<span style={{fontSize:12}}>截至 {data.period.end}</span>} style={{marginBottom:12}} styles={BODY}>
+        <Row gutter={[16,12]}>
+          <Col xs={24} sm={8}><Statistic title="货币资金合计" value={data.money.total} precision={2} suffix="元" prefix={<WalletOutlined/>} valueStyle={{...VS,color:'#1f6feb'}}/><div style={{fontSize:12,color:'#666'}}>银行资金 + 非银行资金，仅含已过账余额</div></Col>
+          <Col xs={24} sm={8}><Statistic title="银行资金" value={data.money.bank} precision={2} suffix="元" prefix={<BankOutlined/>} valueStyle={VS}/><div style={{fontSize:12,color:'#666'}}>银行存款期末账面余额</div></Col>
+          <Col xs={24} sm={8}><Statistic title="非银行资金" value={data.money.cash+data.money.other} precision={2} suffix="元" prefix={<WalletOutlined/>} valueStyle={VS}/><div style={{fontSize:12,color:'#666'}}>库存现金 {yuan(data.money.cash)} · 其他货币资金 {yuan(data.money.other)}（含支付宝/微信等）</div></Col>
+        </Row>
+      </Card>
+
       {/* 经营成果(本期) + 资产负债(期末) */}
       <Row gutter={[12, 12]}>
-        <Kpi title={`营业收入(${lab})`} value={data.revenue} prefix={<RiseOutlined />} color="#3f8600" />
-        <Kpi title={`总支出(${lab})`} value={data.expense} prefix={<FallOutlined />} color="#cf1322" />
-        <Kpi title="净利润" value={data.net_profit} prefix={<AccountBookOutlined />}
+        <Kpi span={4} title={`营业收入(${lab})`} value={data.revenue} prefix={<RiseOutlined />} color="#3f8600" />
+        <Kpi span={4} title={`总支出(${lab})`} value={data.expense} prefix={<FallOutlined />} color="#cf1322" />
+        <Kpi span={4} title="净利润" value={data.net_profit} prefix={<AccountBookOutlined />}
           color={data.net_profit >= 0 ? '#3f8600' : '#cf1322'} />
-        <Kpi title="货币资金合计" value={data.money.total} prefix={<WalletOutlined />} color="#1f6feb" />
         <Kpi title="资产总额" value={fin.assets} prefix={<GoldOutlined />} />
         <Kpi title="负债总额" value={fin.liabilities} prefix={<PayCircleOutlined />} color="#cf1322" />
         <Kpi title="所有者权益" value={fin.equity} color="#1f6feb" />
@@ -103,13 +110,12 @@ export default function Dashboard() {
 
       {/* 财务比率 + 往来/税费 + 货币构成 */}
       <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
-        <Kpi span={4} title="毛利率" value={fin.gross_margin * 100} suffix="%" precision={1} color="#3f8600" />
-        <Kpi span={4} title="净利率" value={fin.net_margin * 100} suffix="%" precision={1}
+        <Kpi span={3} title="毛利率" value={fin.gross_margin * 100} suffix="%" precision={1} color="#3f8600" />
+        <Kpi span={3} title="净利率" value={fin.net_margin * 100} suffix="%" precision={1}
           color={fin.net_margin >= 0 ? '#3f8600' : '#cf1322'} />
-        <Kpi span={4} title="应收账款" value={data.receivable} prefix={<ArrowUpOutlined />} color="#3f8600" />
-        <Kpi span={4} title="应付账款" value={data.payable} prefix={<ArrowDownOutlined />} color="#cf1322" />
-        <Kpi span={4} title="应交税费" value={data.tax_payable} color="#d48806" />
-        <Kpi span={4} title="银行存款" value={data.money.bank} prefix={<BankOutlined />} />
+        <Kpi span={6} title="应收账款" value={data.receivable} prefix={<ArrowUpOutlined />} color="#3f8600" />
+        <Kpi span={6} title="应付账款" value={data.payable} prefix={<ArrowDownOutlined />} color="#cf1322" />
+        <Kpi span={6} title="应交税费" value={data.tax_payable} color="#d48806" />
       </Row>
 
       {data.tax_audit && (

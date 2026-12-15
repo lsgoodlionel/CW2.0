@@ -183,3 +183,46 @@ def test_small_catalog_and_vat_boundary():
                 compute_vat_small(db, 2025, 3)
     finally:
         set_current_tenant(None)
+
+
+def test_dashboard_funds_reconcile_after_bank_wallet_transfer():
+    """银行转支付宝只改变构成；草稿/未来期/其他租户不污染期末资金。"""
+    install_tenant_isolation()
+    set_current_tenant(1)
+    db = _new_db()
+    try:
+        cash = _account("CUSTOM-CASH", "库存现金", "asset", "debit")
+        bank = _account("CUSTOM-BANK", "银行存款", "asset", "debit")
+        wallet = _account("CUSTOM-WALLET", "其他货币资金", "asset", "debit")
+        capital = _account("CUSTOM-CAPITAL", "实收资本", "equity", "credit")
+        db.add_all([cash, bank, wallet, capital])
+        db.flush()
+        db.add(_voucher("funds-opening", "posted", [
+            _entry(1, cash, "100"), _entry(2, bank, "1000"),
+            _entry(3, wallet, "200"), _entry(4, capital, credit="1300")]))
+        db.add(_voucher("bank-to-alipay", "posted", [
+            _entry(1, wallet, "250"), _entry(2, bank, credit="250")]))
+        db.add(_voucher("funds-draft", "draft", [
+            _entry(1, bank, "999"), _entry(2, capital, credit="999")]))
+        future = _voucher("funds-future", "posted", [
+            _entry(1, wallet, "100"), _entry(2, capital, credit="100")])
+        future.voucher_date = date(2026, 10, 1)
+        db.add(future)
+        db.commit()
+        set_current_tenant(2)
+        foreign = _account("1002", "银行存款", "asset", "debit")
+        foreign_capital = _account("4001", "实收资本", "equity", "credit")
+        db.add_all([foreign, foreign_capital])
+        db.flush()
+        db.add(_voucher("other-tenant-funds", "posted", [
+            _entry(1, foreign, "9876"), _entry(2, foreign_capital, credit="9876")]))
+        db.commit()
+        set_current_tenant(1)
+        data = reports.dashboard(period_type="month", ref_date=date(2026, 9, 15), db=db)
+        assert data["money"] == {"cash": 100.0, "bank": 750.0, "other": 450.0, "total": 1300.0}
+        assert data["money"]["bank"] + data["money"]["cash"] + data["money"]["other"] == data["money"]["total"]
+        sheet = reports_cn.balance_sheet(db, reports_cn.build_period("month", 2026, 9, None))
+        assert sheet["asset_total"] == data["money"]["total"]
+    finally:
+        db.close()
+        set_current_tenant(None)

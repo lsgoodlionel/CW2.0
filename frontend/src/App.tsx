@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag, Tabs, Select, Alert } from 'antd'
+import { Layout, Menu, Dropdown, Spin, Modal, Form, Input, message, Tag, Tabs, Select, Alert, Badge, Button } from 'antd'
 import {
   DashboardOutlined, FileTextOutlined, ProfileOutlined, BarChartOutlined,
   SettingOutlined, BookOutlined, HistoryOutlined, TeamOutlined, IdcardOutlined,
   PartitionOutlined, SolutionOutlined, SafetyCertificateOutlined, UserOutlined,
-  LogoutOutlined, KeyOutlined, FileDoneOutlined, AuditOutlined, InfoCircleOutlined,
+  LogoutOutlined, BellOutlined, KeyOutlined, FileDoneOutlined, AuditOutlined, InfoCircleOutlined,
   FileProtectOutlined, CalculatorOutlined, ClusterOutlined, BugOutlined, InboxOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom'
@@ -186,25 +186,25 @@ export default function App() {
       </Sider>
       <Layout>
         <Header style={{ background: '#fff', padding: '0 24px', display: 'flex',
-          alignItems: 'center', justifyContent: 'space-between' }}>
+          alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span style={{ fontSize: 18, fontWeight: 600 }}>
             {visibleMenu.find((m) => m.key === selectedKey)?.label}
           </span>
-          <NoticeCenter/>
-          <Dropdown trigger={['click']} menu={{ items: [
+          <NoticeCenter>{(openNotices,unread) => <Dropdown trigger={['click']} menu={{ items: [
             {key:'identity',label:'邮箱与账号安全',onClick:()=>navigate('/identity')},
             ...(user.is_saas && !platformMode ? [{ key: 'tenant', label: '切换租户 / 查看身份', onClick: async () => {
               const r = await http.get('/auth/tenants'); setTenantOptions(r.data); setTargetTenant(user.tenant_id ?? undefined); setSwitchOpen(true)
             } }] : []),
+            { key: 'notices', icon: <BellOutlined />, label: <span>个人消息 <Badge count={unread} size="small" /></span>, onClick: openNotices },
             { key: 'pw', icon: <KeyOutlined />, label: '修改密码', onClick: () => { pwForm.resetFields(); setPwOpen(true) } },
             { key: 'out', icon: <LogoutOutlined />, label: '退出登录', onClick: logout },
           ] }}>
-            <span style={{ cursor: 'pointer' }}>
-              <UserOutlined /> {user.display_name || user.username}
+            <Button type="text" aria-label="账户与个人消息" style={{ height: 'auto', maxWidth: '75%', whiteSpace: 'normal', textAlign: 'right' }}>
+              <Badge dot={unread>0}><UserOutlined /></Badge> {user.display_name || user.username}
               {user.is_saas && <Tag color="blue" style={{ marginLeft: 6 }}>{platformMode?'平台运营身份 · 无企业账务授权':`${user.tenant_name || '未选租户'} · ${user.is_tenant_admin ? '租户管理员' : '成员'}`}</Tag>}
               {user.is_super_admin && <Tag color="red" style={{ marginLeft: 6 }}>超管</Tag>}
-            </span>
-          </Dropdown>
+            </Button>
+          </Dropdown>}</NoticeCenter>
         </Header>
         <Content style={{ margin: 24 }}>
           {activeGroup && <Tabs activeKey={(approvalPage || systemPage)?.key}
