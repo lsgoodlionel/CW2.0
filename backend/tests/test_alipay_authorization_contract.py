@@ -21,7 +21,7 @@ def signed_reply(keys, method, value):
                        'sign':crypto.sign(pem(keys['provider']), raw)}, separators=(',', ':')), {}
 
 
-@pytest.mark.parametrize('shape', ['missing-expiry','zero-expiry','invalid-obsolete-expiry','single-batch','no-refresh'])
+@pytest.mark.parametrize('shape', ['missing-expiry','zero-expiry','invalid-obsolete-expiry','single-batch','matching-overlap','partial-overlap','no-refresh'])
 def test_official_long_lived_response_is_verified_without_consuming_obsolete_expiry(system, keys, monkeypatch, shape):
     db, tenant, _, user, _, client, calls, _ = system
     app = m.application(db)
@@ -40,6 +40,10 @@ def test_official_long_lived_response_is_verified_without_consuming_obsolete_exp
             if shape=='invalid-obsolete-expiry':value['expires_in']='obsolete'
             if shape=='no-refresh':value.pop('app_refresh_token');value.pop('re_expires_in')
             if shape=='single-batch':value={'code':'10000','tokens':[value], 'user_id':None}
+            if shape=='matching-overlap':
+                value={**value, 'tokens':[value], 're_expires_in':str(value['re_expires_in']),
+                       'expires_in':'obsolete outer field'}
+            if shape=='partial-overlap':value={'code':'10000','tokens':[value], 'user_id':value['user_id']}
             return signed_reply(keys, endpoint, value)
         return raw, h
     monkeypatch.setattr(gw, 'transport', transport)
@@ -58,9 +62,14 @@ def test_official_long_lived_response_is_verified_without_consuming_obsolete_exp
     assert 'encrypt_type' in gw.alipay_params(identity,material,m.BILL,{'bill_type':'signcustomer'})
 
 
-@pytest.mark.parametrize('shape', ['multiple','root-conflict','bad-refresh','bad-identity','bad-sign'])
+@pytest.mark.parametrize('shape', [
+    'multiple','access-conflict','refresh-conflict','pid-conflict','app-conflict','lifetime-conflict',
+    'outer-only-token','bad-refresh','bad-identity','bad-sign','inspect-identity','inspect-scope',
+])
 def test_invalid_signed_contract_never_creates_grant(system, keys, monkeypatch, shape):
-    _, tenant, _, user, _, client, _, _ = system
+    _, tenant, _, user, _, client, calls, switches = system
+    if shape == 'inspect-scope':
+        switches['scope'] = False
     original=gw.transport
     def transport(method,url,body,headers):
         endpoint=parse_qs(body.decode())['method'][0]
@@ -68,11 +77,24 @@ def test_invalid_signed_contract_never_creates_grant(system, keys, monkeypatch, 
         value=json.loads(raw)[endpoint.replace('.', '_')+'_response']
         if endpoint==m.EXCHANGE:
             if shape=='multiple':value={'code':'10000','tokens':[value,value]}
-            elif shape=='root-conflict':value={**value,'tokens':[value]}
+            elif shape.endswith('-conflict'):
+                field, wrong = {
+                    'access-conflict':('app_auth_token','synthetic-different-access'),
+                    'refresh-conflict':('app_refresh_token','synthetic-different-refresh'),
+                    'pid-conflict':('user_id','2088000000000088'),
+                    'app-conflict':('auth_app_id','2021000000000088'),
+                    'lifetime-conflict':('re_expires_in',43200),
+                }[shape]
+                value={**value, 'tokens':[value], field:wrong}
+            elif shape=='outer-only-token':
+                value={**value, 'tokens':[{k:v for k,v in value.items() if k!='app_auth_token'}]}
             elif shape=='bad-refresh':value['app_refresh_token']=False
             elif shape=='bad-identity':value['user_id']='wrong'
+            elif shape.startswith('inspect-'):value={**value,'tokens':[value]}
             raw,h=signed_reply(keys,endpoint,value)
             if shape=='bad-sign':raw=raw.replace(json.loads(raw)['sign'],'invalid')
+        elif endpoint==m.INSPECT and shape=='inspect-identity':
+            raw,h=signed_reply(keys,endpoint,{**value,'auth_app_id':'2021000000000088'})
         return raw,h
     monkeypatch.setattr(gw,'transport',transport)
     auth=authorization(user,tenant)
@@ -80,6 +102,7 @@ def test_invalid_signed_contract_never_creates_grant(system, keys, monkeypatch, 
     assert 'alipay_result=verification_failed' in response.headers['location']
     status=client.get('/api/company/transaction-connections/alipay/authorization',headers=auth).json()
     assert status['attempt']=='failed' and status['status']=='unlinked'
+    assert calls == ([m.EXCHANGE, m.INSPECT] if shape.startswith('inspect-') else [m.EXCHANGE])
 
 
 @pytest.mark.parametrize('case,outcome',[

@@ -206,9 +206,17 @@ def exchange(identity, material, *, code=None, refresh=None):
         batch = result['tokens']
         if not isinstance(batch, list) or len(batch) != 1 or not isinstance(batch[0], dict):
             raise GrantRejected('reauthorize', '授权返回多个或无明确应用，请选择单个本企业应用重新授权')
-        if any(result.get(key) not in (None, '') for key in ('app_auth_token', 'app_refresh_token', 'user_id', 'auth_app_id')):
-            raise GrantRejected('reauthorize', '授权响应同时包含冲突的单应用与批量结果，已停止接入')
-        result = batch[0]
+        # 官方响应模型在两层定义了相同字段，但没有规定冲突时的优先级。
+        # 仅接受与单条记录一致的外层副本，授权材料始终取自完整的内层记录。
+        entry = batch[0]
+        fields = ('app_auth_token', 'app_refresh_token', 'user_id', 'auth_app_id')
+        conflict = any(result.get(field) not in (None, '') and result[field] != entry.get(field)
+                       for field in fields)
+        outer_lifetime = result.get('re_expires_in')
+        if conflict or (outer_lifetime not in (None, '')
+                        and str(outer_lifetime) != str(entry.get('re_expires_in'))):
+            raise GrantRejected('reauthorize', '支付宝授权响应中的商户、令牌或刷新有效期字段不一致，已停止接入')
+        result = entry
     tokens = {'app_auth_token': result.get('app_auth_token'),
               'app_refresh_token': '' if result.get('app_refresh_token') is None else result['app_refresh_token']}
     merchant = result.get('user_id', '')
