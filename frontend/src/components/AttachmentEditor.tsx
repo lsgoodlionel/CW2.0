@@ -1,7 +1,8 @@
 import { Upload, Button, Select, Space, Tag, Progress, message } from 'antd'
 import { UploadOutlined, PaperClipOutlined } from '@ant-design/icons'
 import { useState } from 'react'
-import { http, Attachment, ATTACH_KIND_LABEL, fileUrl } from '../api'
+import AttachmentPreview from './AttachmentPreview'
+import { http, Attachment, ATTACH_KIND_LABEL } from '../api'
 
 interface InFlight { uid: string; name: string; percent: number; error?: boolean }
 
@@ -23,6 +24,7 @@ export default function AttachmentEditor({
   ownerId, basePath, ensureOwner, existing, onChange, canEdit = true, defaultKind = 'invoice',
 }: Props) {
   const [kind, setKind] = useState(defaultKind)
+  const [previewing,setPreviewing]=useState<Attachment|null>(null)
   const [flights, setFlights] = useState<InFlight[]>([])
   // 审批记录为系统生成,不在手动上传类型中提供
   const kindOpts = Object.entries(ATTACH_KIND_LABEL)
@@ -82,13 +84,14 @@ export default function AttachmentEditor({
         {existing.map((a) => (
           <Tag key={a.id} icon={<PaperClipOutlined />} color="blue" closable={canEdit}
             onClose={(e) => { e.preventDefault(); remove(a.id) }}>
-            <a href={fileUrl(a.id, 'preview')} target="_blank" rel="noreferrer">
+            <a onClick={()=>setPreviewing(a)}>
               {ATTACH_KIND_LABEL[a.kind] || a.kind}·{a.original_name}
             </a>
           </Tag>
         ))}
         {existing.length === 0 && flights.length === 0 && <span style={{ color: '#bbb' }}>暂无附件</span>}
       </div>
+      <AttachmentPreview attachment={previewing} open={!!previewing} onClose={()=>setPreviewing(null)}/>
     </div>
   )
 }

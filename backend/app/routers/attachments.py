@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -106,6 +106,39 @@ def preview_attachment(attachment_id: int, db: Session = Depends(get_db),
         media_type=attachment.mime_type or "application/octet-stream",
         content_disposition_type="inline",
     )
+
+
+def _preview_source(attachment_id, db, user):
+    attachment = tenant_get(db, models.Attachment, attachment_id)
+    if attachment is None:
+        raise HTTPException(404, '附件不存在')
+    _guard_att(attachment, user, 'view')
+    path = Path(attachment.stored_path)
+    if not path.is_file():
+        raise HTTPException(410, '文件已丢失')
+    return attachment, path
+
+
+@router.get('/attachments/{attachment_id}/preview-data')
+def structured_preview(attachment_id: int, entry_index: int | None = None,
+                       db: Session = Depends(get_db), user=Depends(current_user)):
+    from ..attachment_preview import data
+    attachment, path = _preview_source(attachment_id, db, user)
+    return JSONResponse(data(path, attachment.original_name, entry_index), headers={
+        'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'})
+
+
+@router.get('/attachments/{attachment_id}/preview-entry')
+def preview_archive_entry(attachment_id: int, entry_index: int,
+                          db: Session = Depends(get_db), user=Depends(current_user)):
+    from ..attachment_preview import binary_member
+    attachment, path = _preview_source(attachment_id, db, user)
+    if Path(attachment.original_name).suffix.lower() != '.zip':
+        raise HTTPException(415, '此附件不是ZIP')
+    raw, mime = binary_member(path, entry_index)
+    return Response(raw, media_type=mime, headers={'Cache-Control':'no-store',
+        'X-Content-Type-Options':'nosniff', 'Content-Disposition':'inline',
+        'Content-Security-Policy':"sandbox; default-src 'none'"})
 
 
 @router.patch("/attachments/{attachment_id}", response_model=schemas.AttachmentOut)
