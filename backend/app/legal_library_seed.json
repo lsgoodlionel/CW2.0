@@ -14441,27 +14441,27 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "636d78a52d1993b84ed82bcc026f9bc4222b90f25ba670efbd3c56035a653108",
+      "sha256": "92d288a6f8428f47220379de0abe57a0403a5503ebdd95000ed907d227275e3b",
       "symbols": [
         {
           "name": "fen",
-          "line": 29
+          "line": 32
         },
         {
           "name": "normalized",
-          "line": 36
+          "line": 39
         },
         {
           "name": "decode",
-          "line": 77
+          "line": 80
         },
         {
           "name": "csv_rows",
-          "line": 83
+          "line": 86
         },
         {
           "name": "statement_rows",
-          "line": 102
+          "line": 105
         }
       ],
       "usage_indices": [
@@ -14470,32 +14470,80 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/transaction_platform.py",
+      "sha256": "428302ee0c1a9f9a9da1806a4da7b0fcd01aa335064d61838654bfe94307a83e",
+      "symbols": [
+        {
+          "name": "owner_configs",
+          "line": 15
+        },
+        {
+          "name": "available",
+          "line": 46
+        },
+        {
+          "name": "paid_orders",
+          "line": 51
+        },
+        {
+          "name": "order_info",
+          "line": 59
+        },
+        {
+          "name": "context",
+          "line": 87
+        },
+        {
+          "name": "activity",
+          "line": 139
+        },
+        {
+          "name": "summary",
+          "line": 173
+        },
+        {
+          "name": "customer",
+          "line": 179
+        },
+        {
+          "name": "supplement",
+          "line": 197
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
       "path": "backend/app/transaction_provider.py",
-      "sha256": "bcf9fedf73e2883cfcca554b3154eea8be72cf4f1d163cdf40af8d5384b3a036",
+      "sha256": "73bea4a5fd8a4aae0ea570fcd6b61fc684be4cab4c3b14a7ab294befaf62ee26",
       "symbols": [
         {
           "name": "NoBill",
           "line": 10
         },
         {
+          "name": "BillNotReady",
+          "line": 11
+        },
+        {
           "name": "call",
-          "line": 12
+          "line": 13
         },
         {
           "name": "account_logs",
-          "line": 35
+          "line": 38
         },
         {
           "name": "safe_download",
-          "line": 47
+          "line": 50
         },
         {
           "name": "bill",
-          "line": 60
+          "line": 63
         },
         {
           "name": "invoice_pdf",
-          "line": 67
+          "line": 70
         }
       ],
       "usage_indices": [],
@@ -14526,7 +14574,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "870c728e201730da3e367ca4be75d3eac562a44a84d05fe97b7c4b89e7893bee",
+      "sha256": "9e5c8e4d51fc3f5d66ccae58e3e88ff260303488f8d622f3934f5dcf019ba170",
       "symbols": [
         {
           "name": "admin",
@@ -14574,79 +14622,83 @@
         },
         {
           "name": "run_out",
-          "line": 89
+          "line": 91
         },
         {
           "name": "scenarios",
-          "line": 92
+          "line": 94
         },
         {
           "name": "rule_library",
-          "line": 97
+          "line": 99
         },
         {
           "name": "feed",
-          "line": 102
+          "line": 104
         },
         {
           "name": "preview",
-          "line": 126
+          "line": 129
         },
         {
           "name": "GenerateIn",
-          "line": 133
+          "line": 136
+        },
+        {
+          "name": "supplement_platform_evidence",
+          "line": 142
         },
         {
           "name": "generate",
-          "line": 138
+          "line": 156
         },
         {
           "name": "TransactionReviewIn",
-          "line": 141
+          "line": 159
         },
         {
           "name": "review",
-          "line": 146
+          "line": 164
         },
         {
           "name": "download",
-          "line": 152
+          "line": 170
         },
         {
           "name": "import_statement",
-          "line": 160
-        },
-        {
-          "name": "ConfirmIn",
-          "line": 172
-        },
-        {
-          "name": "confirm_source",
           "line": 178
         },
         {
+          "name": "ConfirmIn",
+          "line": 190
+        },
+        {
+          "name": "confirm_source",
+          "line": 196
+        },
+        {
           "name": "notify",
-          "line": 188
+          "line": 206
         },
         {
           "name": "documents_for_transaction",
-          "line": 218
+          "line": 236
         },
         {
           "name": "queue_transaction_documents",
-          "line": 231
+          "line": 249
         },
         {
           "name": "transaction_document_download",
-          "line": 248
+          "line": 266
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 257
+          "line": 275
         },
         {
           "name": "request_red",
-          "line": 262
+          "line": 280
         }
       ],
       "usage_indices": [],
@@ -14736,7 +14788,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "4f380da43ebdd6b23b17a277c68bc1be99c9a7ae681d6bf388c92be556c60aed",
+      "sha256": "74b54edbd1075a62b22646ae784ba5962263df86bd60fbbc3adbd6391fbf9574",
       "symbols": [
         {
           "name": "now",
@@ -14772,39 +14824,39 @@
         },
         {
           "name": "associations",
-          "line": 142
+          "line": 151
         },
         {
           "name": "account",
-          "line": 154
+          "line": 163
         },
         {
           "name": "proposal",
-          "line": 158
+          "line": 167
         },
         {
           "name": "row_out",
-          "line": 216
+          "line": 229
         },
         {
           "name": "evidence_blob",
-          "line": 218
+          "line": 231
         },
         {
           "name": "generate",
-          "line": 221
+          "line": 234
         },
         {
           "name": "fingerprint",
-          "line": 261
+          "line": 278
         },
         {
           "name": "review",
-          "line": 294
+          "line": 311
         },
         {
           "name": "ensure_postable",
-          "line": 328
+          "line": 345
         }
       ],
       "usage_indices": [
@@ -14815,7 +14867,7 @@
     },
     {
       "path": "backend/app/transaction_worker.py",
-      "sha256": "e4dc8d154d65fc6db6094458ba42faaf21b0ba2470936982be18e72d6dcf3c8b",
+      "sha256": "2f380960ad3016246ad7634c5a101547419b96761a09fa0b0ed607bb26edfe4f",
       "symbols": [
         {
           "name": "tick",
@@ -14823,11 +14875,11 @@
         },
         {
           "name": "start",
-          "line": 62
+          "line": 77
         },
         {
           "name": "queue_owned_account",
-          "line": 71
+          "line": 86
         }
       ],
       "usage_indices": [],

@@ -8,6 +8,7 @@ from . import payment_providers as gateway
 from .transaction_parsing import MAX_FILE
 
 class NoBill(ValueError):pass
+class BillNotReady(NoBill):pass
 
 def call(config,material,method,biz):
     allowed={'alipay.data.bill.accountlog.query','alipay.data.dataservice.bill.downloadurl.query','alipay.commerce.ec.industryinvoice.invoiceapply.query'}
@@ -26,6 +27,8 @@ def call(config,material,method,biz):
             from .alipay_merchant import GrantRejected, NOT_AUTHORIZED
             if result.get('sub_code') in NOT_AUTHORIZED:
                 raise GrantRejected('revoked','支付宝商家授权已失效，请重新扫码')
+        if str(result.get('sub_code','')).lower() in {'isp.bill_not_exist','bill_not_exist'}:
+            raise BillNotReady('支付宝尚未提供该日资金账单；T+1账单通常次日9点前生成，特殊情况延迟，不据此认定授权失效')
         if result.get('sub_code') in {'NO_BILL_DATA','ACQ.TRADE_NOT_EXIST'}:raise NoBill('所选期间无账单；日资金账单通常次日生成，不等于接口失败')
         code=str(result.get('sub_code') or result.get('code') or 'UNKNOWN')
         code=code if re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',code) else 'UNKNOWN'

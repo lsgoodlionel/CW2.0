@@ -2,7 +2,7 @@
 from datetime import timedelta
 import threading
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, update, func
 from .database import SessionLocal
 from .tenant import set_current_tenant
 from .transaction_models import TransactionConnection,TransactionRun
@@ -26,7 +26,19 @@ def tick():
                 set_current_tenant(conn.tenant_id)
                 from . import alipay_merchant
                 if not alipay_merchant.enforce_current_binding(db,conn):continue
+                cst=svc.now()+timedelta(hours=8)
+                yesterday=(cst-timedelta(days=1)).date().isoformat()
+                # 昨日未生成账单可按小时有界续办；当日不反复请求T+1接口。
+                waiting=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,
+                    TransactionRun.status=='awaiting_bill',TransactionRun.source.in_(['notify','platform_signal','request']),
+                    TransactionRun.period<=yesterday,TransactionRun.finished_at<=svc.now()-timedelta(hours=1))
+                    .order_by(TransactionRun.created_at)) if (cst.hour,cst.minute)>=(9,30) else None
                 queued=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,TransactionRun.source.in_(['notify','platform_signal','request']),TransactionRun.status=='queued').order_by(TransactionRun.created_at))
+                if queued is None and waiting:
+                    attempts=db.scalar(select(func.count()).select_from(TransactionRun).where(
+                        TransactionRun.connection_id==number,TransactionRun.source=='api',TransactionRun.period==waiting.period,
+                        TransactionRun.created_at>=svc.now()-timedelta(days=1)))
+                    if attempts<3:queued=waiting
                 if queued:
                     try:
                         result=svc.sync(db,conn,queued.period)
@@ -53,7 +65,10 @@ def tick():
                     completed=db.scalar(select(TransactionRun.id).where(TransactionRun.connection_id==number,TransactionRun.source=='api',TransactionRun.period==day,TransactionRun.status.in_(['completed','no_data'])).limit(1))
                     # 失败不每分钟无限重试，保留界面续办；最多每小时一次。
                     recent=db.scalar(select(TransactionRun.id).where(TransactionRun.connection_id==number,TransactionRun.source=='api',TransactionRun.created_at>svc.now()-timedelta(hours=1)).limit(1))
-                    if not completed and not recent:svc.sync(db,conn,day)
+                    attempts=db.scalar(select(func.count()).select_from(TransactionRun).where(
+                        TransactionRun.connection_id==number,TransactionRun.source=='api',TransactionRun.period==day,
+                        TransactionRun.created_at>=svc.now()-timedelta(days=1)))
+                    if not completed and not recent and attempts<3:svc.sync(db,conn,day)
         except Exception:
             # 同步服务持久化业务错误；调度器不输出带账户/下载URL的异常对象。
             continue

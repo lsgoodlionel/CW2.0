@@ -9,7 +9,7 @@ import TransactionReviewButton from '../components/TransactionReviewButton'
 import AlipayMerchantAuthorization from './AlipayMerchantAuthorization'
 
 const labels:Record<string,string>={alipay:'支付宝',wechat:'微信支付（预设）',bank:'银行直连（预设）',other:'其他支付（预设）'}
-const statusLabels:Record<string,string>={pending:'待规则处理',draft:'已生成草稿',running:'同步中',completed:'已完成',no_data:'无账单/无流水',failed:'同步失败',queued:'已排队，待查询',paused:'连接停用，已暂停',interrupted:'中断后已安全续办',awaiting_bill:'通知已收，账单待生成',needs_revalidation:'恢复后待核验'}
+const statusLabels:Record<string,string>={pending:'待规则处理',draft:'已生成草稿',running:'同步中',completed:'已完成',no_data:'无账单/无流水',failed:'同步失败',queued:'已排队，待查询',paused:'连接停用，已暂停',interrupted:'中断后已安全续办',awaiting_bill:'账单待生成（非同步失败）',needs_revalidation:'恢复后待核验'}
 
 async function downloadStatement(number:string){
  const r=await http.get('/transaction-feed/statements/'+number+'/download',{responseType:'blob'})
@@ -55,7 +55,7 @@ export function TransactionConnections(){
    <p>最近刷新：{refreshed || '加载中'}；已接收资金数据 {progress?.total ?? '—'} 笔；已有草稿 {progress?.state_counts?.draft ?? 0} 笔（仍须复核）。<Button onClick={()=>navigate('/vouchers?transactions=1')}>查看流水、草稿与例外</Button></p>
    <Table<any> rowKey="id" size="small" dataSource={progress?.runs?.filter((r:any)=>r.connection_id===current.id).slice(0,5)} pagination={false} columns={[
     {title:'任务/日期',render:(_,r)=><span>{r.id}<br/>{r.period}</span>},{title:'开始/完成时间',render:(_,r)=><span>{localTime(r.created_at)}<br/>{r.finished_at ? localTime(r.finished_at) : '尚未结束'}</span>},
-    {title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果与下一步',render:(_,r)=><span>{r.message}<br/>{r.status==='no_data'?'当前日期无资金数据，不生成空凭证；可换有流水的日期再同步。':r.status==='failed'?'检查连接验证及失败原因后重试。':'查看流水与规则；符合条件的生成草稿后仍需人工复核。'}</span>}
+    {title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果与下一步',render:(_,r)=><span>{r.message}<br/>{r.status==='awaiting_bill'?'当日资金账单按T+1生成，次日09:30后有界续办；授权状态不因此失效。':r.status==='no_data'?'所选期间无可用账单，不生成空凭证；可核对有流水的日期。':r.status==='failed'?'检查连接验证及失败原因后重试。':'查看流水与规则；符合条件的生成草稿后仍需人工复核。'}</span>}
    ]}/>
   </Card>}
   <Space wrap>{Object.entries(labels).map(([key,label])=><Button key={key} type={provider===key?'primary':'default'} onClick={()=>setProvider(key)}>{label}</Button>)}</Space>
@@ -141,17 +141,28 @@ export function TransactionFeed(){
  const navigate=useNavigate()
  async function load(){const r=await http.get('/transaction-feed',{params:{page,page_size:20}});setData(r.data)}
  useEffect(()=>{void load()},[page])
- useEffect(()=>{if(!data.runs.some((r:any)=>['running','queued'].includes(r.status)))return;const timer=setInterval(()=>void load(),10000);return()=>clearInterval(timer)},[page,data.runs])
+ useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)void load()},15000);return()=>clearInterval(timer)},[page])
  async function generate(ids:React.Key[]){setBusy(true);try{const r=await http.post('/transaction-feed/generate',{ids});message.info('新增草稿 '+r.data.filter((v:any)=>v.status==='draft').length+'；其余请查看例外或既有归属');await load();setSelected([])}finally{setBusy(false)}}
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="接口资金记录 → 核来源/规则 → 生成草稿 → 人工复核 → 按凭证流程过账" description="不会将通知、交易账单和资金账单重复相加，不自动假定收入、成本或可抵扣税额。编号冲突、外币和缺业务规则集中作为例外。"/>
   <Space wrap><Button onClick={()=>navigate('/settings/transactions')}>本企业交易对接设置 / 同步账单</Button><Button onClick={()=>void load()}>刷新进度</Button>
    <Button loading={busy} type="primary" disabled={!data.items.some((r:any)=>r.ready&&!r.voucher_id)} onClick={()=>void generate(data.items.filter((r:any)=>r.ready&&!r.voucher_id).map((r:any)=>r.id))}>按企业模板处理本页可制证流水</Button>
-   <Button loading={busy} disabled={!selected.length} onClick={()=>void generate(selected)}>生成所选草稿</Button></Space>
+   <Button loading={busy} disabled={!selected.length} onClick={()=>void generate(selected)}>生成所选草稿</Button>
+   {data.platform_evidence_available&&<Button loading={busy} disabled={!data.items.some((r:any)=>r.voucher_id)} onClick={async()=>{setBusy(true);try{const r=await http.post('/transaction-feed/platform-evidence',{ids:data.items.filter((v:any)=>v.voucher_id).map((v:any)=>v.id)});message.info('新增订单补充附件 '+r.data.added+'；'+r.data.message);await load()}finally{setBusy(false)}}}>补全本页草稿订单信息</Button>}</Space>
+  {!!data.platform_activity?.length&&<Card title="本运营企业的平台付款/退款提示（不计入资金流水）">
+   <Alert type="info" message="资金日账单T+1，平台订单提示先到达" description="仅显示与本企业已授权收款主体一致的最近7日最多50个已核验订阅订单及退款。平台状态不是官方资金流水，不能从提示直接制证；账单到达后按完整订单/交易/退款编号匹配，避免重复入账。"/>
+   <Table<any> size="small" rowKey="id" dataSource={data.platform_activity} pagination={{pageSize:5}} scroll={{x:1000}} columns={[
+    {title:'平台核验时间',dataIndex:'recorded_at',render:v=>localTime(v)},
+    {title:'类型',dataIndex:'kind',render:v=>v==='refund'?'已核验退款':'已核验收款'},
+    {title:'交易企业/抬头依据',render:(_,r)=><>{r.buyer_name}<br/>{r.name_basis}</>},
+    {title:'平台/支付宝订单',render:(_,r)=><>{r.platform_order_no}<br/>{r.alipay_trade_no}<br/>{r.refund_request_no&&('退款请求 '+r.refund_request_no)}{r.provider_refund_no&&<><br/>{r.provider_refund_no}</>}</>},
+    {title:'套餐/金额',render:(_,r)=><>{r.plan_name}<br/>{(r.amount_fen/100).toFixed(2)}元</>},
+    {title:'资金账单',render:(_,r)=><Tag color={r.ledger_matched?'green':'orange'}>{r.ledger_matched?'已精确匹配':'待官方账单核对'}</Tag>}
+   ]}/></Card>}
   <Table<any> rowKey="id" dataSource={data.items} rowSelection={{selectedRowKeys:selected,onChange:setSelected}} scroll={{x:1100}} pagination={{current:page,pageSize:20,total:data.total,onChange:setPage}} columns={[
    {title:'交易时间',dataIndex:'occurred_at'},{title:'类型',dataIndex:'kind'},{title:'交易/订单号',render:(_,r)=><>{r.transaction_no}<br/>{r.order_no}</>},
    {title:'方向/金额',render:(_,r)=>(r.direction==='in'?'收入资金 ':'支出资金 ')+(r.amount_fen/100).toFixed(2)+' '+r.currency},
-   {title:'摘要',dataIndex:'description'},{title:'处理',render:(_,r)=>r.state==='pending'?(r.ready?(r.provisional?'可预填暂记草稿':'可自动生成草稿'):'待补证/规则例外'):statusLabels[r.state]||r.state},
+   {title:'交易企业',render:(_,r)=>r.platform_context?.kind==='fee'?'支付宝':r.platform_context?.buyer_name||r.counterparty||'待核对'},{title:'摘要',render:(_,r)=><>{r.description}{r.platform_context&&<><br/>平台订阅：{r.platform_context.plan_name}</>}</>},{title:'处理',render:(_,r)=>r.state==='pending'?(r.ready?(r.provisional?'可预填暂记草稿':'可自动生成草稿'):'待补证/规则例外'):statusLabels[r.state]||r.state},
    {title:'共用财务规则',render:(_,r)=><Space direction="vertical"><span>{r.rule_name} {r.rule_version}</span>{r.rule_href&&<Button size="small" onClick={()=>navigate(r.rule_href)}>查看统一模板</Button>}{r.provisional&&<Tag color="orange">业务归属待核实</Tag>}</Space>},
    {title:'例外 / 核验提示',render:(_,r)=>(r.issues?.length?r.issues:r.warnings||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
   ]}/>
@@ -159,6 +170,7 @@ export function TransactionFeed(){
   <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
    <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
    <Button onClick={()=>void downloadStatement(detail.source.statement_id)}>下载原始接口响应 / 导入账单（企业管理员）</Button>
+   {detail.proposal.platform_context&&<Descriptions column={1} title="平台原订单补充依据（不替代官方资金账单）"><Descriptions.Item label="交易企业">{detail.proposal.platform_context.buyer_name} · {detail.proposal.platform_context.name_basis}</Descriptions.Item><Descriptions.Item label="订阅及订单">{detail.proposal.platform_context.plan_name} · {detail.proposal.platform_context.platform_order_no} · {detail.proposal.platform_context.alipay_trade_no}</Descriptions.Item><Descriptions.Item label="退款请求">{detail.proposal.platform_context.refund_request_no||'无'}</Descriptions.Item></Descriptions>}
    <TransactionDocuments transactionId={detail.id}/>
    <TransactionOrderChain rows={detail.order_chain||[]} onOpen={id=>navigate('/vouchers/'+id)}/>
    {detail.proposal.rule_name&&<Alert type="info" message={'引用财务规则：'+detail.proposal.rule_name+' · '+detail.proposal.rule_version} action={<Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看模板与依据</Button>}/>}

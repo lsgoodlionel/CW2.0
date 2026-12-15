@@ -91,9 +91,11 @@ def sync(db,conn,day):
     for interrupted in db.scalars(select(TransactionRun).where(TransactionRun.connection_id==conn.id,TransactionRun.status=='running',TransactionRun.created_at<now()-timedelta(minutes=5))):
         interrupted.status='interrupted';interrupted.message='上次任务中断，未导入半份账单；现按唯一流水编号安全续办'
     conn.lease_until=now()+timedelta(minutes=5)
-    run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='api',period=day);db.add(run);db.commit()
+    run=TransactionRun(tenant_id=conn.tenant_id,connection_id=conn.id,source='api',period=day,created_at=now());db.add(run);db.commit()
     from . import alipay_merchant as merchant
     try:
+        if conn.settings_json['sync_mode']=='bill' and date.fromisoformat(day)>=today():
+            raise provider.BillNotReady('支付宝不支持下载当日资金账单；请求已保留，次日北京时间09:30后自动续办。当前平台付款/退款提示不是官方资金流水')
         if merchant.managed(conn):
             lock(db)
             conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))
@@ -116,7 +118,14 @@ def sync(db,conn,day):
             doc=documents.queue_bill(db,conn,day,run.id)
             if conn.settings_json['sync_mode']=='bill':documents.finish_bill(db,doc,raw)
             run.status='completed';run.message='原账单已留存，资金流水已按唯一编号去重'
+        from . import transaction_platform
+        for existing in db.scalars(select(ExternalTransaction).where(ExternalTransaction.connection_id==conn.id,
+            ExternalTransaction.tenant_id==conn.tenant_id,ExternalTransaction.occurred_at.startswith(day),
+            ExternalTransaction.state=='draft',ExternalTransaction.voucher_id.is_not(None)).limit(100)):
+            transaction_platform.supplement(db,existing)
         conn.last_sync_at=now();conn.lease_until=None;run.finished_at=now();db.commit()
+    except provider.BillNotReady as exc:
+        run.status='awaiting_bill';run.message=str(exc);run.finished_at=now();conn.lease_until=None;db.commit()
     except provider.NoBill as exc:
         run.status='no_data';run.message=str(exc);run.finished_at=now();conn.lease_until=None;conn.last_sync_at=now();db.commit()
     except Exception as exc:
@@ -157,6 +166,8 @@ def account(db,ident):
 
 def proposal(db,row):
     conn=cfg.checked(db,row.connection_id)
+    from . import transaction_platform
+    platform_context=transaction_platform.context(db,row,conn)
     issues=list(row.issues)
     if row.voucher_id:
         from .transaction_rules import resolve
@@ -167,7 +178,7 @@ def proposal(db,row):
             for e in voucher.entries:
                 a=account(db,e.account_id)
                 entries.append(dict(account_id=e.account_id,account_name=a.name if a else '科目已失效',account_code=a.code if a else '',sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)))
-        return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,
+        return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,
             warnings=policy['warnings'],provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
     if row.state!='pending':issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
@@ -208,7 +219,9 @@ def proposal(db,row):
             for a,sub,debit in [(funds,conn.settings_json.get('funds_sub_account',''),row.direction=='in'),(other,r.get('sub_account',''),row.direction!='in')]:
                 entries.append(dict(account_id=a.id,account_name=a.name,account_code=a.code,sub_account=sub,summary=summary,debit=n if debit else '0.00',credit='0.00' if debit else n))
         else:entries=resolved['entries']
-    return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,
+    if platform_context:
+        for entry in entries:entry['summary']=transaction_platform.summary(platform_context)
+    return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,platform_context=platform_context,
         scenario=predicted,warnings=resolved['warnings'],provisional=resolved['provisional'],sales_confirmation_required=resolved.get('sales_confirmation_required',False),
         rule_source=resolved['rule_source'],rule_name=resolved['rule_name'],rule_version=resolved['rule_version'],rule_href=resolved['rule_href'],
         voucher_date=row.occurred_at[:10],basis=(refund or {}).get('basis') or resolved.get('basis') or '本企业交易例外；不推断税额、履约或跨期')
@@ -240,7 +253,9 @@ def generate(db,ids):
         if p.get('provisional'):note+='；收入履约/适用税务待复核，禁止直接过账' if p.get('sales_confirmation_required') else '；暂记归属待核，禁止直接过账'
         payload=schemas.VoucherCreate(voucher_date=date.fromisoformat(p['voucher_date']),note=note,status='draft',required_attachment_kinds=['payment_record'],entries=[{k:v for k,v in e.items() if k not in ('account_name','account_code')} for e in p['entries']])
         amount=Decimal(row.amount_fen)/100
-        voucher=models.Voucher(tenant_id=row.tenant_id,voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',required_attachment_kinds='payment_record',total_debit=amount,total_credit=amount)
+        from . import transaction_platform
+        party_id=transaction_platform.customer(db,p.get('platform_context'))
+        voucher=models.Voucher(tenant_id=row.tenant_id,customer_id=party_id,voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',required_attachment_kinds='payment_record',total_debit=amount,total_credit=amount)
         _build_entries(db,voucher,payload);db.add(voucher);db.flush()
         # 每份凭证只附本笔资金原文及来源摘要，不把整月其他交易泄漏进单张凭证附件。
         proof=evidence_blob(row,tenant_get(db,TransactionStatement,row.statement_id))
@@ -248,6 +263,8 @@ def generate(db,ids):
         path=root/(row.id+'.json');path.write_bytes(proof);path.chmod(0o600)
         db.add(attach_svc.make_attachment(kind='payment_record',original_name='支付宝资金依据-'+row.id[:8]+'.json',stored_path=path,mime_type='application/json',size_bytes=len(proof),voucher_id=voucher.id))
         row.voucher_id=voucher.id;row.state='draft';row.voucher_fingerprint='';row.reviewed_at=None
+        db.flush()
+        transaction_platform.supplement(db,row)
         from . import transaction_documents as documents
         original=tenant_get(db,TransactionStatement,row.statement_id)
         documents.queue_bill(db,conn,row.occurred_at[:10],original.run_id)

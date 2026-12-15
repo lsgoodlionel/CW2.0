@@ -81,7 +81,9 @@ def synchronize(number:str,payload:DayIn,db:Session=Depends(get_db),_=Depends(ad
     if payload.day>svc.today():raise HTTPException(422,'不能同步未来日期')
     svc.lock(db)
     db.scalar(select(TransactionConnection).where(TransactionConnection.id==number).with_for_update())
-    run=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,TransactionRun.period==payload.day.isoformat(),TransactionRun.source=='request',TransactionRun.status=='queued'))
+    run=db.scalar(select(TransactionRun).where(TransactionRun.connection_id==number,TransactionRun.period==payload.day.isoformat(),TransactionRun.source=='request',TransactionRun.status.in_(['queued','awaiting_bill'])).order_by(TransactionRun.created_at.desc()))
+    if run and run.status=='awaiting_bill' and payload.day<svc.today():
+        run.status='queued';run.message='已按本人请求续办原日账单，按流水号去重';db.commit()
     if not run:
         run=TransactionRun(tenant_id=conn.tenant_id,connection_id=number,source='request',period=payload.day.isoformat(),status='queued',message='同步请求已保存，后台处理；可切页后回来查看进度');db.add(run);db.commit()
     return run_out(run)
@@ -110,7 +112,7 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
     for row in rows:
         item=svc.row_out(row)
         p=svc.proposal(db,row)
-        item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href')})
+        item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href','platform_context')})
         if not row.voucher_id:
             item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
         items.append(item)
@@ -120,7 +122,8 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
         runs_query=runs_query.where(TransactionRun.connection_id==connection_id)
         counts_query=counts_query.where(ExternalTransaction.connection_id==connection_id)
     counts=dict(db.execute(counts_query.group_by(ExternalTransaction.state)).all())
-    return dict(total=total,items=items,state_counts=counts,runs=[run_out(r) for r in db.scalars(runs_query.order_by(TransactionRun.created_at.desc(),TransactionRun.id.desc()).limit(30))])
+    from .transaction_platform import activity, available
+    return dict(total=total,items=items,state_counts=counts,platform_activity=activity(db,connection_id),platform_evidence_available=available(db),runs=[run_out(r) for r in db.scalars(runs_query.order_by(TransactionRun.created_at.desc(),TransactionRun.id.desc()).limit(30))])
 
 @router.get('/api/transaction-feed/{number}/preview')
 def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):
@@ -133,6 +136,21 @@ def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):
 class GenerateIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     ids:list[str]=Field(min_length=1,max_length=100)
+
+
+@router.post('/api/transaction-feed/platform-evidence')
+def supplement_platform_evidence(payload:GenerateIn,db:Session=Depends(get_db),user=Depends(writer)):
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    if len(set(payload.ids))!=len(payload.ids):raise HTTPException(422,'请选择不重复的流水')
+    from .transaction_platform import supplement, available
+    if not available(db):raise HTTPException(403,'仅租户名称与运营单位一致、支付宝企业身份已核验且商家授权有效的本企业可使用平台订单补充')
+    rows=[tenant_get(db,ExternalTransaction,i) for i in payload.ids]
+    if any(r is None for r in rows):raise HTTPException(404,'流水不存在或不属于当前企业')
+    svc.lock(db)
+    db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
+    added=sum(supplement(db,r) for r in rows)
+    db.commit()
+    return {'added':added,'message':'仅追加精确匹配且未复核草稿的订单补充附件；已有摘要、科目、金额及已过账记录不改写'}
 
 @router.post('/api/transaction-feed/generate')
 def generate(payload:GenerateIn,db:Session=Depends(get_db),_=Depends(writer)):

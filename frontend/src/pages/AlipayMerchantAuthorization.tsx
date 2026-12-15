@@ -53,6 +53,7 @@ export default function AlipayMerchantAuthorization({reload}:{reload:()=>Promise
      <Descriptions.Item label="最近同步">{status.last_sync_at?localTime(status.last_sync_at):'暂无'}</Descriptions.Item>
     </Descriptions>
     {status.message&&<Alert type={status.attempt==='failed'||status.status==='reauthorize'?'warning':'info'} message={status.message}/>}
+    {status.status==='active'&&<Alert type="info" message="资金账单按T+1提供，不含当日实时流水" description="通常次日生成，系统在北京时间09:30后同步，特殊情况可能延迟。账单待生成不代表授权失效；运营企业自身平台的已核验付款/退款会先在交易页显示待对账提示，不直接作为资金流水或收入。"/>}
     {!status.available&&<Alert type="warning" showIcon message="平台服务商应用尚未开放，请联系平台管理员。"/>}
     {pending&&<Space direction="vertical">
      <span>扫码返回的商户 PID 尾号 {status.attempt_merchant_tail}。请确认它属于 {status.company}。</span>

@@ -70,8 +70,11 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     if q['requires_replace_confirmation'] and not accept_replace:raise HTTPException(409,'请先确认替换旧套餐服务期的规则，再创建支付订单')
     if db.scalar(select(PaymentOrder.order_no).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.state=='pending',PaymentOrder.expires_at>now())):
         raise HTTPException(409,'已有待支付订单，请先继续支付或等待其到期后再购买，避免重复付款')
+    company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==tenant.id))
+    buyer_identity={'company_name':company.name.strip()[:200] if company else '',
+                    'tenant_name':tenant.name[:200], 'source':'下单时本企业资料快照'}
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
-        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
+        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
         tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key,replaces_order_no=replacement_for)
     db.add(order);db.commit();return order
 

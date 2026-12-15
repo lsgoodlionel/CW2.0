@@ -474,7 +474,7 @@ def confirm(db, actor_id, cookie, entered_pid):
         grant.confirmed_by = actor_id
         grant.confirmed_at = svc.now()
         grant.status = 'active'
-        grant.message = '已授权，系统将同步昨日资金账单并生成待复核草稿'
+        grant.message = '已授权资金日账单（T+1）；已安排昨日账单，生成后按规则建立待复核草稿，当日付款/退款需等次日账单'
         write_tokens(grant, result, issued_at)
         attempt.encrypted_result = ''
         attempt.status = 'confirmed'

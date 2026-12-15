@@ -23,6 +23,9 @@ ALIASES = {
     'type': ['账务类型', '业务类型', '交易类型', 'type'],
     'trans_memo': ['备注', '商品名称', '商品说明', '摘要', 'trans_memo'],
     'other_account': ['对方账号', '对方账户', '交易对方', 'other_account'],
+    'other_name': ['对方名称', '对方户名', '对方姓名', 'other_name'],
+    'refund_request_no': ['商户退款单号', '退款请求号', 'out_request_no', 'refund_request_no'],
+    'orig_trade_no': ['原交易号', '原支付宝交易号', 'orig_trade_no'],
     'currency': ['币种', 'currency'],
 }
 
@@ -72,7 +75,7 @@ def normalized(row, *, source='accountlog', row_index=0, digest=''):
     if not serial: issues.append('缺资金流水唯一编号，不能跨来源自动去重或制证')
     if len(key)>150 or len(serial)>100: raise ValueError('账务流水标识过长')
     return dict(external_key=key,transaction_no=value('alipay_order_no')[:100],order_no=value('merchant_order_no')[:100],occurred_at=stamp,direction=direction,amount_fen=amount,currency=currency,
-        kind=value('type')[:80],description=(value('trans_memo') or value('biz_desc'))[:300],counterparty=value('other_account')[:200],raw=row,issues=issues)
+        kind=value('type')[:80],description=(value('trans_memo') or value('biz_desc'))[:300],counterparty=(value('other_name') or value('other_account'))[:200],raw=row,issues=issues)
 
 def decode(raw):
     for encoding in ('utf-8-sig','gb18030'):
