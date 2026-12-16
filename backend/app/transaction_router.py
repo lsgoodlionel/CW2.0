@@ -239,7 +239,7 @@ class TransactionReviewIn(BaseModel):
 def review(number:str,payload:TransactionReviewIn|None=None,db:Session=Depends(get_db),user=Depends(writer)):
     row=tenant_get(db,ExternalTransaction,number)
     if not row:raise HTTPException(404,'资金记录不存在')
-    svc.review(db,row,user.id,confirmed_business=bool(payload and payload.confirmed_sales_treatment));return {'reviewed':True,'voucher_id':row.voucher_id}
+    raise HTTPException(409,'交易来源复核已改为指定人员核对，请打开 /approvals?review_voucher_id='+str(row.voucher_id or '')+'，申请并由指定人员审核；旧接口不再直接复核')
 
 @router.get('/api/transaction-feed/statements/{number}/download')
 def download(number:str,db:Session=Depends(get_db),_=Depends(admin)):

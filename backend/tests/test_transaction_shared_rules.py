@@ -177,6 +177,6 @@ def test_http_shared_library_preview_bulk_drafts_and_unresolved_review_guard(con
     generated=client.post('/api/transaction-feed/generate',headers=headers,json={'ids':[r.id for r in records.values()]})
     assert generated.status_code==200 and all(r['status']=='draft' for r in generated.json())
     assert client.post('/api/transaction-feed/'+records['交易'].id+'/review',headers=headers).status_code==409
-    assert client.post('/api/transaction-feed/'+records['服务费'].id+'/review',headers=headers).status_code==200
+    assert client.post('/api/transaction-feed/'+records['服务费'].id+'/review',headers=headers).status_code==409
     feed=client.get('/api/transaction-feed',headers=headers)
     assert feed.status_code==200 and all(r['rule_href'].startswith('/financial-rules?') for r in feed.json()['items'])

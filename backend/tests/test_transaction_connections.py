@@ -224,7 +224,15 @@ def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeyp
     assert voucher and voucher.status=='draft' and db.query(models.Voucher).count()==1
     payload=dict(voucher_no=voucher.voucher_no,voucher_date=str(voucher.voucher_date),note=voucher.note,status='posted',required_attachment_kinds=['payment_record'],entries=[dict(account_id=e.account_id,sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)) for e in voucher.entries])
     assert client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload).status_code==409
-    assert client.post('/api/transaction-feed/'+row.id+'/review',headers=headers).status_code==200
+    assert client.post('/api/transaction-feed/'+row.id+'/review',headers=headers).status_code==409
+    reviewer=models.Employee(name='合成队列审核员',employee_no='QUEUE_REVIEW',status='active',position='财务审核')
+    db.add(reviewer);db.flush()
+    member=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==u.id));member.employee_id=reviewer.id
+    cfg.company(db).auditor_employee_id=reviewer.id;db.commit()
+    url='/api/vouchers/'+str(voucher.id)+'/transaction-review'
+    assert client.post(url+'/request',headers=headers,json={}).status_code==200
+    state=client.get(url,headers=headers).json()
+    assert client.post(url+'/decision',headers=headers,json={'instance_id':state['instance_id'],'approved':True,'fingerprint':state['fingerprint']}).status_code==200
     posted=client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload)
     assert posted.status_code==200,posted.text
     set_current_tenant(t.id);db.expire_all()

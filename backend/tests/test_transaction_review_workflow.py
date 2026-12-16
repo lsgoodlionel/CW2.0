@@ -228,3 +228,19 @@ def test_ordinary_finance_reviewer_uses_existing_permission_catalog(assigned,mon
     assert client.delete('/api/vouchers/'+str(v.id),headers=headers).status_code==403
     role.permissions=[p for p in role.permissions if p.perm!='approval:view'];db.commit()
     assert not flow.reviewer_permissions(user) and flow.candidates(db)==[]
+
+
+def test_legacy_endpoint_cannot_self_review_without_assigned_task(assigned,monkeypatch):
+    db,t,user,e,conn,emp,row,v=assigned
+    member=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==user.id))
+    member.is_tenant_admin=False;user._is_tenant_admin=False
+    role=models.Role(name='合成仅录入员')
+    role.permissions=[models.RolePermission(perm=p) for p in ('voucher:view','voucher:create','voucher:edit')]
+    user.roles=[role];db.commit()
+    client=http_app((db,t,user,e),monkeypatch);client.app.include_router(router)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(user.id,t.id)}
+    response=client.post('/api/transaction-feed/'+row.id+'/review',headers=headers)
+    assert response.status_code==409 and '/approvals?review_voucher_id='+str(v.id) in response.json()['detail']
+    db.expire_all()
+    assert row.reviewed_at is None and row.voucher_fingerprint=='' and not flow.pending(db,v.id)
+    assert not flow.context(db,v,user)['reviewed']
