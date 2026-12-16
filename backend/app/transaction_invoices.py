@@ -161,7 +161,7 @@ def queue_red(db, row, outer_id, actor):
         raise HTTPException(409, '请先生成已关联原销售的退款草稿')
     docs = list(db.scalars(select(TransactionDocument).where(
         TransactionDocument.tenant_id == row.tenant_id, TransactionDocument.connection_id == conn.id,
-        TransactionDocument.kind == 'invoice', TransactionDocument.business_ref == original_number(row))))
+        TransactionDocument.kind == 'invoice', TransactionDocument.business_ref == original_number(row,db))))
     blues = [d for d in docs if d.state == 'ready' and d.verification.get('source') == 'tenant_independent_signed_query'
              and d.verification['invoice']['invoice_type'] == 'BLUE' and svc.digest(d.content) == d.sha256]
     if len(blues) != 1:
@@ -194,7 +194,7 @@ def archive_red(db, doc, conn, request, fact):
     from .transaction_documents import attach
     row = db.scalar(select(ExternalTransaction).where(ExternalTransaction.tenant_id == conn.tenant_id,
         ExternalTransaction.connection_id == conn.id, ExternalTransaction.external_key == request['refund_external_key']).with_for_update())
-    if not row or not row.voucher_id or original_number(row) != doc.business_ref or row.order_no != request['order_no']:
+    if not row or not row.voucher_id or original_number(row,db) != doc.business_ref or row.order_no != request['order_no']:
         raise ValueError('退款原单不符')
     for other in db.scalars(select(TransactionDocument).where(TransactionDocument.tenant_id == conn.tenant_id,
             TransactionDocument.kind == 'invoice', TransactionDocument.state == 'ready', TransactionDocument.id != doc.id)):

@@ -8,20 +8,31 @@ from .intake_account_rules import Evidence
 from .tenant import tenant_get
 
 
-def original_number(row):
+def original_number(row, db=None):
+    if db is not None:
+        from .transaction_matching import view
+        row = view(db, row)
     return next((str(row.raw[k]).strip() for k in ('orig_trade_no','original_trade_no','原交易号') if row.raw.get(k)),row.transaction_no)
 
 
-def same_original(refund,original):
+def same_original(refund,original,db=None):
+    if db is not None:
+        from .transaction_matching import view
+        refund, original = view(db, refund), view(db, original)
+    if getattr(refund, '_matching_issues', []) or getattr(original, '_matching_issues', []):return False
     explicit=next((str(refund.raw[k]).strip() for k in ('orig_trade_no','original_trade_no','原交易号') if refund.raw.get(k)),'')
     if explicit:return explicit==original.transaction_no
-    return bool(refund.transaction_no and refund.transaction_no==original.transaction_no or refund.order_no and refund.order_no==original.order_no)
+    if refund.transaction_no and original.transaction_no:
+        return refund.transaction_no==original.transaction_no
+    return bool(refund.order_no and refund.order_no==original.order_no)
 
 
 def proposal(db,row,conn):
     if scenario(row)['key']!='refund':return None
+    from .transaction_matching import view,evidence
+    row=view(db,row)
     candidates=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==row.tenant_id,ExternalTransaction.connection_id==row.connection_id,ExternalTransaction.id!=row.id)))
-    originals=[r for r in candidates if r.direction!=row.direction and scenario(r)['key']!='refund' and same_original(row,r) and r.occurred_at<=row.occurred_at]
+    originals=[view(db,r) for r in candidates if r.direction!=row.direction and scenario(r)['key']!='refund' and same_original(row,r,db) and r.occurred_at<=row.occurred_at]
     if len(originals)!=1:return None  # 复用原通用退款流程的明确缺证/多候选提示，不按金额猜配。
     original=originals[0];voucher=tenant_get(db,models.Voucher,original.voucher_id) if original.voucher_id else None
     if not voucher:return None
@@ -37,7 +48,7 @@ def proposal(db,row,conn):
     fee=original.direction=='out' and keys=={'6603'} and original.kind in {'手续费','服务费','交易手续费','交易服务费','支付手续费','支付服务费','收单服务费','账户管理费'}
     if not sales and not fee:return None
     signal='支付宝手续费退回' if fee else '支付宝预收退款' if keys&{'2203','contract_liability'} else '支付宝退款'
-    result=dict(entries=[],issues=[],warnings=[],review_issues=[],provisional=False,rule_source='original_voucher',rule_name=('原订单手续费退回' if fee else '原订单预收退款' if signal=='支付宝预收退款' else '原订单销售退款')+'（支付宝）',rule_version='原单分录及累计未冲余额',rule_href='/financial-rules?tab=catalog&q='+signal,basis='完整原交易/商户订单号＋同企业同连接＋原分录科目/税额＋累计退款分摊到分；不按当前默认税率重算原单')
+    result=dict(entries=[],issues=[],warnings=[],review_issues=[],provisional=False,matching=evidence(row,original,voucher),rule_source='original_voucher',rule_name=('原订单手续费退回' if fee else '原订单预收退款' if signal=='支付宝预收退款' else '原订单销售退款')+'（支付宝）',rule_version='原单分录及累计未冲余额',rule_href='/financial-rules?tab=catalog&q='+signal,basis='完整原交易/商户订单号＋同企业同连接＋原分录科目/税额＋累计退款分摊到分；不按当前默认税率重算原单')
     def blocked(message):return {**result,'issues':[message]}
     if shared.system_pack_disabled(db,Evidence('neutral','payment_transaction_confirmed',(signal,),())):return blocked('本企业已停用对应支付宝退款默认规则，不自动重新启用')
     if len(list(db.scalars(select(ExternalTransaction.id).where(ExternalTransaction.tenant_id==row.tenant_id,ExternalTransaction.voucher_id==voucher.id))))!=1:return blocked('原凭证包含多笔资金，请先核订单分摊，不按整张凭证反冲')
@@ -50,7 +61,7 @@ def proposal(db,row,conn):
         if amount<=0 or amount!=amount.to_integral_value():return blocked('原单含借贷混合或非分精度明细，不自动比例冲销')
         slot=(e.account_id,e.sub_account);bases[slot]=bases.get(slot,0)+int(amount)
     if sum(bases.values())!=original.amount_fen:return blocked('原分录收入/预收/税额与原交易总额不平衡')
-    refunds=[r for r in candidates if r.direction==row.direction and scenario(r)['key']=='refund' and same_original(r,original) and r.voucher_id and (not row.voucher_id or r.voucher_id<row.voucher_id)]
+    refunds=[r for r in candidates if r.direction==row.direction and scenario(r)['key']=='refund' and same_original(r,original,db) and r.voucher_id and (not row.voucher_id or r.voucher_id<row.voucher_id)]
     previous=sum(r.amount_fen for r in refunds)
     if previous+row.amount_fen>original.amount_fen:return blocked('累计退款（含已生成草稿）超过原交易未冲余额')
     actual={slot:0 for slot in bases}
@@ -100,5 +111,5 @@ def proposal(db,row,conn):
             and sum(f['net_fen'] for f in all_red.values())<=sum(value for slot,value in bases.items() if slot not in tax_slots))
     if issued and (len(valid_blue)!=1 or len(red)!=1 or not cumulative_ok):result['review_issues'].append('原单已开蓝字发票，尚未核对同主体、原蓝票、本次净额/税额及累计限额的红字发票；退款草稿保留但不可直接复核过账')
     result['provisional']=bool(result['review_issues']);result['warnings']=list(result['review_issues'])
-    result['source_stamp']=digest([original.id,voucher.status,str(voucher.voucher_date),sorted((e.account_id,e.sub_account,str(e.debit),str(e.credit)) for e in voucher.entries),[(r.id,r.amount_fen,r.voucher_id) for r in sorted(refunds,key=lambda r:r.id)],sorted((d.id,d.sha256,d.verification.get('invoice',{})) for d in blue)])
+    result['source_stamp']=digest([result['matching'],original.id,voucher.status,str(voucher.voucher_date),sorted((e.account_id,e.sub_account,str(e.debit),str(e.credit)) for e in voucher.entries),[(r.id,r.amount_fen,r.voucher_id) for r in sorted(refunds,key=lambda r:r.id)],sorted((d.id,d.sha256,d.verification.get('invoice',{})) for d in blue)])
     return result

@@ -10,6 +10,8 @@ SALE_TYPES={'交易','交易收款','收单收款','销售收款','订阅','会�
 
 
 def invoice_fact(db,row):
+    from .transaction_matching import view
+    row=view(db,row)
     company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==row.tenant_id))
     for doc in db.scalars(select(TransactionDocument).where(TransactionDocument.tenant_id==row.tenant_id,TransactionDocument.connection_id==row.connection_id,TransactionDocument.kind=='invoice',TransactionDocument.state=='ready',TransactionDocument.business_ref==row.transaction_no)):
         fact=doc.verification.get('invoice',{})

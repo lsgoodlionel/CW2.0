@@ -14198,7 +14198,7 @@
     },
     {
       "path": "backend/app/transaction_alipay.py",
-      "sha256": "4380798d5965599b9f6e3f53c550216cf895afc46c9c465854ef833fe121a4db",
+      "sha256": "fbaf8fc0d9afc15a1cc47612f2860ddaab2e8217129b8f4ccc2b44351f288a3e",
       "symbols": [
         {
           "name": "invoice_fact",
@@ -14206,23 +14206,23 @@
         },
         {
           "name": "classification",
-          "line": 22
+          "line": 24
         },
         {
           "name": "amounts",
-          "line": 34
+          "line": 36
         },
         {
           "name": "confirmation_key",
-          "line": 49
+          "line": 51
         },
         {
           "name": "confirmed",
-          "line": 58
+          "line": 60
         },
         {
           "name": "confirm_review",
-          "line": 65
+          "line": 67
         }
       ],
       "usage_indices": [
@@ -14317,7 +14317,7 @@
     },
     {
       "path": "backend/app/transaction_documents.py",
-      "sha256": "7068780db92ceb43fa9d2551dcd0fecad5f5d47f23c4584bff396499a0a5cfb5",
+      "sha256": "c827b58333f3707f79ed92c76e6c79e0996ea7d0c549c5e264b963664b75f5a7",
       "symbols": [
         {
           "name": "queue_bill",
@@ -14365,7 +14365,7 @@
     },
     {
       "path": "backend/app/transaction_invoices.py",
-      "sha256": "c57f636e3a1cfffe06cfbcf88b278496c3a25323dc4776565b9bc12f66ebe191",
+      "sha256": "6806e4484a099381ad0c7cbe47dba833933e67ee518f053bca459630658c0e2e",
       "symbols": [
         {
           "name": "queue_owned_invoice",
@@ -14404,7 +14404,7 @@
     },
     {
       "path": "backend/app/transaction_links.py",
-      "sha256": "581823206cb7f9c074d6626f78729881bb83f9a9e35e183a2f6585e7072e093b",
+      "sha256": "9af691990a97538732f620fd7d293aa5702cccf30dba12be04d573b48d47db18",
       "symbols": [
         {
           "name": "siblings",
@@ -14412,11 +14412,31 @@
         },
         {
           "name": "link_orders",
-          "line": 15
+          "line": 32
         },
         {
           "name": "public",
-          "line": 24
+          "line": 49
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_matching.py",
+      "sha256": "c2ce878674e167c6ad7853273276ea6d84951b66160546f3a0662b8dad1c1ca8",
+      "symbols": [
+        {
+          "name": "view",
+          "line": 10
+        },
+        {
+          "name": "evidence",
+          "line": 89
+        },
+        {
+          "name": "attach",
+          "line": 102
         }
       ],
       "usage_indices": [],
@@ -14456,27 +14476,27 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "92d288a6f8428f47220379de0abe57a0403a5503ebdd95000ed907d227275e3b",
+      "sha256": "487d4df84c6a7a034a64b33e7b06a1c87145ae62980541312d06683a10b7a64a",
       "symbols": [
         {
           "name": "fen",
-          "line": 32
+          "line": 33
         },
         {
           "name": "normalized",
-          "line": 39
+          "line": 40
         },
         {
           "name": "decode",
-          "line": 80
-        },
-        {
-          "name": "csv_rows",
           "line": 86
         },
         {
+          "name": "csv_rows",
+          "line": 92
+        },
+        {
           "name": "statement_rows",
-          "line": 105
+          "line": 114
         }
       ],
       "usage_indices": [
@@ -14486,7 +14506,7 @@
     },
     {
       "path": "backend/app/transaction_platform.py",
-      "sha256": "428302ee0c1a9f9a9da1806a4da7b0fcd01aa335064d61838654bfe94307a83e",
+      "sha256": "0751fc925a607df25f0ab236a409790ed3cc89c215325ebbed2669d16485230e",
       "symbols": [
         {
           "name": "owner_configs",
@@ -14510,19 +14530,19 @@
         },
         {
           "name": "activity",
-          "line": 139
+          "line": 155
         },
         {
           "name": "summary",
-          "line": 173
+          "line": 191
         },
         {
           "name": "customer",
-          "line": 179
+          "line": 203
         },
         {
           "name": "supplement",
-          "line": 197
+          "line": 221
         }
       ],
       "usage_indices": [],
@@ -14566,7 +14586,7 @@
     },
     {
       "path": "backend/app/transaction_refunds.py",
-      "sha256": "0d9446aabfb660decc1fa8f0658bcf69b220fd055ba1316027067d583abf8b8f",
+      "sha256": "c783b2d6bc5c6618c22d5501b15ea63355617abf2036213b9f571181437f271d",
       "symbols": [
         {
           "name": "original_number",
@@ -14574,11 +14594,11 @@
         },
         {
           "name": "same_original",
-          "line": 15
+          "line": 18
         },
         {
           "name": "proposal",
-          "line": 21
+          "line": 30
         }
       ],
       "usage_indices": [
@@ -14589,7 +14609,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "14cf77509a76c6e06ec2c179ad75e1903765086379760c339fb1e99190a8f955",
+      "sha256": "d2958b7ea238405568526f8974e1dba2aff9fecc414707e92364d4f07c99324d",
       "symbols": [
         {
           "name": "admin",
@@ -14805,7 +14825,7 @@
     },
     {
       "path": "backend/app/transaction_scenarios.py",
-      "sha256": "f189fabbebfe3a18e359dc401929660594e0a0e95f39bc8c6ed4be3741392b79",
+      "sha256": "91c2f31830bd0d41268a22209f4aff3315f9f39bcbf8d7c0c77fa115679b90a0",
       "symbols": [
         {
           "name": "scenario",
@@ -14813,7 +14833,7 @@
         },
         {
           "name": "refund_proposal",
-          "line": 22
+          "line": 25
         }
       ],
       "usage_indices": [
@@ -14823,7 +14843,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "be2fb9691dbc956565825d8ae775dc4ca22587ac0af66d0862760b0080f6f97a",
+      "sha256": "fd818b5e50a21f04fd172ba0062420c9dfe17fcaf63a1745d12c447fd6e289b5",
       "symbols": [
         {
           "name": "now",
@@ -14871,27 +14891,27 @@
         },
         {
           "name": "row_out",
-          "line": 232
+          "line": 241
         },
         {
           "name": "evidence_blob",
-          "line": 234
+          "line": 243
         },
         {
           "name": "generate",
-          "line": 237
+          "line": 246
         },
         {
           "name": "fingerprint",
-          "line": 283
+          "line": 294
         },
         {
           "name": "review",
-          "line": 319
+          "line": 330
         },
         {
           "name": "ensure_postable",
-          "line": 353
+          "line": 364
         }
       ],
       "usage_indices": [
@@ -14902,7 +14922,7 @@
     },
     {
       "path": "backend/app/transaction_subscription.py",
-      "sha256": "5a210d54b7900630f63592e23ffc9139ffdc5438460a1bb6740dc55398fb1e8a",
+      "sha256": "4f163fca765ef00d96dcf94e1fb99552de3a1be15edd277c08533cb9c816b13e",
       "symbols": [
         {
           "name": "periods",
@@ -14930,35 +14950,35 @@
         },
         {
           "name": "generate",
-          "line": 235
+          "line": 237
         },
         {
           "name": "evidence_document",
-          "line": 272
+          "line": 274
         },
         {
           "name": "checked",
-          "line": 277
+          "line": 279
         },
         {
           "name": "review",
-          "line": 313
+          "line": 315
         },
         {
           "name": "ensure_postable",
-          "line": 334
+          "line": 336
         },
         {
           "name": "on_delete",
-          "line": 343
+          "line": 345
         },
         {
           "name": "scan",
-          "line": 356
+          "line": 358
         },
         {
           "name": "protect_source_update",
-          "line": 378
+          "line": 380
         }
       ],
       "usage_indices": [],

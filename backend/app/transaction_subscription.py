@@ -140,6 +140,8 @@ def confirm_unbilled(db,row,actor,basis):
 
 
 def plan(db,row):
+    from .transaction_matching import view
+    row=view(db,row)
     result=dict(ready=False,issues=[],lines=[],basis=BASIS,version=VERSION)
     try:
         info=platform.context(db,row)

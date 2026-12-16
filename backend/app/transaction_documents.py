@@ -70,7 +70,7 @@ def available(db,row):
     out=[]
     for doc in db.scalars(select(TransactionDocument).where(TransactionDocument.connection_id==row.connection_id,TransactionDocument.tenant_id==row.tenant_id,TransactionDocument.state=='ready')):
         if doc.kind=='official_bill' and matches(doc,row):out.append(doc)
-        elif doc.kind=='invoice' and invoice_matches(doc,row):out.append(doc)
+        elif doc.kind=='invoice' and invoice_matches(doc,row,db):out.append(doc)
     return out
 
 
@@ -138,7 +138,10 @@ def public(doc):
     return {k:getattr(doc,k) for k in ('id','kind','period','state','filename','mime_type','sha256','message','attempts','next_attempt_at','updated_at')}
 
 
-def invoice_matches(doc,row):
+def invoice_matches(doc,row,db=None):
+    if db is not None:
+        from .transaction_matching import view
+        row=view(db,row)
     request=doc.verification.get('request',{})
     if request.get('invoice_type') == 'RED':
         from .transaction_refunds import original_number

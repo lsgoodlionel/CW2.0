@@ -84,40 +84,55 @@ def order_info(db, order):
         notice='平台订阅订单为补充业务证据，不代替支付宝资金账单或履约/税务复核')
 
 
-def context(db, row, conn=None):
+def context(db, row, conn=None, *, project=True):
     if row.currency not in {'CNY','人民币','RMB'}:
         return None
     conn = conn or tenant_get(db, TransactionConnection, row.connection_id)
     ids = owner_configs(db, conn)
     if not ids:
         return None
+    if project:
+        from .transaction_matching import view
+        row=view(db,row)
+        if getattr(row,'_matching_issues',[]):return None
+    from .transaction_scenarios import scenario
+    kind = scenario(row)['key']
+    reference = str(row.raw.get('refund_request_no') or row.raw.get('out_request_no') or '').strip()
     from .transaction_refunds import original_number
     references = {v for v in (row.transaction_no, original_number(row)) if v}
-    if not references and not row.order_no:
+    if not references and not row.order_no and not reference:
         return None
     clauses = []
     if references:
         clauses.append(PaymentOrder.provider_trade_no.in_(references))
     if row.order_no:
         clauses.append(PaymentOrder.order_no == row.order_no)
+    if kind=='refund':
+        refund_refs={v for v in (reference,row.order_no) if v}
+        if refund_refs:
+            clauses.append(PaymentOrder.order_no.in_(select(PaymentRefund.order_no).where(
+                PaymentRefund.state=='succeeded',or_(PaymentRefund.id.in_(refund_refs),PaymentRefund.provider_refund_no.in_(refund_refs)))))
+    if not clauses:return None
     orders = list(db.scalars(paid_orders(ids).where(or_(*clauses)).limit(2)))
     if len(orders) != 1:
         return None
     order = orders[0]
     if row.order_no and row.order_no != order.order_no:
-        return None
+        if kind!='refund':return None
+        exact=db.scalar(select(PaymentRefund.id).where(PaymentRefund.order_no==order.order_no,
+            PaymentRefund.tenant_id==order.tenant_id,PaymentRefund.state=='succeeded',
+            or_(PaymentRefund.id==row.order_no,PaymentRefund.provider_refund_no==row.order_no)))
+        if not exact:return None
     if references and order.provider_trade_no not in references:
         return None
     result = order_info(db, order)
-    from .transaction_scenarios import scenario
-    kind = scenario(row)['key']
     if kind == 'refund':
         if row.direction != 'out':
             return None
         refunds = list(db.scalars(select(PaymentRefund).where(PaymentRefund.order_no == order.order_no,
             PaymentRefund.tenant_id == order.tenant_id, PaymentRefund.state == 'succeeded',
             PaymentRefund.amount_fen == row.amount_fen)))
-        reference = str(row.raw.get('refund_request_no') or row.raw.get('out_request_no') or '').strip()
+        if not reference and row.order_no!=order.order_no:reference=row.order_no
         if reference:
             refunds = [r for r in refunds if reference in {r.id, r.provider_refund_no}]
         if len(refunds) != 1:
@@ -125,6 +140,7 @@ def context(db, row, conn=None):
         refund = refunds[0]
         result.update(kind='refund', amount_fen=refund.amount_fen, refund_request_no=refund.id,
                       provider_refund_no=refund.provider_refund_no, refund_state=refund.state)
+        if getattr(row,'_matching',None):result['reference_evidence']=row._matching
     elif kind == 'fee':
         if row.direction != 'out' or row.amount_fen > order.amount_fen:
             return None
@@ -150,10 +166,12 @@ def activity(db, connection_id=None):
             continue
         orders = list(db.scalars(paid_orders(ids).where(PaymentOrder.paid_at >= svc.now()-timedelta(days=7))
             .order_by(PaymentOrder.paid_at.desc()).limit(50)))
+        refunds_for_orders=list(db.scalars(select(PaymentRefund).where(PaymentRefund.order_no.in_([o.order_no for o in orders]),PaymentRefund.state=='succeeded')))
+        refs=[o.order_no for o in orders]+[r.id for r in refunds_for_orders]+[r.provider_refund_no for r in refunds_for_orders if r.provider_refund_no]
         rows = list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id == conn.tenant_id,
             ExternalTransaction.connection_id == conn.id,or_(
                 ExternalTransaction.transaction_no.in_([o.provider_trade_no for o in orders]),
-                ExternalTransaction.order_no.in_([o.order_no for o in orders]))).limit(2000)))
+                ExternalTransaction.order_no.in_(refs))).limit(2000)))
         contexts=[v for r in rows if (v:=context(db,r,conn))]
         for order in orders:
             info = order_info(db, order)
@@ -170,10 +188,16 @@ def activity(db, connection_id=None):
     return out
 
 
-def summary(info):
-    label = {'payment':'收款', 'refund':'退款', 'fee':'手续费'}[info['kind']]
-    name = '支付宝' if info['kind'] == 'fee' else info['buyer_name']
-    return f"支付宝{label} {name[:45]} 平台订单{info['platform_order_no']} 支付宝{info['alipay_trade_no']}"[:190]
+def summary(info, row):
+    """与平台订单补充JSON复用同一已核上下文；CSV按列名取值，不硬编码列位。"""
+    info = info or {}
+    text = lambda value: str(value or '').strip()
+    prefix = text(info.get('buyer_name')) + text(info.get('plan_name'))
+    raw = row.raw or {}
+    kind = text(raw['type'] if 'type' in raw else row.kind)
+    memo = text(raw['trans_memo'] if 'trans_memo' in raw else row.description)
+    # 缺平台证据时不猜买方/套餐；空备注保留为空，完整字段仍留在原始附件。
+    return ((prefix + '-' if prefix else '') + kind + '-' + memo)[:200]
 
 
 def customer(db, info):

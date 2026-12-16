@@ -112,7 +112,7 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
     for row in rows:
         item=svc.row_out(row)
         p=svc.proposal(db,row)
-        item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href','platform_context')})
+        item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href','platform_context','matching')})
         if not row.voucher_id:
             item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
         items.append(item)
@@ -240,9 +240,9 @@ def documents_for_transaction(number:str,db:Session=Depends(get_db),_=Depends(fi
     if not row:raise HTTPException(404,'资金记录不存在')
     from .transaction_refunds import original_number
     from .transaction_scenarios import scenario
-    ref=original_number(row)
+    ref=original_number(row,db)
     candidates=list(db.scalars(select(TransactionDocument).where(TransactionDocument.connection_id==row.connection_id,((TransactionDocument.kind=='official_bill')&(TransactionDocument.period==row.occurred_at[:10]))|((TransactionDocument.kind=='invoice')&(TransactionDocument.business_ref==ref)))))
-    return dict(can_red=bool(row.direction=='out' and row.voucher_id and scenario(row)['key']=='refund' and auth_svc.user_has(_,'voucher','create')),can_retry=auth_svc.user_has(_,'voucher','create'),items=[{**documents.public(d),'matches_transaction':documents.matches(d,row) if d.kind=='official_bill' else documents.invoice_matches(d,row),'integrity_ok':d.state=='ready' and svc.digest(d.content)==d.sha256} for d in candidates if d.kind=='official_bill' or d.kind in {'invoice','ereceipt'} and ref and d.business_ref==ref],explanation='官方文件按完整流水号、金额、方向与时间核对；当日资金账单通常次日生成，已有原接口依据不会冒充单笔官方PDF。')
+    return dict(can_red=bool(row.direction=='out' and row.voucher_id and scenario(row)['key']=='refund' and auth_svc.user_has(_,'voucher','create')),can_retry=auth_svc.user_has(_,'voucher','create'),items=[{**documents.public(d),'matches_transaction':documents.matches(d,row) if d.kind=='official_bill' else documents.invoice_matches(d,row,db),'integrity_ok':d.state=='ready' and svc.digest(d.content)==d.sha256} for d in candidates if d.kind=='official_bill' or d.kind in {'invoice','ereceipt'} and ref and d.business_ref==ref],explanation='官方文件按完整流水号、金额、方向与时间核对；当日资金账单通常次日生成，已有原接口依据不会冒充单笔官方PDF。')
 
 
 @router.post('/api/transaction-feed/{number}/documents',status_code=202)
@@ -255,9 +255,9 @@ def queue_transaction_documents(number:str,db:Session=Depends(get_db),_=Depends(
     doc=documents.queue_bill(db,conn,row.occurred_at[:10],statement.run_id,retry=True)
     from .transaction_models import TransactionDocument
     from .transaction_refunds import original_number
-    ref=original_number(row)
+    ref=original_number(row,db)
     for pending in db.scalars(select(TransactionDocument).where(TransactionDocument.connection_id==conn.id,TransactionDocument.kind=='invoice',TransactionDocument.business_ref==ref,TransactionDocument.state.in_(['blocked','paused','awaiting']))):
-        if documents.invoice_matches(pending,row) and not (pending.lease_until and pending.lease_until>svc.now()):pending.state='queued';pending.next_attempt_at=svc.now();pending.message='已按本企业独立授权安排原开票申请续办'
+        if documents.invoice_matches(pending,row,db) and not (pending.lease_until and pending.lease_until>svc.now()):pending.state='queued';pending.next_attempt_at=svc.now();pending.message='已按本企业独立授权安排原开票申请续办'
     db.commit()
     return documents.public(doc)
 

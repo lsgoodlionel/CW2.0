@@ -15,6 +15,7 @@ ALIPAY_BILL = 'alipay_official_bill'
 ALIASES = {
     'account_log_id': ['账务流水号', '支付宝业务流水号', '资金流水号', '流水号', 'account_log_id'],
     'alipay_order_no': ['支付宝交易号', '支付宝订单号', '支付宝交易订单号', '交易号', 'alipay_order_no'],
+    'alipay_business_no': ['业务流水号'],
     'merchant_order_no': ['商户订单号', '商户交易号', '商户订单编号', 'merchant_order_no'],
     'trans_dt': ['入账时间', '记账时间', '交易时间', '发生时间', 'trans_dt'],
     'direction': ['收支类型', '收支方向', '收支', 'direction'],
@@ -37,10 +38,15 @@ def fen(value):
     except (InvalidOperation, TypeError, ValueError): raise ValueError('账单金额无效、超限或非分精度') from None
 
 def normalized(row, *, source='accountlog', row_index=0, digest=''):
+    row = dict(row)
+    # 业务流水与资金流水分别保存。退款行的商户列可能是原订单，也可能是退款标识，
+    # 只有显式字段或已核验平台映射才能确定退款请求号，不按列名一律改写。
     def value(k): return str(row.get(k) or '').strip().strip('\t')
     direction=value('direction').lower()
     direction={'收入':'in','入':'in','in':'in','income':'in','支出':'out','出':'out','out':'out','expense':'out'}.get(direction, '')
     issues=[]
+    if value('alipay_order_no') and value('alipay_business_no') and value('alipay_order_no')!=value('alipay_business_no'):
+        issues.append('支付宝交易号与业务流水号冲突，须核原账单，不自动选择其一')
     if row.get('income') not in (None,'') or row.get('expense') not in (None,''):
         incoming=fen(row.get('income') or 0);outgoing=abs(fen(row.get('expense') or 0))
         if incoming<0 or bool(incoming)==bool(outgoing): raise ValueError('收支列必须只有一列有金额，不能重复净额或忽略反向记录')
@@ -74,7 +80,7 @@ def normalized(row, *, source='accountlog', row_index=0, digest=''):
     key='ledger:'+serial if serial else 'source:'+digest+':'+str(row_index)
     if not serial: issues.append('缺资金流水唯一编号，不能跨来源自动去重或制证')
     if len(key)>150 or len(serial)>100: raise ValueError('账务流水标识过长')
-    return dict(external_key=key,transaction_no=value('alipay_order_no')[:100],order_no=value('merchant_order_no')[:100],occurred_at=stamp,direction=direction,amount_fen=amount,currency=currency,
+    return dict(external_key=key,transaction_no=(value('alipay_order_no') or value('alipay_business_no'))[:100],order_no=value('merchant_order_no')[:100],occurred_at=stamp,direction=direction,amount_fen=amount,currency=currency,
         kind=value('type')[:80],description=(value('trans_memo') or value('biz_desc'))[:300],counterparty=(value('other_name') or value('other_account'))[:200],raw=row,issues=issues)
 
 def decode(raw):
@@ -91,7 +97,10 @@ def csv_rows(raw):
         if not values:continue
         keys=[clean(v) for v in values]
         if header is None:
-            header={i:canonical for i,key in enumerate(keys) for canonical,aliases in ALIASES.items() if key in [clean(a) for a in aliases]}
+            header={}
+            for canonical,aliases in ALIASES.items():
+                candidates=[(rank,i) for rank,alias in enumerate(aliases) for i,key in enumerate(keys) if key==clean(alias)]
+                if candidates:header[min(candidates)[1]]=canonical
             if 'trans_dt' not in header.values() or not ({'trans_amount','income','expense'} & set(header.values())):header=None
             continue
         if all(not v.strip() for v in values):continue

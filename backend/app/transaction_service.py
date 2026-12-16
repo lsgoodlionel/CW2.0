@@ -165,20 +165,29 @@ def account(db,ident):
     return a if a and a.is_active else None
 
 def proposal(db,row):
+    from .transaction_matching import view,evidence
+    row=view(db,row)
     conn=cfg.checked(db,row.connection_id)
     from . import transaction_platform
     platform_context=transaction_platform.context(db,row,conn)
-    issues=list(row.issues)
+    issues=[*row.issues,*getattr(row,'_matching_issues',[])]
     if row.voucher_id:
         from .transaction_rules import resolve
         policy=resolve(db,conn,row)
         voucher=tenant_get(db,models.Voucher,row.voucher_id)
+        from .transaction_scenarios import scenario as detect_scenario,refund_proposal as generic_refund
+        matching=evidence(row,row,voucher)
+        if detect_scenario(row)['key']=='refund':
+            from .transaction_refunds import proposal as match_refund
+            refund_match=match_refund(db,row,conn)
+            if refund_match is None:refund_match=generic_refund(db,row,conn)
+            matching=(refund_match or {}).get('matching') or evidence(row)
         entries=[]
         if voucher:
             for e in voucher.entries:
                 a=account(db,e.account_id)
                 entries.append(dict(account_id=e.account_id,account_name=a.name if a else '科目已失效',account_code=a.code if a else '',sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)))
-        return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,
+        return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,matching=matching,
             warnings=policy['warnings'],provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
     if row.state!='pending':issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
@@ -222,9 +231,9 @@ def proposal(db,row):
     if business=='advance' and any((a:=account(db,e['account_id'])) and a.category=='profit' and Decimal(e['credit'])>0 for e in entries):
         issues.append('SaaS订阅收款须先记预收/合同负债，不能按收款当天确认收入；请调整该企业例外模板')
         entries=[]
-    if platform_context:
-        for entry in entries:entry['summary']=transaction_platform.summary(platform_context)
-    return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,platform_context=platform_context,
+    if conn.provider=='alipay':
+        for entry in entries:entry['summary']=transaction_platform.summary(platform_context,row)
+    return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,platform_context=platform_context,matching=(refund or {}).get('matching') or evidence(row),
         scenario=predicted,warnings=resolved['warnings'],provisional=resolved['provisional'],sales_confirmation_required=resolved.get('sales_confirmation_required',False),
         rule_source=resolved['rule_source'],rule_name=resolved['rule_name'],rule_version=resolved['rule_version'],rule_href=resolved['rule_href'],
         voucher_date=row.occurred_at[:10],basis=(refund or {}).get('basis') or resolved.get('basis') or '本企业交易例外；不推断税额、履约或跨期')
@@ -267,6 +276,8 @@ def generate(db,ids):
         db.add(attach_svc.make_attachment(kind='payment_record',original_name='支付宝资金依据-'+row.id[:8]+'.json',stored_path=path,mime_type='application/json',size_bytes=len(proof),voucher_id=voucher.id))
         row.voucher_id=voucher.id;row.state='draft';row.voucher_fingerprint='';row.reviewed_at=None
         db.flush()
+        from .transaction_matching import attach as attach_matching
+        attach_matching(db,row,voucher,p.get('matching'))
         transaction_platform.supplement(db,row)
         from . import transaction_documents as documents
         original=tenant_get(db,TransactionStatement,row.statement_id)
