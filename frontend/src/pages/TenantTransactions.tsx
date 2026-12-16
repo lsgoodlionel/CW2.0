@@ -6,7 +6,7 @@ import {http} from '../api'
 import {localTime} from '../time'
 import TransactionDocuments,{TransactionOrderChain} from '../components/TransactionDocuments'
 import SubscriptionRevenue from '../components/SubscriptionRevenue'
-import TransactionReviewButton from '../components/TransactionReviewButton'
+import TransactionReviewWorkflow from '../components/TransactionReviewWorkflow'
 import AlipayMerchantAuthorization from './AlipayMerchantAuthorization'
 import TransactionHistory from '../components/TransactionHistory'
 
@@ -138,14 +138,18 @@ export function TransactionConnections(){
  </Space>
 }
 
-export function TransactionFeed(){
+export function TransactionFeed({reviewVoucherId,embedded=false,onReviewed}:{reviewVoucherId?:number;embedded?:boolean;onReviewed?:()=>void}={}){
+ const [reviewQuery,setReviewQuery]=useSearchParams()
+ const targetVoucher=reviewVoucherId??Number(reviewQuery.get('review_voucher_id'))
  const [data,setData]=useState<any>({items:[],runs:[]}),[page,setPage]=useState(1),[selected,setSelected]=useState<React.Key[]>([]),[detail,setDetail]=useState<any>(null),[busy,setBusy]=useState(false)
  const navigate=useNavigate()
- async function load(){const r=await http.get('/transaction-feed',{params:{page,page_size:20}});setData(r.data)}
+ async function load(){if(embedded)return;const r=await http.get('/transaction-feed',{params:{page,page_size:20}});setData(r.data)}
+ useEffect(()=>{if(!Number.isSafeInteger(targetVoucher)||targetVoucher<=0)return;let active=true;void http.get('/vouchers/'+targetVoucher+'/transaction-review').then(async({data})=>{if(!data.transactions?.length){message.warning('该凭证没有交易接口来源');return}const r=await http.get('/transaction-feed/'+data.transactions[0].id+'/preview');if(active)setDetail(r.data)});return()=>{active=false}},[targetVoucher])
  useEffect(()=>{void load()},[page])
  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)void load()},15000);return()=>clearInterval(timer)},[page])
  async function generate(ids:React.Key[]){setBusy(true);try{const r=await http.post('/transaction-feed/generate',{ids});message.info('新增草稿 '+r.data.filter((v:any)=>v.status==='draft').length+'；其余请查看例外或既有归属');await load();setSelected([])}finally{setBusy(false)}}
  return <Space direction="vertical" style={{width:'100%'}}>
+  {!embedded&&<>
   <Alert type="info" showIcon message="接口资金记录 → 核来源/规则 → 生成草稿 → 人工复核 → 按凭证流程过账" description="不会将通知、交易账单和资金账单重复相加，不自动假定收入、成本或可抵扣税额。编号冲突、外币和缺业务规则集中作为例外。"/>
   <Space wrap><Button onClick={()=>navigate('/settings/transactions')}>本企业交易对接设置 / 同步账单</Button><Button onClick={()=>void load()}>刷新进度</Button>
    <Button loading={busy} type="primary" disabled={!data.items.some((r:any)=>r.ready&&!r.voucher_id)} onClick={()=>void generate(data.items.filter((r:any)=>r.ready&&!r.voucher_id).map((r:any)=>r.id))}>按企业模板处理本页可制证流水</Button>
@@ -169,7 +173,8 @@ export function TransactionFeed(){
    {title:'例外 / 核验提示',render:(_,r)=>r.lifecycle?.message||(r.issues?.length?r.issues:r.warnings||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填 / 操作历史</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
   ]}/>
   <Card title="任务与接收通知进度"><Table<any> rowKey="id" dataSource={data.runs} pagination={{pageSize:5}} columns={[{title:'日期',dataIndex:'period'},{title:'来源',dataIndex:'source',render:v=>({api:'接口拉取',request:'用户同步请求',file:'原账单文件',notify:'验签通知',platform_signal:'平台收款后资金查询'} as any)[v]||v},{title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果/原因',dataIndex:'message'}]}/></Card>
-  <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
+  </>}
+  <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>{setDetail(null);setReviewQuery(q=>{const n=new URLSearchParams(q);n.delete('review_voucher_id');return n})}} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
    <Descriptions column={1}><Descriptions.Item label="资金来源">{detail.transaction_no||detail.order_no} · {detail.occurred_at}</Descriptions.Item><Descriptions.Item label="原账单哈希">{detail.source.sha256}</Descriptions.Item><Descriptions.Item label="业务场景">{detail.proposal.scenario?.name || '已有凭证'}；{detail.proposal.scenario?.require}</Descriptions.Item><Descriptions.Item label="判定依据">{detail.proposal.basis||'已有凭证归属，禁止重复生成'}</Descriptions.Item></Descriptions>
    {detail.proposal.matching&&<Descriptions column={1} title="原交易自动追溯（关联证据与记账审核分别核对）">
     <Descriptions.Item label="支付宝原交易 / 业务流水号">{detail.proposal.matching.original_trade_no||detail.proposal.matching.source?.transaction_no||'尚未唯一确定'}</Descriptions.Item>
@@ -192,7 +197,7 @@ export function TransactionFeed(){
    {detail.proposal.associations?.length>0 && <Alert type="info" message={'完整交易/订单编号关联原件：'+detail.proposal.associations.map((a:any)=>a.document_id+(a.voucher_id?'（已制证，先核重复）':'')).join('、')}/>}
    <Space><Button disabled={!detail.proposal.ready} loading={busy} type="primary" onClick={async()=>{await generate([detail.id]);setDetail((await http.get('/transaction-feed/'+detail.id+'/preview')).data)}}>按当前规则生成完整草稿</Button>
    <Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看 / 调整统一财务模板</Button>
-   {detail.voucher_id&&<><Button onClick={()=>navigate('/vouchers/'+detail.voucher_id)}>核对/修改凭证</Button><TransactionReviewButton detail={detail} onDone={async()=>{await load();setDetail(null)}}/></>}
+   {detail.voucher_id&&<><Button onClick={()=>navigate('/vouchers/'+detail.voucher_id)}>核对/修改凭证</Button><TransactionReviewWorkflow voucherId={detail.voucher_id} salesConfirmation={detail.proposal.sales_confirmation_required} onChanged={()=>{onReviewed?.();void load();void http.get('/transaction-feed/'+detail.id+'/preview').then(r=>setDetail(r.data))}}/></>}
    </Space><Alert type="info" message={detail.review_hint}/>
   </Space>}</Modal>
  </Space>

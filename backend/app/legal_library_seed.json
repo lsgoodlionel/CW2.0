@@ -9459,7 +9459,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "41c9e0c9160849855eb43ff9fe339f562f0dd3703fa7770eb8301612dd0cd273",
+      "sha256": "1b6b257178df9142deac0764da4c42f7baccf42fc6ce0f24d319c9871dee305a",
       "symbols": [
         {
           "name": "hash_password",
@@ -9499,15 +9499,15 @@
         },
         {
           "name": "user_perms",
-          "line": 171
+          "line": 174
         },
         {
           "name": "user_has",
-          "line": 188
+          "line": 191
         },
         {
           "name": "platform_operator",
-          "line": 198
+          "line": 201
         }
       ],
       "usage_indices": [
@@ -14404,7 +14404,7 @@
     },
     {
       "path": "backend/app/transaction_lifecycle.py",
-      "sha256": "2034fac42f95972f7cfc21825845c91f3d7c218dcfe7e0441a04efca7be764ec",
+      "sha256": "a6f2b0df102a3dfacd17a6cec0dd5ce565caa43ecdd9f18ca16d400e231fafbb",
       "symbols": [
         {
           "name": "has_voucher_source",
@@ -14444,7 +14444,7 @@
         },
         {
           "name": "regenerate",
-          "line": 213
+          "line": 217
         }
       ],
       "usage_indices": [],
@@ -14664,160 +14664,228 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
-      "path": "backend/app/transaction_router.py",
-      "sha256": "cd33faf548710db04937ce631e2e60f07ad101135251b453794a85b06d28e18a",
+      "path": "backend/app/transaction_review.py",
+      "sha256": "7ed2ca26894e3347b397023c29e58f3f32eca68175848f567c01912fc48c3418",
       "symbols": [
         {
+          "name": "reviewer_permissions",
+          "line": 12
+        },
+        {
+          "name": "sources",
+          "line": 17
+        },
+        {
+          "name": "employee_for",
+          "line": 23
+        },
+        {
+          "name": "candidates",
+          "line": 33
+        },
+        {
+          "name": "pending",
+          "line": 49
+        },
+        {
+          "name": "context",
+          "line": 54
+        },
+        {
+          "name": "request",
+          "line": 84
+        },
+        {
+          "name": "guard_direct",
+          "line": 106
+        },
+        {
+          "name": "decide",
+          "line": 115
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
+      "path": "backend/app/transaction_router.py",
+      "sha256": "eaef4f525f97c065c2b3539c54bf09958972155c3c75a0c4f9ada20c340756d0",
+      "symbols": [
+        {
+          "name": "ReviewRequestIn",
+          "line": 23
+        },
+        {
+          "name": "ReviewDecisionIn",
+          "line": 28
+        },
+        {
           "name": "admin",
-          "line": 22
-        },
-        {
-          "name": "finance",
-          "line": 27
-        },
-        {
-          "name": "writer",
-          "line": 31
-        },
-        {
-          "name": "connections",
           "line": 36
         },
         {
-          "name": "save_connection",
-          "line": 40
+          "name": "finance",
+          "line": 41
         },
         {
-          "name": "upload_material",
-          "line": 50
+          "name": "writer",
+          "line": 45
         },
         {
-          "name": "RetireLegacyIn",
+          "name": "voucher_review_context",
+          "line": 51
+        },
+        {
+          "name": "request_voucher_review",
           "line": 59
         },
         {
-          "name": "retire_legacy",
-          "line": 65
+          "name": "transaction_review_tasks",
+          "line": 68
         },
         {
-          "name": "DayIn",
-          "line": 69
+          "name": "decide_voucher_review",
+          "line": 82
         },
         {
-          "name": "test_connection",
-          "line": 74
+          "name": "connections",
+          "line": 90
         },
         {
-          "name": "synchronize",
-          "line": 79
-        },
-        {
-          "name": "run_out",
-          "line": 91
-        },
-        {
-          "name": "scenarios",
+          "name": "save_connection",
           "line": 94
         },
         {
-          "name": "rule_library",
-          "line": 99
-        },
-        {
-          "name": "feed",
+          "name": "upload_material",
           "line": 104
         },
         {
-          "name": "preview",
-          "line": 131
+          "name": "RetireLegacyIn",
+          "line": 113
         },
         {
-          "name": "GenerateIn",
-          "line": 139
+          "name": "retire_legacy",
+          "line": 119
         },
         {
-          "name": "supplement_platform_evidence",
+          "name": "DayIn",
+          "line": 123
+        },
+        {
+          "name": "test_connection",
+          "line": 128
+        },
+        {
+          "name": "synchronize",
+          "line": 133
+        },
+        {
+          "name": "run_out",
           "line": 145
         },
         {
-          "name": "generate",
-          "line": 160
+          "name": "scenarios",
+          "line": 148
         },
         {
-          "name": "RegenerateIn",
-          "line": 164
+          "name": "rule_library",
+          "line": 153
         },
         {
-          "name": "regenerate",
-          "line": 172
+          "name": "feed",
+          "line": 158
         },
         {
-          "name": "TransactionReviewIn",
-          "line": 180
-        },
-        {
-          "name": "review",
+          "name": "preview",
           "line": 185
         },
         {
-          "name": "download",
-          "line": 191
+          "name": "GenerateIn",
+          "line": 193
         },
         {
-          "name": "import_statement",
+          "name": "supplement_platform_evidence",
           "line": 199
         },
         {
+          "name": "generate",
+          "line": 214
+        },
+        {
+          "name": "RegenerateIn",
+          "line": 218
+        },
+        {
+          "name": "regenerate",
+          "line": 226
+        },
+        {
+          "name": "TransactionReviewIn",
+          "line": 234
+        },
+        {
+          "name": "review",
+          "line": 239
+        },
+        {
+          "name": "download",
+          "line": 245
+        },
+        {
+          "name": "import_statement",
+          "line": 253
+        },
+        {
           "name": "ConfirmIn",
-          "line": 211
+          "line": 265
         },
         {
           "name": "confirm_source",
-          "line": 217
+          "line": 271
         },
         {
           "name": "notify",
-          "line": 227
+          "line": 281
         },
         {
           "name": "documents_for_transaction",
-          "line": 257
-        },
-        {
-          "name": "queue_transaction_documents",
-          "line": 270
-        },
-        {
-          "name": "transaction_document_download",
-          "line": 287
-        },
-        {
-          "name": "RedInvoiceRequest",
-          "line": 296
-        },
-        {
-          "name": "request_red",
-          "line": 301
-        },
-        {
-          "name": "subscription_plan",
           "line": 311
         },
         {
+          "name": "queue_transaction_documents",
+          "line": 324
+        },
+        {
+          "name": "transaction_document_download",
+          "line": 341
+        },
+        {
+          "name": "RedInvoiceRequest",
+          "line": 350
+        },
+        {
+          "name": "request_red",
+          "line": 355
+        },
+        {
+          "name": "subscription_plan",
+          "line": 365
+        },
+        {
           "name": "subscription_generate",
-          "line": 319
+          "line": 373
         },
         {
           "name": "subscription_review",
-          "line": 329
+          "line": 383
         },
         {
           "name": "SubscriptionTaxIn",
-          "line": 338
+          "line": 392
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 345
+          "line": 399
         }
       ],
       "usage_indices": [],
@@ -14907,7 +14975,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "dc1a95f60e34179dc13428dae44f2666dbb439b19f4734d991d8f689fc3b77c3",
+      "sha256": "56014beaf23d1a62a57e2607554fc1691638b954b15d86a70629c172a4e61113",
       "symbols": [
         {
           "name": "now",
@@ -14975,7 +15043,7 @@
         },
         {
           "name": "ensure_postable",
-          "line": 372
+          "line": 376
         }
       ],
       "usage_indices": [

@@ -78,9 +78,13 @@ export default function VoucherList() {
   const remove = (id: number) =>
     http.delete(`/vouchers/${id}`).then(() => { message.success('已删除'); load() })
       .catch((e) => message.error(e?.response?.data?.detail || '删除失败'))
-  const submitApproval = (id: number) =>
-    http.post(`/vouchers/${id}/submit`).then(() => { message.success('已提交审批'); load() })
-      .catch((e) => message.error(e?.response?.data?.detail || '提交失败'))
+  const submitApproval = async (id: number) => {
+    try {
+      const {data}=await http.get(`/vouchers/${id}/transaction-review`)
+      if(data.is_transaction_voucher&&!data.reviewed){message.info('请先由指定人员核对原账单与已保存分录，已打开该凭证的核对页');navigate(data.review_href);return}
+      await http.post(`/vouchers/${id}/submit`);message.success('已提交审批');load()
+    } catch(e:any){message.error(e?.response?.data?.detail || '提交失败')}
+  }
   const renderAttachmentStatus = (r: VoucherListItem) => {
     const missing = r.missing_attachment_kinds || []
     if (missing.length > 0) {
@@ -157,6 +161,7 @@ export default function VoucherList() {
       render: (_: unknown, r: VoucherListItem) => (
         <Space>
           <a onClick={() => navigate(`/vouchers/${r.id}`)}>编辑</a>
+          {r.transaction_review_href&&<a onClick={()=>navigate(r.transaction_review_href!)}>交易来源核对</a>}
           <a onClick={() => navigate(`/vouchers/new?copyFrom=${r.id}`)}>复制新建</a>
           {r.status === 'draft' && !r.workflow_instance_id && (
             <a onClick={() => submitApproval(r.id)}>提交审批</a>

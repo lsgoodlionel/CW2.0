@@ -15,7 +15,7 @@ APPROVER_TYPES = {
     "employee": "指定员工", "role": "按角色", "department_head": "部门负责人", "any": "任一管理层",
 }
 BIZ_TYPES = {"general": "通用", "expense_apply": "费用申请", "expense": "费用报销",
-             "contract": "合同", "tax": "税务申报", "voucher": "记账凭证(大额)"}
+             "contract": "合同", "tax": "税务申报", "voucher": "记账凭证(大额)","transaction_review":"交易来源核对（不自动过账）"}
 STATUS_LABEL = {"pending": "审批中", "approved": "已通过", "rejected": "已驳回", "cancelled": "已撤销"}
 
 
@@ -149,6 +149,7 @@ def _build_step_chain(db: Session, inst: models.WorkflowInstance,
 
 @router.post("/instances", response_model=schemas.InstanceOut, status_code=201)
 def submit_instance(payload: schemas.InstanceSubmit, db: Session = Depends(get_db)):
+    if payload.biz_type=='transaction_review':raise HTTPException(409,'请从凭证交易核对页申请指定人员核对')
     d = db.scalar(select(models.WorkflowDefinition)
                   .where(models.WorkflowDefinition.id == payload.definition_id)
                   .options(selectinload(models.WorkflowDefinition.steps)))
@@ -221,6 +222,8 @@ def _act(task_id: int, approve: bool, comment: str, db: Session) -> schemas.Inst
         raise HTTPException(status_code=404, detail="待办不存在")
     if task.result != "pending":
         raise HTTPException(status_code=409, detail="该待办已处理")
+    inst=tenant_get(db,models.WorkflowInstance,task.instance_id)
+    if inst and inst.biz_type=='transaction_review':raise HTTPException(409,'请打开本单交易核对页核原账单及分录后处理，不从通用通过按钮跳过核对')
     workflow_svc.act(db, task, approve, comment)
     inst = tenant_get(db, models.WorkflowInstance, task.instance_id)
     if inst is not None and inst.status == "approved":
@@ -258,6 +261,8 @@ def reassign_task(task_id: int, payload: schemas.TaskReassign, db: Session = Dep
     task = tenant_get(db, models.WorkflowTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="待办不存在")
+    inst=tenant_get(db,models.WorkflowInstance,task.instance_id)
+    if inst and inst.biz_type=='transaction_review':raise HTTPException(409,'交易核对需要有效财务任职和账号，请撤销后在交易核对页重新指派')
     if task.result != "pending":
         raise HTTPException(status_code=409, detail="仅未处理的待办可改派")
     if payload.employee_id is not None:
@@ -324,6 +329,7 @@ def delete_instance(inst_id: int, db: Session = Depends(get_db)):
     inst = tenant_get(db, models.WorkflowInstance, inst_id)
     if inst is None:
         raise HTTPException(status_code=404, detail="审批单不存在")
+    if inst.biz_type=='transaction_review':raise HTTPException(409,'交易来源核对保留审核轨迹，请撤销待办，不直接删除')
     _revert_biz(db, inst)
     db.execute(delete(models.WorkflowTask).where(models.WorkflowTask.instance_id == inst_id))
     db.delete(inst)

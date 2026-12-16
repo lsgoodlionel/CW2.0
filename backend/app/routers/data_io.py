@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 45
+EXPORT_VERSION = 46
 # 45：交易凭证删除/重建归档及引用恢复；旧程序不具备删除后显式重建保护。
 # 44：订阅分月草稿引用重映射与复核清除；旧程序不能解释月度收入过账保护。
 # 43：官方支付交易原件/可靠补件任务与非银行交易附件；恢复暂停补件、不重复导入资金。
@@ -632,6 +632,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     if scope_tid is not None and payload.get('platform_identity'):raise ValueError('企业备份不得包含平台身份与邮件配置')
     from .. import payment_backup
     payment_rows=payment_backup.prepare_restore(db,payload,scope_tid)
+    refs={v.get('ref') for v in payload.get('vouchers',[])}
+    if any(w.get('biz_id') not in refs for w in payload.get('workflow_instances',[]) if w.get('biz_type')=='transaction_review' and (w.get('biz_id') is not None or w.get('status')=='pending')):
+        raise HTTPException(400,'交易来源核对的凭证引用无效，未执行恢复')
     transaction_rows=transaction_backup.prepare(db,payload,scope_tid)
     workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
@@ -1167,6 +1170,13 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         voucher_count += 1
         if v.get("ref") is not None:
             ref_to_voucher[v["ref"]] = voucher
+
+    for inst in ref_to_instance.values():
+        if inst.biz_type=='transaction_review':
+            voucher=ref_to_voucher.get(inst.biz_id) if inst.biz_id is not None else None
+            if inst.biz_id is not None and not voucher:raise HTTPException(400,'交易核对凭证引用无效')
+            inst.biz_id=voucher.id if voucher else None
+            if inst.status=='pending':inst.status='cancelled'  # 恢复后来源复核清空，须显式重新发起。
 
     # 5. 凭证关联(按 ref 映射到新凭证)
     link_count = 0

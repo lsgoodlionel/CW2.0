@@ -19,6 +19,20 @@ from .transaction_models import TransactionConnection,TransactionRun,Transaction
 
 router=APIRouter(tags=['tenant-transactions'])
 
+
+class ReviewRequestIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    employee_id:int|None=Field(default=None,gt=0)
+
+
+class ReviewDecisionIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    instance_id:int=Field(gt=0)
+    approved:bool=Field(strict=True)
+    fingerprint:str=Field(default='',max_length=64)
+    confirmed_sales_treatment:bool=Field(default=False,strict=True)
+    comment:str=Field(default='',max_length=300)
+
 def admin(request:Request,user=Depends(current_user)):
     if get_current_tenant() is None:raise HTTPException(403,'请先选定企业')
     if not user or not (user.is_super_admin or getattr(user,'_is_tenant_admin',False)):raise HTTPException(403,'仅当前企业管理员可维护本企业交易连接')
@@ -31,6 +45,46 @@ def finance(user=Depends(current_user)):
 def writer(user=Depends(finance)):
     if not auth_svc.user_has(user,'voucher','create'):raise HTTPException(403,'需要当前企业凭证创建权限')
     return user
+
+
+@router.get('/api/vouchers/{voucher_id}/transaction-review')
+def voucher_review_context(voucher_id:int,db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_review import context
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    return context(db,voucher,user)
+
+
+@router.post('/api/vouchers/{voucher_id}/transaction-review/request')
+def request_voucher_review(voucher_id:int,payload:ReviewRequestIn,db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_review import request
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    return request(db,voucher,user,payload.employee_id)
+
+
+@router.get('/api/transaction-review/tasks')
+def transaction_review_tasks(db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_review import BIZ,context,employee_for
+    emp=employee_for(db,user)
+    rows=[]
+    for inst in db.scalars(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type==BIZ,
+            models.WorkflowInstance.status=='pending').order_by(models.WorkflowInstance.created_at.desc()).limit(200)):
+        if not (getattr(user,'_is_tenant_admin',False) or auth_svc.user_has(user,'approval','edit') or
+            (emp and any(t.approver_employee_id==emp.id for t in inst.tasks))):continue
+        voucher=tenant_get(db,models.Voucher,inst.biz_id)
+        if voucher:rows.append(context(db,voucher,user))
+    return rows
+
+
+@router.post('/api/vouchers/{voucher_id}/transaction-review/decision')
+def decide_voucher_review(voucher_id:int,payload:ReviewDecisionIn,db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_review import decide
+    if not auth_svc.user_has(user,'approval','approve'):raise HTTPException(403,'需要审批审核权限')
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    return decide(db,voucher,user,payload)
 
 @router.get('/api/company/transaction-connections')
 def connections(db:Session=Depends(get_db),_=Depends(admin)):

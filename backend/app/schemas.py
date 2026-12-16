@@ -556,6 +556,7 @@ class VoucherCreate(BaseModel):
 
 
 class VoucherListItem(BaseModel):
+    transaction_review_href: str | None = None
     model_config = ConfigDict(from_attributes=True)
     id: int
     voucher_no: str
@@ -587,6 +588,7 @@ class VoucherListItem(BaseModel):
 
 
 class VoucherDetail(BaseModel):
+    transaction_review_href: str | None = None
     model_config = ConfigDict(from_attributes=True)
     id: int
     voucher_no: str

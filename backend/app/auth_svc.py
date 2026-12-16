@@ -119,6 +119,9 @@ _PREFIX_MODULE = [
 
 def classify_perm(method: str, path: str) -> tuple[str, str] | None:
     """返回 (module, action);无法归类返回 None(仅需登录)。"""
+    if path=='/api/transaction-review/tasks':return 'approval','view'
+    if '/transaction-review/' in path:
+        return ('approval','approve') if path.endswith('/decision') else ('voucher','edit')
     # 此接口仅对请求给定事实做只读数学预览，不创建申报或读取额外人员资料。
     if method == "POST" and path == "/api/tax/personal-income/preview":
         return "tax", "view"

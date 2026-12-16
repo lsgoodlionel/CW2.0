@@ -12,6 +12,7 @@ from ..intake_guard import ensure_postable
 from .. import models, schemas, subaccounts_svc, auth_svc, workflow_svc
 from ..auth_mw import current_user
 from ..tenant import tenant_get
+from ..transaction_models import ExternalTransaction
 from ..voucher_attachments import (
     attachment_context,
     bank_transaction_ids,
@@ -96,6 +97,7 @@ def _related_attachments(db: Session, voucher_id: int) -> list[schemas.RelatedAt
 
 
 def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
+    from ..transaction_review import sources
     entries = []
     for e in voucher.entries:
         item = schemas.EntryOut.model_validate(e)
@@ -107,6 +109,7 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
     kind_counts, source_counts, kind_sources = attachment_context(db, [voucher.id]).get(
         voucher.id, ({}, {}, {"self": {}, "linked_voucher": {}, "linked_contract": {}}))
     return schemas.VoucherDetail(
+        transaction_review_href=f'/approvals?review_voucher_id={voucher.id}' if sources(db,voucher) else None,
         id=voucher.id,
         voucher_no=voucher.voucher_no,
         voucher_date=voucher.voucher_date,
@@ -212,6 +215,7 @@ def list_vouchers(
     )
     vouchers = db.scalars(stmt).all()
     ids = [v.id for v in vouchers]
+    transaction_ids=set(db.scalars(select(ExternalTransaction.voucher_id).where(ExternalTransaction.voucher_id.in_(ids))))
     link_counts = _link_counts(db, ids)
     contract_link_counts = _contract_link_counts(db, ids)
     attachment_context_by_id = attachment_context(db, ids)
@@ -219,6 +223,7 @@ def list_vouchers(
     items = []
     for v in vouchers:
         item = schemas.VoucherListItem.model_validate(v)
+        item.transaction_review_href=f'/approvals?review_voucher_id={v.id}' if v.id in transaction_ids else None
         item.entry_count = len(v.entries)
         item.attachment_count = len(v.attachments)
         item.attachment_kind_counts, item.attachment_source_counts, item.attachment_kind_source_counts = (
@@ -341,6 +346,16 @@ def update_voucher(
         raise HTTPException(status_code=404, detail="凭证不存在")
     from ..transaction_subscription import protect_source_update
     protect_source_update(db,voucher,payload)
+    from ..transaction_review import sources
+    transaction_rows=sources(db,voucher)
+    if transaction_rows and voucher.workflow_instance_id:
+        inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
+        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'交易凭证已进入业务审批，请先撤回或按调整流程处理')
+    retain_review=False
+    if transaction_rows and payload.status=='draft' and all(r.voucher_fingerprint for r in transaction_rows):
+        from ..transaction_service import fingerprint
+        try:retain_review=all(r.voucher_fingerprint==fingerprint(db,voucher,payload) for r in transaction_rows)
+        except HTTPException:pass
     _validate_accounts(db, payload)
     _validate_customer(db, payload.customer_id)
     if payload.status == "posted":
@@ -360,6 +375,9 @@ def update_voucher(
     # 整体替换分录(附件保留)
     voucher.entries.clear()
     _build_entries(db, voucher, payload)
+    if payload.status=='draft' and not retain_review:
+        for row in transaction_rows:
+            row.voucher_fingerprint='';row.reviewed_at=None;row.reviewer_id=None
     db.commit()
     return get_voucher(voucher_id, db)
 

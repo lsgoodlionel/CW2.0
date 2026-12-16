@@ -61,6 +61,7 @@ export default function VoucherEdit() {
   const [saving, setSaving] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [voucherStatus, setVoucherStatus] = useState('posted')
+  const [transactionReviewHref,setTransactionReviewHref]=useState<string|null>(null)
   const [intakeReview, setIntakeReview] = useState<IntakeReviewState | null>(null)
   const [businessContext, setBusinessContext] = useState(searchParams.get('businessContext') || '未说明')
   const [draftProposal, setDraftProposal] = useState<DraftProposal | null>(null)
@@ -161,6 +162,7 @@ export default function VoucherEdit() {
     http.get<VoucherDetail>(`/vouchers/${id}`).then((r) => {
       const v = r.data
       setVoucherStatus(v.status)
+      setTransactionReviewHref(v.transaction_review_href||null)
       form.setFieldsValue({
         voucher_date: dayjs(v.voucher_date), note: v.note,
         voucher_no: v.voucher_no, customer_id: v.customer_id ?? undefined,
@@ -330,7 +332,7 @@ export default function VoucherEdit() {
       voucher_date: values.voucher_date.format('YYYY-MM-DD'),
       note: values.note || '',
       customer_id: values.customer_id ?? null,
-      status: requestedStatus || (isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft')
+      status: requestedStatus || (isIntakeCreate || (isEdit && voucherStatus === 'draft')
         ? 'draft' : 'posted'),
       required_attachment_kinds: requiredKinds,
       entries: valid.map((e) => ({
@@ -445,6 +447,7 @@ export default function VoucherEdit() {
       extra={<Button onClick={() => navigate('/vouchers')}>返回列表</Button>}>
       {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
+      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message="交易接口凭证：保存仅保存草稿，来源复核与业务审批另行进行" description="先保存本页修改，再前往原账单与分录核对页申请指定人员核对。退款须先完成原收款复核/过账；未满足条件不会自动过账。" action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
       <PrepaidSchedule accounts={accounts} original={() => isEdit ? form.getFieldValue('voucher_no') : ''} />

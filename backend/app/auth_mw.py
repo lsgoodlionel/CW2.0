@@ -1,6 +1,6 @@
 """鉴权中间件:全站强制登录 + 按路径的权限校验。超管放行一切。"""
 from sqlalchemy import select
-from sqlalchemy.orm import noload
+from sqlalchemy.orm import noload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -38,7 +38,10 @@ def _load_user(uid: int):
             return None
         # 触发加载 roles/permissions(lazy selectin)后 expunge,供中间件与下游使用
         if not auth_svc.platform_operator(user):
-            db.refresh(user,['roles'])
+            # 初次平台身份判别使用noload；必须显式覆盖该加载策略，refresh仍会保留noload。
+            user=db.scalar(select(models.User).where(models.User.id==uid)
+                .options(selectinload(models.User.roles).selectinload(models.Role.permissions))
+                .execution_options(populate_existing=True))
             _ = [(r.id, [p.perm for p in r.permissions]) for r in user.roles]
             if is_saas() and (tid:=tenant_ctx.get_current_tenant()) is not None:
                 member=db.scalar(select(models.TenantMembership).where(models.TenantMembership.user_id==uid,models.TenantMembership.tenant_id==tid,models.TenantMembership.is_active.is_(True)))

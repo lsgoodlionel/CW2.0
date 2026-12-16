@@ -124,6 +124,7 @@ export const APPLY_TYPE_LABEL: Record<string, string> = {
 
 /** 审批流程的业务类型 */
 export const BIZ_TYPE_LABEL: Record<string, string> = {
+  transaction_review: '交易来源核对（不自动过账）',
   general: '通用',
   expense_apply: '费用申请',
   expense: '费用报销',

@@ -179,6 +179,8 @@ def before_delete(db,voucher,actor=None,reason='用户删除凭证'):
     db.scalar(select(models.Voucher).where(models.Voucher.id==voucher.id,models.Voucher.tenant_id==voucher.tenant_id)
         .with_for_update().execution_options(populate_existing=True))
     if voucher.status!='draft':raise HTTPException(409,'已过账或非草稿凭证不能直接删除，请按冲销或调整流程处理')
+    from .transaction_review import pending
+    if pending(db,voucher.id):raise HTTPException(409,'交易来源核对待办尚未结束，请先撤销待办再删除草稿')
     if voucher.workflow_instance_id:
         inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
         if inst and inst.status in {'pending','approved','running'}:
@@ -200,6 +202,8 @@ def before_delete(db,voucher,actor=None,reason='用户删除凭证'):
     if parent:record(db,parent,'monthly_deleted',voucher,actor,reason,month=monthly.period,
         monthly_review={k:monthly.verification.get(k) for k in ('reviewer_id','reviewed_at')})
     subscription_delete(db,voucher)
+    for review in db.scalars(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type=='transaction_review',models.WorkflowInstance.biz_id==voucher.id)):
+        review.biz_id=None  # 所有保护通过后解绑，保留审核轨迹，避免旧ID复用误指。
     for row in rows:
         record(db,row,'deleted',voucher,actor,reason)
         row.voucher_id=None;row.state='voucher_deleted';row.voucher_fingerprint='';row.reviewed_at=None;row.reviewer_id=None

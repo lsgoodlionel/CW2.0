@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 315 个类型。
+ * 共 317 个类型。
  */
 /* eslint-disable */
 
@@ -2264,6 +2264,14 @@ export interface ReverseStress {
   linear_valid_to?: number | string | null
 }
 
+export interface ReviewDecisionIn {
+  instance_id: number
+  approved: boolean
+  fingerprint?: string
+  confirmed_sales_treatment?: boolean
+  comment?: string
+}
+
 export interface ReviewIn {
   fingerprint: string
   decision: 'submit' | 'accept' | 'reject'
@@ -2271,6 +2279,10 @@ export interface ReviewIn {
   evidence: string
   listing_status?: 'unspecified' | 'nonlisted' | 'domestic_listed' | 'cross_listed' | 'early_adopter'
   notes_workspace_id?: number | null
+}
+
+export interface ReviewRequestIn {
+  employee_id?: number | null
 }
 
 export interface Risk {
@@ -2954,6 +2966,7 @@ export interface VoucherCreate {
 }
 
 export interface VoucherDetail {
+  transaction_review_href: string | null
   id: number
   voucher_no: string
   voucher_date: string
@@ -2984,6 +2997,7 @@ export interface VoucherLinkCreate {
 }
 
 export interface VoucherListItem {
+  transaction_review_href: string | null
   id: number
   voucher_no: string
   voucher_date: string

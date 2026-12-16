@@ -3,6 +3,9 @@ import {
   Card, Table, Tag, Button, Space, Modal, Form, Input, Select, Alert, Timeline,
   Divider, message, Popconfirm,
 } from 'antd'
+import {useSearchParams} from 'react-router-dom'
+import {TransactionFeed} from './TenantTransactions'
+import {TransactionReviewQueue} from '../components/TransactionReviewWorkflow'
 import { PlusOutlined } from '@ant-design/icons'
 import {
   http, WorkflowDef, WorkflowInstance, Employee, AuthUser, ExpenseClaim, ExpenseApplication,
@@ -20,6 +23,10 @@ type BizDoc =
   | null
 
 export default function ApprovalCenter() {
+  const [reviewQuery,setReviewQuery]=useSearchParams()
+  const reviewId=Number(reviewQuery.get('review_voucher_id'))
+  const [reviewRefresh,setReviewRefresh]=useState(0)
+  const openReview=(id:number)=>setReviewQuery(q=>{const next=new URLSearchParams(q);next.set('review_voucher_id',String(id));return next})
   const [me, setMe] = useState<AuthUser | null>(null)
   const [actorId, setActorId] = useState<number | undefined>()
   const [defs, setDefs] = useState<WorkflowDef[]>([])
@@ -98,6 +105,7 @@ export default function ApprovalCenter() {
   }
 
   const act = (inst: WorkflowInstance, approve: boolean) => {
+    if(inst.biz_type==='transaction_review'&&inst.biz_id){setDetail(null);openReview(inst.biz_id);return}
     const task = pendingTask(inst)
     if (!task) { message.warning('该单当前步骤不由你审批'); return }
     let comment = ''
@@ -129,9 +137,10 @@ export default function ApprovalCenter() {
     ...(withAction ? [{
       title: '操作', width: 160, render: (_: unknown, r: WorkflowInstance) => (
         <Space>
+          {r.biz_type==='transaction_review'&&r.biz_id?<Button onClick={()=>openReview(r.biz_id!)}>核对原账单与分录</Button>:<>
           <a onClick={() => openDetail(r)}>查看</a>
           <a onClick={() => act(r, true)}>通过</a>
-          <a style={{ color: '#cf1322' }} onClick={() => act(r, false)}>驳回</a>
+          <a style={{ color: '#cf1322' }} onClick={() => act(r, false)}>驳回</a></>}
         </Space>
       ),
     }] : []),
@@ -139,6 +148,8 @@ export default function ApprovalCenter() {
 
   return (
     <Card>
+      <TransactionReviewQueue onOpen={openReview} refreshKey={reviewRefresh}/>
+      {Number.isSafeInteger(reviewId)&&reviewId>0&&<TransactionFeed reviewVoucherId={reviewId} embedded onReviewed={()=>{setReviewRefresh(v=>v+1);loadTodos();loadAll()}}/>}
       <Space wrap style={{ marginBottom: 12 }}>
         <span>当前审批人身份:</span>
         <Select allowClear showSearch placeholder="选择你的员工身份" style={{ width: 240 }}
@@ -168,6 +179,7 @@ export default function ApprovalCenter() {
         ] : null}>
         {detail && (
           <>
+            {detail.biz_type==='transaction_review'&&detail.biz_id&&<Button type="primary" onClick={()=>{setDetail(null);openReview(detail.biz_id!)}}>打开交易来源核对页</Button>}
             <p><b>{detail.title}</b> · 申请人 {detail.applicant_name || '-'} ·
               <Tag style={{ marginLeft: 6 }}>{BIZ_TYPE_LABEL[detail.biz_type] || detail.biz_type}</Tag>
               <Tag color={STATUS_COLOR[detail.status]}>{WF_STATUS_LABEL[detail.status]}</Tag></p>

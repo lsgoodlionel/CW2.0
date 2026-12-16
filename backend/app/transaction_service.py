@@ -188,7 +188,7 @@ def proposal(db,row,*,allow_deleted=False):
             for e in voucher.entries:
                 a=account(db,e.account_id)
                 entries.append(dict(account_id=e.account_id,account_name=a.name if a else '科目已失效',account_code=a.code if a else '',sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)))
-        return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,matching=matching,
+        return dict(transaction_id=row.id,ready=False,issues=[*issues,*policy.get('issues',[]),'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,matching=matching,
             warnings=policy['warnings'],review_issues=policy.get('review_issues',[]),provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
     if row.state!='pending' and not allow_deleted:issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
@@ -333,9 +333,13 @@ def fingerprint(db,voucher,payload=None):
     kinds=sorted(source.required_attachment_kinds if payload else parse_required_attachment_kinds(voucher.required_attachment_kinds))
     return digest({'date':str(source.voucher_date),'note':source.note,'number':source.voucher_no or voucher.voucher_no,'customer':source.customer_id,'required_kinds':kinds,'entries':[(e.account_id,e.sub_account,str(Decimal(e.debit).quantize(Decimal('.01'))),str(Decimal(e.credit).quantize(Decimal('.01'))),e.summary) for e in source.entries],'source':facts,'attachments':attachments,'company':cfg.company_stamp(cfg.company(db))})
 
-def review(db,row,actor_id,confirmed_business=False):
-    voucher=tenant_get(db,models.Voucher,row.voucher_id) if row.voucher_id else None
+def review(db,row,actor_id,confirmed_business=False,*,commit=True,assigned_review_id=None):
+    lock(db)
+    db.scalar(select(models.Tenant).where(models.Tenant.id==row.tenant_id).with_for_update())
+    voucher=db.scalar(select(models.Voucher).where(models.Voucher.id==row.voucher_id,models.Voucher.tenant_id==row.tenant_id).with_for_update().execution_options(populate_existing=True)) if row.voucher_id else None
     if not voucher or voucher.status!='draft' or voucher.workflow_instance_id:raise HTTPException(409,'仅未提交审批的草稿可复核')
+    from .transaction_review import guard_direct
+    guard_direct(db,voucher,actor_id,assigned_review_id)
     from .transaction_rules import resolve
     if confirmed_business:
         from .transaction_alipay import confirm_review
@@ -367,7 +371,7 @@ def review(db,row,actor_id,confirmed_business=False):
         item.voucher_fingerprint=stamp;item.reviewed_at=now();item.reviewer_id=actor_id
         from .transaction_lifecycle import record
         record(db,item,'reviewed',voucher,db.get(models.User,actor_id))
-    db.commit()
+    if commit:db.commit()
 
 def ensure_postable(db,voucher,payload=None):
     from .transaction_subscription import ensure_postable as subscription_guard
