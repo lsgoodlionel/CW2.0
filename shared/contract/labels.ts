@@ -71,6 +71,8 @@ export const APPROVER_TYPE_LABEL: Record<string, string> = {
   role: '按角色',
   department_head: '部门负责人',
   any: '任一管理层',
+  finance: '企业会计主管/审核岗',
+  voucher_authority: '企业管理层/股东授权岗',
 }
 
 /** 审批实例状态 */
@@ -119,7 +121,9 @@ export const APPLY_TYPE_LABEL: Record<string, string> = {
 
 /** 审批流程的业务类型 */
 export const BIZ_TYPE_LABEL: Record<string, string> = {
-  transaction_review: '交易来源核对（不自动过账）',
+  transaction_review: '交易来源核对',
+  voucher: '凭证入账财务审核',
+  voucher_large: '大额凭证分级授权',
   general: '通用',
   expense_apply: '费用申请',
   expense: '费用报销',

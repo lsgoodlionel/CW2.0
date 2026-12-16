@@ -447,7 +447,7 @@ export default function VoucherEdit() {
       extra={<Button onClick={() => navigate('/vouchers')}>返回列表</Button>}>
       {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
-      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message="交易接口凭证：保存仅保存草稿，来源复核与业务审批另行进行" description="先保存本页修改，再前往原账单与分录核对页申请指定人员核对。退款须先完成原收款复核/过账；未满足条件不会自动过账。" action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
+      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账；更正请走冲销或调整流程'} description="先保存本页修改，再前往核对页申请指定人员。明确同意入账且符合预设同人审核时可连续完成；其他授权仍按企业流程。退款须先满足原收款等依赖。" action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
       <PrepaidSchedule accounts={accounts} original={() => isEdit ? form.getFieldValue('voucher_no') : ''} />

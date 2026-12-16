@@ -57,7 +57,7 @@ def ledger(keys,monkeypatch):
         setup=create_engine(url)
         with setup.begin() as c:c.execute(text('CREATE SCHEMA '+schema))
         setup.dispose()
-        engine=create_engine(url,connect_args={'options':'-csearch_path='+schema})
+        engine=create_engine(url,connect_args={'options':'-csearch_path='+schema+' -cstatement_timeout=30000 -clock_timeout=10000'})
     else:engine=create_engine('sqlite://',connect_args={'check_same_thread':False},poolclass=StaticPool)
     Base.metadata.create_all(engine)
     with Session(engine) as db:

@@ -46,6 +46,9 @@ def resolve_approver(db: Session, step: models.WorkflowStep,
     这样董事会股东发起、或系统管理员(无部门)发起时,仍能由股东完成审批。
     """
     t = step.approver_type
+    if t in {'finance','voucher_authority'}:
+        from .voucher_approval import resolve
+        return resolve(db,t)
     if t == "employee":
         return step.approver_employee_id
     if t == "role":

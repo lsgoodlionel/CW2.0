@@ -38,6 +38,7 @@ def candidates(db):
     users=db.execute(query).all()
     for emp in company_staff.candidates(db):
         if not company_staff.titles(emp)&company_staff.TITLES['auditor']:continue
+        if any('出纳' in title for title in company_staff.titles(emp)):continue
         for user,member in users:
             if member and not member.is_active:continue
             bound=member.employee_id if member and member.employee_id is not None else user.employee_id
@@ -70,7 +71,8 @@ def context(db, voucher, user):
     company=svc.cfg.company(db)
     selected=next((e.id for role in ('auditor','accountant') if (e:=company_staff.resolve(db,company,role)) and e.id in {v['id'] for v in options}),None)
     assigned=tenant_get(db,models.Employee,task.approver_employee_id) if task and task.approver_employee_id else None
-    return dict(is_transaction_voucher=True,voucher_id=voucher.id,voucher_no=voucher.voucher_no,reviewed=reviewed,
+    from .voucher_approval import preview
+    return dict(entry_processing=preview(db,voucher,user),is_transaction_voucher=True,voucher_id=voucher.id,voucher_no=voucher.voucher_no,voucher_total=str(voucher.total_debit),reviewed=reviewed,
         fingerprint=stamp,issues=list(dict.fromkeys(issues)),review_href=f'/approvals?review_voucher_id={voucher.id}',
         transaction_href=f'/vouchers?transactions=1&review_voucher_id={voucher.id}',
         transactions=[dict(id=r.id,transaction_no=r.transaction_no,kind=r.kind) for r in rows],
@@ -78,7 +80,7 @@ def context(db, voucher, user):
         assigned_name=assigned.name if assigned else '',can_request=auth_svc.user_has(user,'voucher','edit'),
         can_decide=bool(task and emp and emp.id==task.approver_employee_id and emp.id in {e['id'] for e in options}
             and reviewer_permissions(user)),
-        guidance='先保存草稿，再由本企业审核/会计主管任职且已绑定有效账号的指定人员核对原件和分录；核对通过只留复核记录，之后另行提交业务审批或过账。')
+        guidance='来源核对与入账授权可连续处理：仅核对则保留草稿；明确勾选入账同意且符合预设同人财务审核时复用核对，大额授权和企业自定义步骤仍流转给指定人员。显式出纳任职不能兼任本流程稽核。')
 
 
 def request(db,voucher,user,employee_id=None):
@@ -113,6 +115,7 @@ def guard_direct(db,voucher,actor_id,assigned_review_id=None):
 
 
 def decide(db,voucher,user,payload):
+    if payload.approved and getattr(payload,'confirmed_posting',False) and not getattr(payload,'continue_after_review',False):raise HTTPException(422,'同意本次入账时须勾选连续办理；仅核对请取消入账同意')
     if not payload.approved and len(payload.comment.strip())<8:raise HTTPException(422,'退回核对须填写至少8字具体原因')
     svc.lock(db);db.scalar(select(models.Tenant).where(models.Tenant.id==voucher.tenant_id).with_for_update())
     voucher=db.scalar(select(models.Voucher).where(models.Voucher.id==voucher.id).with_for_update().execution_options(populate_existing=True))
@@ -133,4 +136,12 @@ def decide(db,voucher,user,payload):
     from .workflow_svc import act
     act(db,task,payload.approved,payload.comment)
     db.add(models.OperationLog(action_type='voucher',action='交易来源核对通过' if payload.approved else '交易来源核对退回',method='POST',path=f'/api/vouchers/{voucher.id}/transaction-review/decision',entity_id=voucher.id,operator=user.username,summary=payload.comment or '仅来源复核，不自动过账',status_code=200))
-    db.commit();return dict(reviewed=payload.approved,existing=False)
+    continuation=None
+    if payload.approved and getattr(payload,'continue_after_review',False):
+        db.flush()
+        try:
+            with db.begin_nested():
+                from .voucher_approval import continue_entry
+                continuation=continue_entry(db,voucher,user,getattr(payload,'confirmed_posting',False),payload.fingerprint)
+        except HTTPException as exc:continuation=dict(status='needs_attention',message=str(exc.detail),voucher_id=voucher.id)
+    db.commit();return dict(reviewed=payload.approved,existing=False,continuation=continuation)

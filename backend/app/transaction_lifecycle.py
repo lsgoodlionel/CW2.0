@@ -202,7 +202,7 @@ def before_delete(db,voucher,actor=None,reason='用户删除凭证'):
     if parent:record(db,parent,'monthly_deleted',voucher,actor,reason,month=monthly.period,
         monthly_review={k:monthly.verification.get(k) for k in ('reviewer_id','reviewed_at')})
     subscription_delete(db,voucher)
-    for review in db.scalars(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type=='transaction_review',models.WorkflowInstance.biz_id==voucher.id)):
+    for review in db.scalars(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type.in_(('transaction_review','voucher')),models.WorkflowInstance.biz_id==voucher.id)):
         review.biz_id=None  # 所有保护通过后解绑，保留审核轨迹，避免旧ID复用误指。
     for row in rows:
         record(db,row,'deleted',voucher,actor,reason)

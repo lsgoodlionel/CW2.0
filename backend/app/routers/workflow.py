@@ -8,14 +8,16 @@ from ..intake_guard import ensure_postable
 from .. import models, schemas, workflow_svc
 from ..schemas_read import ApproverCheckOut, WorkflowMetaOut
 from ..tenant import tenant_get
+from ..auth_mw import current_user
 
 router = APIRouter(prefix="/api/workflow", tags=["workflow"])
 
 APPROVER_TYPES = {
     "employee": "指定员工", "role": "按角色", "department_head": "部门负责人", "any": "任一管理层",
+    "finance":"企业会计主管/审核岗","voucher_authority":"企业管理层/股东授权岗",
 }
 BIZ_TYPES = {"general": "通用", "expense_apply": "费用申请", "expense": "费用报销",
-             "contract": "合同", "tax": "税务申报", "voucher": "记账凭证(大额)","transaction_review":"交易来源核对（不自动过账）"}
+             "contract": "合同", "tax": "税务申报", "voucher": "凭证入账财务审核","voucher_large":"大额凭证分级授权","transaction_review":"交易来源核对"}
 STATUS_LABEL = {"pending": "审批中", "approved": "已通过", "rejected": "已驳回", "cancelled": "已撤销"}
 
 
@@ -59,6 +61,9 @@ def update_definition(def_id: int, payload: schemas.WorkflowDefIn, db: Session =
     d = tenant_get(db, models.WorkflowDefinition, def_id)
     if d is None:
         raise HTTPException(status_code=404, detail="流程不存在")
+    if d.biz_type=='transaction_review':raise HTTPException(409,'来源核对流程按凭证生成并保留轨迹，请在审批中心处理，不编辑为入账审批模板')
+    if d.biz_type in {'voucher','voucher_large'} and db.scalar(select(models.WorkflowInstance.id).where(models.WorkflowInstance.definition_id==d.id,models.WorkflowInstance.status=='pending').limit(1)):
+        raise HTTPException(409,'凭证流程存在进行中审批，请先结束/撤销，或新建流程版本，不修改在途审核依据')
     d.name, d.biz_type, d.note, d.is_active = payload.name, payload.biz_type, payload.note, payload.is_active
     d.steps.clear()
     for i, s in enumerate(payload.steps, start=1):
@@ -74,6 +79,8 @@ def delete_definition(def_id: int, db: Session = Depends(get_db)):
     d = tenant_get(db, models.WorkflowDefinition, def_id)
     if d is None:
         raise HTTPException(status_code=404, detail="流程不存在")
+    if db.scalar(select(models.WorkflowInstance.id).where(models.WorkflowInstance.definition_id==d.id).limit(1)):
+        raise HTTPException(409,'流程已有审批记录，不能删除历史依据；请停用或新建流程版本')
     db.delete(d)
     db.commit()
 
@@ -207,16 +214,16 @@ def my_tasks(employee_id: int = Query(...), pending: bool = True, db: Session = 
 
 
 @router.post("/tasks/{task_id}/approve", response_model=schemas.InstanceOut)
-def approve_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db)):
-    return _act(task_id, True, payload.comment, db)
+def approve_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db),user=Depends(current_user)):
+    return _act(task_id, True, payload.comment, db,user)
 
 
 @router.post("/tasks/{task_id}/reject", response_model=schemas.InstanceOut)
-def reject_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db)):
-    return _act(task_id, False, payload.comment, db)
+def reject_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db),user=Depends(current_user)):
+    return _act(task_id, False, payload.comment, db,user)
 
 
-def _act(task_id: int, approve: bool, comment: str, db: Session) -> schemas.InstanceOut:
+def _act(task_id: int, approve: bool, comment: str, db: Session,user=None) -> schemas.InstanceOut:
     task = tenant_get(db, models.WorkflowTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="待办不存在")
@@ -224,6 +231,16 @@ def _act(task_id: int, approve: bool, comment: str, db: Session) -> schemas.Inst
         raise HTTPException(status_code=409, detail="该待办已处理")
     inst=tenant_get(db,models.WorkflowInstance,task.instance_id)
     if inst and inst.biz_type=='transaction_review':raise HTTPException(409,'请打开本单交易核对页核原账单及分录后处理，不从通用通过按钮跳过核对')
+    if inst and inst.biz_type=='voucher':
+        from ..transaction_review import employee_for,reviewer_permissions,candidates
+        employee=employee_for(db,user)
+        if not employee or employee.id!=task.approver_employee_id or not reviewer_permissions(user):raise HTTPException(403,'凭证入账审批须由当前登录账号实际绑定的指定人员处理')
+        from ..voucher_approval import definition
+        voucher=tenant_get(db,models.Voucher,inst.biz_id)
+        if not voucher or definition(db,voucher).id!=inst.definition_id:raise HTTPException(409,'凭证审批规则或阈值已变化，请撤销后按最新规则重新提交')
+        step=db.scalar(select(models.WorkflowStep).where(models.WorkflowStep.definition_id==inst.definition_id,models.WorkflowStep.step_no==task.step_no))
+        if step and step.approver_type=='finance' and employee.id not in {p['id'] for p in candidates(db)}:raise HTTPException(403,'当前人员已不具备有效财务审核任职')
+        if step and step.approver_type=='voucher_authority' and not ({employee.role_type}|{p.role_type for p in employee.positions}) & {'management','shareholder'}:raise HTTPException(403,'当前人员已不具备管理层/股东授权任职')
     workflow_svc.act(db, task, approve, comment)
     inst = tenant_get(db, models.WorkflowInstance, task.instance_id)
     if inst is not None and inst.status == "approved":

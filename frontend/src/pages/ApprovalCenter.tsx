@@ -106,6 +106,7 @@ export default function ApprovalCenter() {
 
   const act = (inst: WorkflowInstance, approve: boolean) => {
     if(inst.biz_type==='transaction_review'&&inst.biz_id){setDetail(null);openReview(inst.biz_id);return}
+    if(inst.biz_type==='voucher'&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
     const task = pendingTask(inst)
     if (!task) { message.warning('该单当前步骤不由你审批'); return }
     let comment = ''

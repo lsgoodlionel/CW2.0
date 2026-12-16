@@ -292,9 +292,9 @@ def _large_voucher_approval(db: Session, total: Decimal, user) -> bool:
     """判断大额凭证是否需走审批:阈值>0 且金额≥阈值 且已配置凭证审批流程 且无直录权限。"""
     company = db.scalar(select(models.CompanyInfo).order_by(models.CompanyInfo.id).limit(1))
     threshold = (company.large_voucher_threshold if company else Decimal("0")) or Decimal("0")
-    if threshold <= 0 or total < threshold:
+    if threshold <= 0 or abs(total) < threshold:
         return False
-    return workflow_svc.has_active(db, "voucher") and not _voucher_can_direct(db, user)
+    return not _voucher_can_direct(db, user)
 
 
 @router.post("", response_model=schemas.VoucherDetail, status_code=201)
@@ -348,9 +348,9 @@ def update_voucher(
     protect_source_update(db,voucher,payload)
     from ..transaction_review import sources
     transaction_rows=sources(db,voucher)
-    if transaction_rows and voucher.workflow_instance_id:
+    if voucher.workflow_instance_id:
         inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
-        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'交易凭证已进入业务审批，请先撤回或按调整流程处理')
+        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'凭证已进入业务审批，请先撤回或按调整流程处理')
     retain_review=False
     if transaction_rows and payload.status=='draft' and all(r.voucher_fingerprint for r in transaction_rows):
         from ..transaction_service import fingerprint
@@ -383,7 +383,7 @@ def update_voucher(
 
 
 @router.post("/{voucher_id}/submit", response_model=schemas.VoucherDetail)
-def submit_voucher(voucher_id: int, db: Session = Depends(get_db)):
+def submit_voucher(voucher_id: int, db: Session = Depends(get_db),user=Depends(current_user)):
     """提交大额凭证审批:草稿凭证发起审批,通过后自动过账(posted)入账。"""
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
@@ -392,15 +392,8 @@ def submit_voucher(voucher_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="凭证已过账,无需审批")
     if voucher.workflow_instance_id:
         raise HTTPException(status_code=400, detail="该凭证已提交审批")
-    ensure_postable(db, voucher)
-    definition = workflow_svc.active_definition(db, "voucher")
-    if definition is None or not definition.steps:
-        raise HTTPException(status_code=400, detail="未配置「记账凭证(大额)」审批流程,请先在审批流程页新建并启用")
-    sub = schemas.InstanceSubmit(
-        definition_id=definition.id, biz_type="voucher", biz_id=voucher.id,
-        title=f"{voucher.voucher_no} 凭证 金额{voucher.total_debit}元 · {voucher.note}")
-    inst = workflow_svc.create_instance(db, sub, definition)
-    voucher.workflow_instance_id = inst.id
+    from ..voucher_approval import continue_entry
+    continue_entry(db,voucher,user,confirmed_posting=False)
     db.commit()
     return get_voucher(voucher_id, db)
 

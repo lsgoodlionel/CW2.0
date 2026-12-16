@@ -9057,6 +9057,38 @@
       "kind": "法规原则与工程守卫对应",
       "page": null,
       "reviewed_on": "2026-12-10"
+    },
+    {
+      "source_url": "https://zwfw.mof.gov.cn/webfile/fwzx/2020-06-12/366.html",
+      "title": "凭证来源核对与财务入账连续办理及岗位约束",
+      "paths": [
+        "voucher_approval.py",
+        "transaction_review.py",
+        "workflow_svc.py",
+        "routers/workflow.py",
+        "routers/vouchers.py"
+      ],
+      "clause": "第十二条、第五十至五十一条、第六十条",
+      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。",
+      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。",
+      "kind": "法规原则与工程守卫对应",
+      "page": 7,
+      "article_anchor": {
+        "label": "第六十条",
+        "page": 7,
+        "snippet": "第六十条 会计人员应当根据审核无误的会计凭证登记会计账簿。"
+      },
+      "reviewed_on": "2026-12-16",
+      "review_evidence": {
+        "scope": "核财政部2019修订官网正文及本地归档页2/5/7，不使用2024或2025征求意见稿作为生效依据",
+        "implementation_files": [
+          "voucher_approval.py",
+          "transaction_review.py",
+          "workflow_svc.py",
+          "routers/workflow.py",
+          "routers/vouchers.py"
+        ]
+      }
     }
   ],
   "modules": [
@@ -9459,7 +9491,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "1b6b257178df9142deac0764da4c42f7baccf42fc6ce0f24d319c9871dee305a",
+      "sha256": "ab98f5f426ace26329b6b21b41567cf9817ef58fbded7b977806e5032abf1a00",
       "symbols": [
         {
           "name": "hash_password",
@@ -9499,15 +9531,15 @@
         },
         {
           "name": "user_perms",
-          "line": 174
+          "line": 175
         },
         {
           "name": "user_has",
-          "line": 191
+          "line": 192
         },
         {
           "name": "platform_operator",
-          "line": 201
+          "line": 202
         }
       ],
       "usage_indices": [
@@ -14404,7 +14436,7 @@
     },
     {
       "path": "backend/app/transaction_lifecycle.py",
-      "sha256": "a6f2b0df102a3dfacd17a6cec0dd5ce565caa43ecdd9f18ca16d400e231fafbb",
+      "sha256": "715d5a188494ee83fe6082dc9e86b8ff07dd290fe3d8ad9c50b0d133f77eef42",
       "symbols": [
         {
           "name": "has_voucher_source",
@@ -14665,7 +14697,7 @@
     },
     {
       "path": "backend/app/transaction_review.py",
-      "sha256": "7ed2ca26894e3347b397023c29e58f3f32eca68175848f567c01912fc48c3418",
+      "sha256": "fc98fa9f8339cf6c313d95a2bfd26350ce12dfb3c34d29dc9b65628409242a0d",
       "symbols": [
         {
           "name": "reviewer_permissions",
@@ -14685,31 +14717,33 @@
         },
         {
           "name": "pending",
-          "line": 49
+          "line": 50
         },
         {
           "name": "context",
-          "line": 54
+          "line": 55
         },
         {
           "name": "request",
-          "line": 84
+          "line": 86
         },
         {
           "name": "guard_direct",
-          "line": 106
+          "line": 108
         },
         {
           "name": "decide",
-          "line": 115
+          "line": 117
         }
       ],
-      "usage_indices": [],
-      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+      "usage_indices": [
+        124
+      ],
+      "status": "有整理映射，仍须核适用性"
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "8cdeac5bd266546873bc0416ecfabfd88ef5cf9c3fe515167eff08b6abaf490a",
+      "sha256": "b24a99dbc58cab6f23c0e6a83898a26c844f3f61cf158f45af2e787770eccfb9",
       "symbols": [
         {
           "name": "ReviewRequestIn",
@@ -14720,172 +14754,180 @@
           "line": 28
         },
         {
+          "name": "ReviewContinueIn",
+          "line": 39
+        },
+        {
           "name": "admin",
-          "line": 36
+          "line": 44
         },
         {
           "name": "finance",
-          "line": 41
+          "line": 49
         },
         {
           "name": "writer",
-          "line": 45
+          "line": 53
         },
         {
           "name": "voucher_review_context",
-          "line": 51
-        },
-        {
-          "name": "request_voucher_review",
           "line": 59
         },
         {
+          "name": "request_voucher_review",
+          "line": 67
+        },
+        {
           "name": "transaction_review_tasks",
-          "line": 68
+          "line": 76
         },
         {
           "name": "decide_voucher_review",
-          "line": 82
-        },
-        {
-          "name": "connections",
           "line": 90
         },
         {
+          "name": "continue_voucher_review",
+          "line": 99
+        },
+        {
+          "name": "connections",
+          "line": 108
+        },
+        {
           "name": "save_connection",
-          "line": 94
+          "line": 112
         },
         {
           "name": "upload_material",
-          "line": 104
+          "line": 122
         },
         {
           "name": "RetireLegacyIn",
-          "line": 113
+          "line": 131
         },
         {
           "name": "retire_legacy",
-          "line": 119
+          "line": 137
         },
         {
           "name": "DayIn",
-          "line": 123
+          "line": 141
         },
         {
           "name": "test_connection",
-          "line": 128
+          "line": 146
         },
         {
           "name": "synchronize",
-          "line": 133
+          "line": 151
         },
         {
           "name": "run_out",
-          "line": 145
+          "line": 163
         },
         {
           "name": "scenarios",
-          "line": 148
+          "line": 166
         },
         {
           "name": "rule_library",
-          "line": 153
+          "line": 171
         },
         {
           "name": "feed",
-          "line": 158
+          "line": 176
         },
         {
           "name": "preview",
-          "line": 185
+          "line": 203
         },
         {
           "name": "GenerateIn",
-          "line": 193
+          "line": 211
         },
         {
           "name": "supplement_platform_evidence",
-          "line": 199
+          "line": 217
         },
         {
           "name": "generate",
-          "line": 214
+          "line": 232
         },
         {
           "name": "RegenerateIn",
-          "line": 218
+          "line": 236
         },
         {
           "name": "regenerate",
-          "line": 226
+          "line": 244
         },
         {
           "name": "TransactionReviewIn",
-          "line": 234
+          "line": 252
         },
         {
           "name": "review",
-          "line": 239
+          "line": 257
         },
         {
           "name": "download",
-          "line": 245
+          "line": 263
         },
         {
           "name": "import_statement",
-          "line": 253
-        },
-        {
-          "name": "ConfirmIn",
-          "line": 265
-        },
-        {
-          "name": "confirm_source",
           "line": 271
         },
         {
+          "name": "ConfirmIn",
+          "line": 283
+        },
+        {
+          "name": "confirm_source",
+          "line": 289
+        },
+        {
           "name": "notify",
-          "line": 281
+          "line": 299
         },
         {
           "name": "documents_for_transaction",
-          "line": 311
+          "line": 329
         },
         {
           "name": "queue_transaction_documents",
-          "line": 324
+          "line": 342
         },
         {
           "name": "transaction_document_download",
-          "line": 341
+          "line": 359
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 350
+          "line": 368
         },
         {
           "name": "request_red",
-          "line": 355
-        },
-        {
-          "name": "subscription_plan",
-          "line": 365
-        },
-        {
-          "name": "subscription_generate",
           "line": 373
         },
         {
-          "name": "subscription_review",
+          "name": "subscription_plan",
           "line": 383
         },
         {
+          "name": "subscription_generate",
+          "line": 391
+        },
+        {
+          "name": "subscription_review",
+          "line": 401
+        },
+        {
           "name": "SubscriptionTaxIn",
-          "line": 392
+          "line": 410
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 399
+          "line": 417
         }
       ],
       "usage_indices": [],
@@ -15310,6 +15352,36 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/voucher_approval.py",
+      "sha256": "e41f95b2ee55469dc932c165519c4b171edd64d745e5ec024edb93dc650407e1",
+      "symbols": [
+        {
+          "name": "ensure_defaults",
+          "line": 11
+        },
+        {
+          "name": "resolve",
+          "line": 25
+        },
+        {
+          "name": "definition",
+          "line": 48
+        },
+        {
+          "name": "preview",
+          "line": 64
+        },
+        {
+          "name": "continue_entry",
+          "line": 80
+        }
+      ],
+      "usage_indices": [
+        124
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/voucher_attachments.py",
       "sha256": "0ce8b6f24ae9c763e6702c2c0634d4b9230eac4ff5b3df630255dcc6595ca772",
       "symbols": [
@@ -15353,7 +15425,7 @@
     },
     {
       "path": "backend/app/workflow_svc.py",
-      "sha256": "463c52bc27182e88ca5d66ba12eb9c51fed37159da6af466d3340232dcd9af67",
+      "sha256": "4b73081fa64589a70a994e2f203bc93c1813f09d2cd205dc50118aa8841741cc",
       "symbols": [
         {
           "name": "_first_by_role",
@@ -15369,25 +15441,26 @@
         },
         {
           "name": "active_definition",
-          "line": 70
+          "line": 73
         },
         {
           "name": "has_active",
-          "line": 81
+          "line": 84
         },
         {
           "name": "create_instance",
-          "line": 86
+          "line": 89
         },
         {
           "name": "act",
-          "line": 106
+          "line": 109
         }
       ],
       "usage_indices": [
         1,
         2,
-        92
+        92,
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     }

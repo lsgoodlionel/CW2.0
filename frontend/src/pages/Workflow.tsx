@@ -25,16 +25,17 @@ export default function Workflow() {
 
   return (
     <Card>
+      <Alert type="info" showIcon style={{marginBottom:12}} message="系统已预设凭证入账财务审核和大额分级授权" description="普通凭证自动匹配企业信息中的会计主管/审核岗；达到企业大额阈值时另需管理层/股东授权。核对与预设财务审核同人时，经本人明确同意可连续办理，不重复核相同内容。企业自定义流程优先，停用设置不会被覆盖。来源核对记录按单生成，不作为入账模板编辑。"/>
       {check && !check.ready && (
         <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-          message={check.has_approver ? '部分流程步骤未匹配到审批人' : '尚未设置任何「管理层/股东」审批人'}
+          message={check.has_approver ? '部分流程步骤未匹配到审批人' : '经营/大额授权岗位待补；普通财务审核另按会计主管匹配'}
           description={
             <div>
               {!check.has_approver && (
                 <p style={{ marginBottom: 6 }}>
                   预置的「费用申请/费用报销」流程按<b>部门负责人 / 任一管理层</b>自动找审批人
                   (<b>股东高于管理层,同样可审批</b>)。
-                  请到<b>人员管理</b>给至少一名员工添加<b>「管理层」或「股东」</b>职位,否则提交的单据将<b>无人可审批</b>。
+                  对应管理授权步骤需在<b>人员管理</b>配置有效<b>「管理层」或「股东」</b>任职及账号权限；普通凭证财务审核按企业会计主管/审核岗匹配，不因未设置大额管理岗位一律重复审核。
                 </p>
               )}
               {check.problems.map((p) => (
@@ -97,10 +98,12 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
           {
             title: '操作', width: 110, render: (_: unknown, r: WorkflowDef) => (
               <Space>
+                {r.biz_type==='transaction_review'?<span>按单核对，去审批中心处理</span>:<>
                 <a onClick={() => openEdit(r)}>编辑</a>
                 <Popconfirm title="删除该流程?" onConfirm={() => remove(r.id)}>
                   <a style={{ color: '#cf1322' }}>删除</a>
                 </Popconfirm>
+                </>}
               </Space>
             ),
           },

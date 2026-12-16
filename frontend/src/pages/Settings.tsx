@@ -196,7 +196,7 @@ export default function Settings({admin,isSaas=false}: {admin?:boolean;isSaas?:b
             <Row gutter={16}>
               <Col xs={24} md={12}>
                 <Form.Item name="large_voucher_threshold" label="大额凭证审批阈值(元)"
-                  tooltip="0=不启用凭证审批;>0 时,金额≥该值的凭证在无「凭证直录」权限时须提交审批,通过后才过账入账。还需在「流程设计」新建并启用「记账凭证(大额)」流程">
+                  tooltip="0表示不额外增加大额管理授权；仍须完成必要财务核对。系统预设入账财务审核；金额达到正数阈值时，预设流程另加管理层/股东授权。企业自定义流程保持原配置。">
                   <InputNumber min={0} precision={2} style={{ width: 200 }} placeholder="0 表示不启用" />
                 </Form.Item>
               </Col>

@@ -42,6 +42,10 @@ def init_db() -> None:
         _backfill_approval_perms(db)
         _seed_workflow(db)
         _seed_membership(db)             # 为已有用户补齐默认租户成员关系
+        from .voucher_approval import ensure_defaults
+        for tenant_id in db.scalars(select(models.Tenant.id)).all():
+            set_current_tenant(tenant_id)
+            ensure_defaults(db)
         db.commit()
     finally:
         set_current_tenant(None)
@@ -453,6 +457,9 @@ def _seed_workflow(db) -> None:
         changed = True
     if changed:
         db.commit()
+    from .voucher_approval import ensure_defaults
+    ensure_defaults(db)
+    db.commit()
 
 
 def _backfill_employee_positions(db) -> None:

@@ -81,7 +81,7 @@ export default function VoucherList() {
   const submitApproval = async (id: number) => {
     try {
       const {data}=await http.get(`/vouchers/${id}/transaction-review`)
-      if(data.is_transaction_voucher&&!data.reviewed){message.info('请先由指定人员核对原账单与已保存分录，已打开该凭证的核对页');navigate(data.review_href);return}
+      if(data.is_transaction_voucher){message.info(data.reviewed?'来源核对已通过，请在继续入账流程选择本次入账授权；匹配的同人财务审核可复用':'请先由指定人员核对原账单与已保存分录，已打开该凭证的核对页');navigate(data.review_href);return}
       await http.post(`/vouchers/${id}/submit`);message.success('已提交审批');load()
     } catch(e:any){message.error(e?.response?.data?.detail || '提交失败')}
   }
@@ -164,7 +164,7 @@ export default function VoucherList() {
           {r.transaction_review_href&&<a onClick={()=>navigate(r.transaction_review_href!)}>交易来源核对</a>}
           <a onClick={() => navigate(`/vouchers/new?copyFrom=${r.id}`)}>复制新建</a>
           {r.status === 'draft' && !r.workflow_instance_id && (
-            <a onClick={() => submitApproval(r.id)}>提交审批</a>
+            <a onClick={() => submitApproval(r.id)}>{r.transaction_review_href?'继续核对 / 入账':'提交审批'}</a>
           )}
           <Popconfirm title="确认删除该凭证?" onConfirm={() => remove(r.id)}>
             <a style={{ color: '#cf1322' }}>删除</a>

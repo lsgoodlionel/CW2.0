@@ -32,6 +32,14 @@ class ReviewDecisionIn(BaseModel):
     fingerprint:str=Field(default='',max_length=64)
     confirmed_sales_treatment:bool=Field(default=False,strict=True)
     comment:str=Field(default='',max_length=300)
+    continue_after_review:bool=Field(default=False,strict=True)
+    confirmed_posting:bool=Field(default=False,strict=True)
+
+
+class ReviewContinueIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    fingerprint:str=Field(min_length=64,max_length=64)
+    confirmed_posting:bool=Field(default=False,strict=True)
 
 def admin(request:Request,user=Depends(current_user)):
     if get_current_tenant() is None:raise HTTPException(403,'请先选定企业')
@@ -85,6 +93,16 @@ def decide_voucher_review(voucher_id:int,payload:ReviewDecisionIn,db:Session=Dep
     voucher=tenant_get(db,models.Voucher,voucher_id)
     if not voucher:raise HTTPException(404,'凭证不存在')
     return decide(db,voucher,user,payload)
+
+
+@router.post('/api/vouchers/{voucher_id}/transaction-review/continue')
+def continue_voucher_review(voucher_id:int,payload:ReviewContinueIn,db:Session=Depends(get_db),user=Depends(finance)):
+    from .voucher_approval import continue_entry
+    if not (auth_svc.user_has(user,'voucher','edit') or auth_svc.user_has(user,'approval','approve')):raise HTTPException(403,'需要凭证编辑或指定审批权限')
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    result=continue_entry(db,voucher,user,payload.confirmed_posting,payload.fingerprint)
+    db.commit();return result
 
 @router.get('/api/company/transaction-connections')
 def connections(db:Session=Depends(get_db),_=Depends(admin)):
