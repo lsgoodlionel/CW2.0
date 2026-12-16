@@ -14233,7 +14233,7 @@
     },
     {
       "path": "backend/app/transaction_backup.py",
-      "sha256": "7ad9d0555894006c1b1803d327b32f769ba31fc47253a91db2766891828888ce",
+      "sha256": "7f3d0bc0c83d6996e46838f41853129853c707070512481e0e9e05c220c347d5",
       "symbols": [
         {
           "name": "export",
@@ -14245,7 +14245,7 @@
         },
         {
           "name": "restore",
-          "line": 54
+          "line": 64
         }
       ],
       "usage_indices": [
@@ -14401,6 +14401,50 @@
         123
       ],
       "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_lifecycle.py",
+      "sha256": "96420c649d3eba3485c4f1a5cea43ed94757164d83c8ef9bfda8842a0491662f",
+      "symbols": [
+        {
+          "name": "snapshot",
+          "line": 16
+        },
+        {
+          "name": "record",
+          "line": 29
+        },
+        {
+          "name": "reserved_numbers",
+          "line": 51
+        },
+        {
+          "name": "history",
+          "line": 66
+        },
+        {
+          "name": "deletion",
+          "line": 106
+        },
+        {
+          "name": "can_rebuild",
+          "line": 111
+        },
+        {
+          "name": "summary",
+          "line": 117
+        },
+        {
+          "name": "before_delete",
+          "line": 130
+        },
+        {
+          "name": "regenerate",
+          "line": 171
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
     },
     {
       "path": "backend/app/transaction_links.py",
@@ -14609,7 +14653,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "d2958b7ea238405568526f8974e1dba2aff9fecc414707e92364d4f07c99324d",
+      "sha256": "5ffa6cc438961f17829a7bc44811ef11179ad5b18dabdd03dac36d89b98c304b",
       "symbols": [
         {
           "name": "admin",
@@ -14673,87 +14717,95 @@
         },
         {
           "name": "preview",
-          "line": 129
+          "line": 131
         },
         {
           "name": "GenerateIn",
-          "line": 136
+          "line": 139
         },
         {
           "name": "supplement_platform_evidence",
-          "line": 142
+          "line": 145
         },
         {
           "name": "generate",
-          "line": 156
-        },
-        {
-          "name": "TransactionReviewIn",
           "line": 159
         },
         {
+          "name": "RegenerateIn",
+          "line": 163
+        },
+        {
+          "name": "regenerate",
+          "line": 171
+        },
+        {
+          "name": "TransactionReviewIn",
+          "line": 179
+        },
+        {
           "name": "review",
-          "line": 164
+          "line": 184
         },
         {
           "name": "download",
-          "line": 170
-        },
-        {
-          "name": "import_statement",
-          "line": 178
-        },
-        {
-          "name": "ConfirmIn",
           "line": 190
         },
         {
+          "name": "import_statement",
+          "line": 198
+        },
+        {
+          "name": "ConfirmIn",
+          "line": 210
+        },
+        {
           "name": "confirm_source",
-          "line": 196
+          "line": 216
         },
         {
           "name": "notify",
-          "line": 206
+          "line": 226
         },
         {
           "name": "documents_for_transaction",
-          "line": 236
+          "line": 256
         },
         {
           "name": "queue_transaction_documents",
-          "line": 249
+          "line": 269
         },
         {
           "name": "transaction_document_download",
-          "line": 266
+          "line": 286
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 275
+          "line": 295
         },
         {
           "name": "request_red",
-          "line": 280
+          "line": 300
         },
         {
           "name": "subscription_plan",
-          "line": 290
+          "line": 310
         },
         {
           "name": "subscription_generate",
-          "line": 298
+          "line": 318
         },
         {
           "name": "subscription_review",
-          "line": 308
+          "line": 328
         },
         {
           "name": "SubscriptionTaxIn",
-          "line": 317
+          "line": 337
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 324
+          "line": 344
         }
       ],
       "usage_indices": [],
@@ -14843,7 +14895,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "fd818b5e50a21f04fd172ba0062420c9dfe17fcaf63a1745d12c447fd6e289b5",
+      "sha256": "c98ee1d36b309b3f1245145a51b3ab061e4b337306c02a706c4efc0774402855",
       "symbols": [
         {
           "name": "now",
@@ -14903,15 +14955,15 @@
         },
         {
           "name": "fingerprint",
-          "line": 294
+          "line": 297
         },
         {
           "name": "review",
-          "line": 330
+          "line": 333
         },
         {
           "name": "ensure_postable",
-          "line": 364
+          "line": 369
         }
       ],
       "usage_indices": [

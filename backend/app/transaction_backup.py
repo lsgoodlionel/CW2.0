@@ -47,6 +47,16 @@ def prepare(db,payload,scope):
                 try:raw=base64.b64decode(row['content'],validate=True)
                 except Exception:raise ValueError('原账单编码无效') from None
                 if len(raw)>MAX_FILE or svc.digest(raw)!=row.get('sha256'):raise ValueError('原账单哈希/大小不一致')
+                if key=='documents' and row.get('kind')=='voucher_history':
+                    import json
+                    from .transaction_lifecycle import LABELS
+                    try:
+                        event=json.loads(raw)
+                        if event['version']!=1 or event['action'] not in LABELS or not isinstance(event['voucher'],dict):raise ValueError()
+                        source=next(r for r in value['transactions'] if r['id']==row['verification']['transaction_id'])
+                        if (row['business_ref']!=source['id'] or row['connection_id']!=source['connection_id']
+                            or source['external_key']!=event['external_key']):raise ValueError()
+                    except (ValueError,KeyError,TypeError,StopIteration):raise ValueError('交易凭证历史内容或来源引用无效') from None
     for cls in (MerchantAttempt,MerchantGrant,TransactionDocument,ExternalTransaction,TransactionStatement,TransactionRun,TransactionConnection):
         db.execute(delete(cls))
     return value
@@ -110,6 +120,16 @@ def restore(db,value,scope,tenant_refs,accounts,vouchers):
                     verification.update(source_voucher_id=parent.id,source_transaction_id=source_transaction.id,entry_stamp='',actor_id=None)
                     row.update(request_key=source_transaction.id,state='paused',message='恢复后未开票税务依据须财务重新核定')
                 if row['kind']=='subscription_scan':verification={}
+                if row['kind']=='voucher_history':
+                    source_transaction=refs['transactions'].get(verification.get('transaction_id'))
+                    if (not source_transaction or source_transaction.tenant_id!=row['tenant_id'] or
+                        source_transaction.connection_id!=row['connection_id'] or row.get('business_ref')!=verification.get('transaction_id')):
+                        raise ValueError('交易删除历史引用不属于同企业同连接')
+                    # 原文旧凭证号/ID保持历史快照及哈希，不把旧ID当当前可访问对象。
+                    import json
+                    archived=json.loads(row['content'])['voucher']
+                    verification={'transaction_id':source_transaction.id,'voucher_number':archived['number'],'voucher_month':str(archived['date'])[:7]}
+                    row.update(business_ref=source_transaction.id,state='ready',next_attempt_at=None)
                 row['verification']=verification
                 if row['state'] not in {'ready','cancelled'} or row['kind']=='business_context':row.update(state='paused',next_attempt_at=None,message='恢复后凭据补件暂停，请核原连接后显式续办')
             if key=='transactions':

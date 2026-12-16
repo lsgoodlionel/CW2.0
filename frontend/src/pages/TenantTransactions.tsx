@@ -8,6 +8,7 @@ import TransactionDocuments,{TransactionOrderChain} from '../components/Transact
 import SubscriptionRevenue from '../components/SubscriptionRevenue'
 import TransactionReviewButton from '../components/TransactionReviewButton'
 import AlipayMerchantAuthorization from './AlipayMerchantAuthorization'
+import TransactionHistory from '../components/TransactionHistory'
 
 const labels:Record<string,string>={alipay:'支付宝',wechat:'微信支付（预设）',bank:'银行直连（预设）',other:'其他支付（预设）'}
 const statusLabels:Record<string,string>={pending:'待规则处理',draft:'已生成草稿',running:'同步中',completed:'已完成',no_data:'无账单/无流水',failed:'同步失败',queued:'已排队，待查询',paused:'连接停用，已暂停',interrupted:'中断后已安全续办',awaiting_bill:'账单待生成（非同步失败）',needs_revalidation:'恢复后待核验'}
@@ -163,9 +164,9 @@ export function TransactionFeed(){
   <Table<any> rowKey="id" dataSource={data.items} rowSelection={{selectedRowKeys:selected,onChange:setSelected}} scroll={{x:1100}} pagination={{current:page,pageSize:20,total:data.total,onChange:setPage}} columns={[
    {title:'交易时间',dataIndex:'occurred_at'},{title:'类型',dataIndex:'kind'},{title:'交易/订单号',render:(_,r)=><>{r.transaction_no}<br/>{r.order_no}{(r.matching?.original_trade_no||r.matching?.source?.transaction_no)&&<div style={{fontSize:12,color:'#666'}}>原交易/业务号 {r.matching.original_trade_no||r.matching.source.transaction_no}</div>}</>},
    {title:'方向/金额',render:(_,r)=>(r.direction==='in'?'收入资金 ':'支出资金 ')+(r.amount_fen/100).toFixed(2)+' '+r.currency},
-   {title:'交易企业',render:(_,r)=>r.platform_context?.kind==='fee'?'支付宝':r.platform_context?.buyer_name||r.counterparty||'待核对'},{title:'摘要',render:(_,r)=><>{r.description}{r.platform_context&&<><br/>平台订阅：{r.platform_context.plan_name}</>}</>},{title:'处理',render:(_,r)=>r.state==='pending'?(r.ready?(r.provisional?'可预填暂记草稿':'可自动生成草稿'):'待补证/规则例外'):statusLabels[r.state]||r.state},
+   {title:'交易企业',render:(_,r)=>r.platform_context?.kind==='fee'?'支付宝':r.platform_context?.buyer_name||r.counterparty||'待核对'},{title:'摘要',render:(_,r)=><>{r.description}{r.platform_context&&<><br/>平台订阅：{r.platform_context.plan_name}</>}</>},{title:'处理',render:(_,r)=>r.lifecycle?.voucher_missing?<Tag color="orange">{r.lifecycle.can_regenerate?'凭证已删除，待重新生成':'原凭证缺失，待核历史'}</Tag>:r.state==='pending'?(r.ready?(r.provisional?'可预填暂记草稿':'可自动生成草稿'):'待补证/规则例外'):statusLabels[r.state]||r.state},
    {title:'共用财务规则',render:(_,r)=><Space direction="vertical"><span>{r.rule_name} {r.rule_version}</span>{r.rule_href&&<Button size="small" onClick={()=>navigate(r.rule_href)}>查看统一模板</Button>}{r.provisional&&<Tag color="orange">业务归属待核实</Tag>}</Space>},
-   {title:'例外 / 核验提示',render:(_,r)=>(r.issues?.length?r.issues:r.warnings||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
+   {title:'例外 / 核验提示',render:(_,r)=>r.lifecycle?.message||(r.issues?.length?r.issues:r.warnings||[]).join('；')},{title:'操作',render:(_,r)=><Space><Button onClick={async()=>setDetail((await http.get('/transaction-feed/'+r.id+'/preview')).data)}>查看与预填 / 操作历史</Button>{r.voucher_id&&<Button onClick={()=>navigate('/vouchers/'+r.voucher_id)}>打开草稿/凭证</Button>}</Space>},
   ]}/>
   <Card title="任务与接收通知进度"><Table<any> rowKey="id" dataSource={data.runs} pagination={{pageSize:5}} columns={[{title:'日期',dataIndex:'period'},{title:'来源',dataIndex:'source',render:v=>({api:'接口拉取',request:'用户同步请求',file:'原账单文件',notify:'验签通知',platform_signal:'平台收款后资金查询'} as any)[v]||v},{title:'状态',dataIndex:'status',render:v=>statusLabels[v]||v},{title:'新增/重复/例外',render:(_,r)=>`${r.imported}/${r.duplicate}/${r.exceptions}`},{title:'结果/原因',dataIndex:'message'}]}/></Card>
   <Modal width={900} open={!!detail} title="原始资金与凭证预填核验" onCancel={()=>setDetail(null)} footer={null}>{detail&&<Space direction="vertical" style={{width:'100%'}}>
@@ -182,6 +183,7 @@ export function TransactionFeed(){
    {detail.proposal.platform_context?.kind==='payment'&&<SubscriptionRevenue transactionId={detail.id}/>}
    <TransactionDocuments transactionId={detail.id}/>
    <TransactionOrderChain rows={detail.order_chain||[]} onOpen={id=>navigate('/vouchers/'+id)}/>
+   <TransactionHistory detail={detail} onDone={async()=>{await load();setDetail((await http.get('/transaction-feed/'+detail.id+'/preview')).data)}}/>
    {detail.proposal.rule_name&&<Alert type="info" message={'引用财务规则：'+detail.proposal.rule_name+' · '+detail.proposal.rule_version} action={<Button onClick={()=>navigate(detail.proposal.rule_href||'/financial-rules')}>查看模板与依据</Button>}/>}
    {(detail.proposal.warnings||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}
    {(detail.proposal.issues||[]).map((v:string)=><Alert key={v} type="warning" showIcon message={v}/>)}

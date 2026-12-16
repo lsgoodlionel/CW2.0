@@ -164,7 +164,7 @@ def account(db,ident):
     a=tenant_get(db,models.Account,ident) if ident else None
     return a if a and a.is_active else None
 
-def proposal(db,row):
+def proposal(db,row,*,allow_deleted=False):
     from .transaction_matching import view,evidence
     row=view(db,row)
     conn=cfg.checked(db,row.connection_id)
@@ -190,7 +190,7 @@ def proposal(db,row):
         return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,matching=matching,
             warnings=policy['warnings'],provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
-    if row.state!='pending':issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
+    if row.state!='pending' and not allow_deleted:issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
     if conn.company_fingerprint!=cfg.company_stamp(cfg.company(db)):issues.append('企业身份已变化，请重新验证连接')
     funds=account(db,conn.settings_json.get('funds_account_id'))
     if not funds:issues.append('缺少本企业支付宝余额会计科目或科目已停用')
@@ -243,7 +243,7 @@ def row_out(row):return {k:getattr(row,k) for k in ('id','connection_id','transa
 def evidence_blob(row,statement):
     return json.dumps({'source':'支付宝已验签账务接口' if statement.verification.get('signature_verified') else '人工核验支付宝原账单','statement_sha256':statement.sha256,'transaction':row.raw},ensure_ascii=False,indent=2).encode()
 
-def generate(db,ids):
+def generate(db,ids,*,commit=True,actor=None):
     if not ids or len(ids)>100 or len(set(ids))!=len(ids):raise HTTPException(422,'请选择1至100条不重复的交易记录')
     lock(db)
     db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
@@ -286,10 +286,13 @@ def generate(db,ids):
         from . import transaction_subscription
         monthly=transaction_subscription.generate(db,row)
         results.append(dict(id=row.id,status='draft',voucher_id=voucher.id,subscription=monthly))
+        from .transaction_lifecycle import record
+        record(db,row,'generated',voucher,actor)
         db.flush()
     from .transaction_links import link_orders
     link_orders(db,rows)
-    db.commit();return results
+    if commit:db.commit()
+    return results
 
 def fingerprint(db,voucher,payload=None):
     rows=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==voucher.tenant_id,ExternalTransaction.voucher_id==voucher.id)))
@@ -359,6 +362,8 @@ def review(db,row,actor_id,confirmed_business=False):
     stamp=fingerprint(db,voucher)
     for item in db.scalars(select(ExternalTransaction).where(ExternalTransaction.voucher_id==voucher.id)):
         item.voucher_fingerprint=stamp;item.reviewed_at=now();item.reviewer_id=actor_id
+        from .transaction_lifecycle import record
+        record(db,item,'reviewed',voucher,db.get(models.User,actor_id))
     db.commit()
 
 def ensure_postable(db,voucher,payload=None):

@@ -3,7 +3,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session, selectinload
 
@@ -27,13 +27,11 @@ router = APIRouter(prefix="/api/vouchers", tags=["vouchers"])
 def _next_voucher_no(db: Session, voucher_date: date) -> str:
     """生成凭证号:记-YYYYMM-NNN。"""
     prefix = f"记-{voucher_date:%Y%m}-"
-    count = db.scalar(
-        select(func.count(models.Voucher.id)).where(
-            func.extract("year", models.Voucher.voucher_date) == voucher_date.year,
-            func.extract("month", models.Voucher.voucher_date) == voucher_date.month,
-        )
-    ) or 0
-    return f"{prefix}{count + 1:03d}"
+    numbers=list(db.scalars(select(models.Voucher.voucher_no).where(models.Voucher.voucher_no.startswith(prefix))))
+    from ..transaction_lifecycle import reserved_numbers
+    numbers+=reserved_numbers(db,f'{voucher_date:%Y-%m}')
+    suffixes=[int(n[len(prefix):]) for n in numbers if n.startswith(prefix) and n[len(prefix):].isdigit()]
+    return f"{prefix}{max(suffixes,default=0) + 1:03d}"
 
 
 def _linked_vouchers(db: Session, voucher_id: int) -> list[schemas.LinkedVoucher]:
@@ -390,7 +388,7 @@ def submit_voucher(voucher_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/{voucher_id}", status_code=204)
-def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
+def delete_voucher(voucher_id: int, db: Session = Depends(get_db), request: Request = None):
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
@@ -419,6 +417,8 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
             models.ContractVoucherLink.voucher_id == voucher_id)) is not None:
         raise HTTPException(status_code=409,
                             detail="该凭证已关联合同,请先解除合同关联再删除")
+    from ..transaction_lifecycle import before_delete
+    before_delete(db,voucher,getattr(request.state,'user',None) if request else None)
     if voucher.status == "draft":
         from ..intake_models import IntakeDocument
         from ..intake_guard import IntakePostingReview
@@ -435,8 +435,6 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db)):
             document.status = "assigned" if document.expense_claim_id else "needs_review"
             document.extracted_fields = {k:v for k,v in document.extracted_fields.items()
                 if k not in ("_settlement_operations", "_settlement_plan", "_intake_write_off")}
-    from ..transaction_subscription import on_delete as subscription_delete
-    subscription_delete(db,voucher)
     db.delete(voucher)
     db.commit()
 

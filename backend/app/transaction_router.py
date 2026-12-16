@@ -112,6 +112,8 @@ def feed(page:int=1,page_size:int=20,connection_id:str|None=None,state:str|None=
     for row in rows:
         item=svc.row_out(row)
         p=svc.proposal(db,row)
+        from .transaction_lifecycle import summary as lifecycle_summary
+        item['lifecycle']=lifecycle_summary(db,row)
         item.update({key:p.get(key) for key in ('warnings','provisional','rule_source','rule_name','rule_version','rule_href','platform_context','matching')})
         if not row.voucher_id:
             item['issues']=p['issues'];item['ready']=p['ready'];item['scenario']=p.get('scenario')
@@ -130,7 +132,8 @@ def preview(number:str,db:Session=Depends(get_db),_=Depends(finance)):
     row=tenant_get(db,ExternalTransaction,number)
     if not row:raise HTTPException(404,'资金记录不存在')
     from .transaction_links import public as order_chain
-    return {**svc.row_out(row),'order_chain':order_chain(db,row),'proposal':svc.proposal(db,row),'source':dict(statement_id=row.statement_id,sha256=tenant_get(db,TransactionStatement,row.statement_id).sha256),
+    from .transaction_lifecycle import history,summary
+    return {**svc.row_out(row),'history':history(db,row),'lifecycle':summary(db,row),'order_chain':order_chain(db,row),'proposal':svc.proposal(db,row),'source':dict(statement_id=row.statement_id,sha256=tenant_get(db,TransactionStatement,row.statement_id).sha256),
         'review_hint':'仅按规则生成草稿；核对原账单、业务凭据、税额及归期后在本页确认复核，之后按现有凭证流程过账。'}
 
 class GenerateIn(BaseModel):
@@ -153,8 +156,25 @@ def supplement_platform_evidence(payload:GenerateIn,db:Session=Depends(get_db),u
     return {'added':added,'message':'仅追加精确匹配且未复核草稿的订单补充附件；已有摘要、科目、金额及已过账记录不改写'}
 
 @router.post('/api/transaction-feed/generate')
-def generate(payload:GenerateIn,db:Session=Depends(get_db),_=Depends(writer)):
-    return svc.generate(db,payload.ids)
+def generate(payload:GenerateIn,db:Session=Depends(get_db),user=Depends(writer)):
+    return svc.generate(db,payload.ids,actor=user)
+
+
+class RegenerateIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    deletion_event_id:str=Field(min_length=1,max_length=80)
+    reason:str=Field(min_length=8,max_length=300)
+    confirmed:bool=Field(strict=True)
+
+
+@router.post('/api/transaction-feed/{number}/regenerate')
+def regenerate(number:str,payload:RegenerateIn,db:Session=Depends(get_db),user=Depends(writer)):
+    if not payload.confirmed or len(payload.reason.strip())<8:raise HTTPException(422,'请核对删除历史并填写至少8字重新生成依据')
+    if not auth_svc.user_has(user,'voucher','edit'):raise HTTPException(403,'需要凭证编辑权限')
+    row=tenant_get(db,ExternalTransaction,number)
+    if not row:raise HTTPException(404,'资金记录不存在')
+    from .transaction_lifecycle import regenerate as rebuild
+    return rebuild(db,row,payload.deletion_event_id,payload.reason.strip(),user)
 
 class TransactionReviewIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
