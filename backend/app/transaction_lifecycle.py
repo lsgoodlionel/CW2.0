@@ -2,6 +2,7 @@
 import json
 import uuid
 from decimal import Decimal
+from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import select,or_
 from . import models
@@ -10,7 +11,48 @@ from .transaction_models import ExternalTransaction, TransactionDocument, Transa
 
 KIND = 'voucher_history'
 LABELS = {'generated':'生成草稿','reviewed':'复核交易来源','deleted':'删除凭证',
-          'regenerated':'重新生成草稿','monthly_deleted':'删除订阅分月草稿'}
+          'regenerated':'重新生成草稿','monthly_deleted':'删除订阅分月草稿','summary_updated':'更新系统摘要'}
+
+
+def has_voucher_source(db, row, voucher, statement):
+    """核对系统生成的凭证与本笔资金的归属，兼容留痕上线前的系统原件。"""
+    from .config import settings
+    from .transaction_service import digest, evidence_blob
+    if (voucher.tenant_id!=row.tenant_id or voucher.id!=row.voucher_id or not statement
+        or statement.tenant_id!=row.tenant_id or statement.connection_id!=row.connection_id
+        or statement.id!=row.statement_id or digest(statement.content)!=statement.sha256):
+        return False
+    docs=db.scalars(select(TransactionDocument).where(TransactionDocument.tenant_id==row.tenant_id,
+        TransactionDocument.connection_id==row.connection_id,TransactionDocument.kind==KIND,
+        TransactionDocument.business_ref==row.id,TransactionDocument.state=='ready'))
+    matched=False
+    for doc in docs:
+        if digest(doc.content)!=doc.sha256:return False
+        try:
+            event=json.loads(doc.content)
+            source=(event['transaction_id'],event['connection_id'],event['voucher']['id'])
+            current=(row.id,row.connection_id,voucher.id)
+            restored=doc.verification.get('restored_source')
+            bound=source==current or (restored and restored['archived']==list(source) and restored['current']==list(current))
+            if (bound and doc.verification.get('transaction_id')==row.id and event['version']==1
+                and event['action'] in {'generated','summary_updated'} and event['external_key']==row.external_key
+                and event['statement_sha256']==statement.sha256 and event['voucher']['number']==voucher.voucher_no):
+                matched=True
+        except (ValueError,KeyError,TypeError):return False
+    if matched:return True
+    marker='交易接口草稿；来源流水 '+row.external_key[:120]+'；规则 '
+    if not voucher.note.startswith(marker):return False
+    stored=tenant_get(db,ExternalTransaction,row.id)
+    if not stored:return False
+    expected=evidence_blob(stored,statement)
+    path=Path(settings.upload_dir)/'transaction-evidence'/str(row.tenant_id)/(row.id+'.json')
+    for item in voucher.attachments:
+        # 普通附件上传由服务端分配独立随机路径，不能写入这份系统资金原件。
+        if (item.tenant_id==row.tenant_id and item.voucher_id==voucher.id and item.kind=='payment_record'
+            and item.original_name=='支付宝资金依据-'+row.id[:8]+'.json' and Path(item.stored_path)==path):
+            try:return path.stat().st_size==len(expected) and path.read_bytes()==expected
+            except OSError:return False
+    return False
 
 
 def snapshot(db, voucher, row):

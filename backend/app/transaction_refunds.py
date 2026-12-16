@@ -44,11 +44,30 @@ def proposal(db,row,conn):
         if not a or not a.is_active:return None
         return 'contract_liability' if a.name=='合同负债' and a.category=='liability' else reports_cn.report_key(a.name,a.category)
     keys={key(e) for e in others}
+    # 历史“在线支付”曾落入暂收模板：只按已核平台原单预填待复核退款，
+    # 不将暂记科目视作已确认收入/负债，原单改科目后退款须重新核分录。
+    clearing=False
+    if keys=={'2241'} and original.direction=='in' and voucher.status=='draft' and not original.reviewed_at and not voucher.workflow_instance_id and all(e.sub_account=='暂收款项' for e in others):
+        from .transaction_service import digest
+        from .transaction_platform import context
+        from .transaction_lifecycle import has_voucher_source
+        source=context(db,original,conn);target=context(db,row,conn)
+        from .transaction_models import TransactionStatement
+        statement=tenant_get(db,TransactionStatement,original.statement_id)
+        clearing=bool(source and target and source['kind']=='payment' and target['kind']=='refund'
+            and source['platform_order_no']==target['platform_order_no'] and source['alipay_trade_no']==target['alipay_trade_no']
+            and statement and statement.verification.get('signature_verified') is True
+            and statement.verification.get('merchant_hash')==digest(conn.settings_json.get('merchant_id',''))
+            and not original.issues and not getattr(original,'_matching_issues',[])
+            and has_voucher_source(db,original,voucher,statement))
     sales=original.direction=='in' and bool(keys & {'6001','6051','2203','contract_liability'}) and keys<={'6001','6051','2203','contract_liability','2221'}
     fee=original.direction=='out' and keys=={'6603'} and original.kind in {'手续费','服务费','交易手续费','交易服务费','支付手续费','支付服务费','收单服务费','账户管理费'}
-    if not sales and not fee:return None
+    if not sales and not fee and not clearing:return None
     signal='支付宝手续费退回' if fee else '支付宝预收退款' if keys&{'2203','contract_liability'} else '支付宝退款'
     result=dict(entries=[],issues=[],warnings=[],review_issues=[],provisional=False,matching=evidence(row,original,voucher),rule_source='original_voucher',rule_name=('原订单手续费退回' if fee else '原订单预收退款' if signal=='支付宝预收退款' else '原订单销售退款')+'（支付宝）',rule_version='原单分录及累计未冲余额',rule_href='/financial-rules?tab=catalog&q='+signal,basis='完整原交易/商户订单号＋同企业同连接＋原分录科目/税额＋累计退款分摊到分；不按当前默认税率重算原单')
+    if clearing:
+        result.update(rule_name='已核平台订单暂收退款（支付宝）',basis='官方资金原单哈希＋同企业已授权收款主体＋已核平台收款/退款完整编号；仅预填历史暂收的反向草稿，不代表可复核或过账')
+        result['review_issues'].append('原收款仍是历史暂收草稿：先按订阅预收/实际业务调整原凭证并复核过账，再按原单最新科目核对退款草稿；禁止直接复核暂收退款')
     def blocked(message):return {**result,'issues':[message]}
     if shared.system_pack_disabled(db,Evidence('neutral','payment_transaction_confirmed',(signal,),())):return blocked('本企业已停用对应支付宝退款默认规则，不自动重新启用')
     if len(list(db.scalars(select(ExternalTransaction.id).where(ExternalTransaction.tenant_id==row.tenant_id,ExternalTransaction.voucher_id==voucher.id))))!=1:return blocked('原凭证包含多笔资金，请先核订单分摊，不按整张凭证反冲')

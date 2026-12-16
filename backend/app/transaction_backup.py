@@ -64,6 +64,7 @@ def prepare(db,payload,scope):
 def restore(db,value,scope,tenant_refs,accounts,vouchers):
     if value is None:return
     refs={key:{} for key in TABLES}
+    old_transactions={row['id']:row for row in value['transactions']}
     for key,cls in TABLES.items():
         for source in value[key]:
             row=dict(source);old_id=row.pop('id');old_tid=row['tenant_id'];row['tenant_id']=scope or tenant_refs.get(old_tid)
@@ -127,8 +128,17 @@ def restore(db,value,scope,tenant_refs,accounts,vouchers):
                         raise ValueError('交易删除历史引用不属于同企业同连接')
                     # 原文旧凭证号/ID保持历史快照及哈希，不把旧ID当当前可访问对象。
                     import json
-                    archived=json.loads(row['content'])['voucher']
+                    event=json.loads(row['content'])
+                    archived=event['voucher']
+                    old_source=old_transactions[verification['transaction_id']]
+                    archived_binding=[event['transaction_id'],event['connection_id'],archived['id']]
+                    old_binding=[old_source['id'],old_source['connection_id'],old_source.get('voucher_id')]
+                    mapping=verification.get('restored_source')
                     verification={'transaction_id':source_transaction.id,'voucher_number':archived['number'],'voucher_month':str(archived['date'])[:7]}
+                    if (event['action'] in {'generated','summary_updated'} and source_transaction.voucher_id
+                        and (archived_binding==old_binding or mapping=={'archived':archived_binding,'current':old_binding})):
+                        verification['restored_source']={'archived':archived_binding,
+                            'current':[source_transaction.id,source_transaction.connection_id,source_transaction.voucher_id]}
                     row.update(business_ref=source_transaction.id,state='ready',next_attempt_at=None)
                 row['verification']=verification
                 if row['state'] not in {'ready','cancelled'} or row['kind']=='business_context':row.update(state='paused',next_attempt_at=None,message='恢复后凭据补件暂停，请核原连接后显式续办')

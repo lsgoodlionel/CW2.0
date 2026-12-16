@@ -120,6 +120,7 @@ def test_real_http_history_regenerate_validation_and_tenant_scope(connected,monk
 def test_legacy_deleted_row_requires_exact_successful_delete_snapshot(connected):
     db,t,u,engine,conn=connected;row,v=made(connected)
     # 合成还原v27：没有专属事件，仅剩全局删除前快照。
+    v.note='交易接口草稿；来源流水 '+row.external_key+'；规则 旧版模板'
     for doc in db.scalars(select(TransactionDocument).where(TransactionDocument.kind==life.KIND)):db.delete(doc)
     old=dict(id=v.id,voucher_no=v.voucher_no,voucher_date=str(v.voucher_date),status='draft',note=v.note,total_debit=2.5,total_credit=2.5,entries=[])
     row.voucher_id=None;row.state='draft';db.delete(v);db.commit()
@@ -142,6 +143,29 @@ def test_history_restores_reference_without_changing_archive_or_rearming(connect
     assert len(life.history(db,restored))==2 and life.summary(db,restored)['can_regenerate']
     again=backup.export(db)
     assert [d['content'] for d in again['documents'] if d['kind']==life.KIND]==history_bytes
+
+
+def test_backup_remaps_current_voucher_source_without_rewriting_audit(connected):
+    from app import transaction_backup as backup
+    from app.transaction_models import TransactionStatement
+    db,t,u,engine,conn=connected;row,v=made(connected)
+    original_voucher_id=v.id
+    doc=db.scalar(select(TransactionDocument).where(TransactionDocument.kind==life.KIND))
+    archived_digest=doc.sha256
+    assert life.has_voucher_source(db,row,v,db.get(TransactionStatement,row.statement_id))
+    accounts={a.code:a for a in db.scalars(select(models.Account))}
+    for _ in range(2):
+        saved=backup.export(db)
+        prepared=backup.prepare(db,{'tenant_id':t.id,'tenant_transactions':saved},t.id)
+        replacement=models.Voucher(tenant_id=t.id,voucher_no=v.voucher_no,voucher_date=v.voucher_date,
+            status=v.status,note=v.note,total_debit=v.total_debit,total_credit=v.total_credit)
+        db.delete(v);db.flush();replacement.id=v.id+1;db.add(replacement);db.flush()
+        backup.restore(db,prepared,t.id,{},accounts,{v.id:replacement});db.commit()
+        row=db.scalar(select(ExternalTransaction));v=replacement
+        statement=db.get(TransactionStatement,row.statement_id)
+        assert row.voucher_id==v.id!=original_voucher_id
+        assert life.has_voucher_source(db,row,v,statement)
+        assert life.history(db,row)[0]['sha256']==archived_digest
 
 
 def test_archive_corruption_and_failed_delete_do_not_create_false_history(connected):

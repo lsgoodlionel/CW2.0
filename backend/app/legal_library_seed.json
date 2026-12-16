@@ -14198,7 +14198,7 @@
     },
     {
       "path": "backend/app/transaction_alipay.py",
-      "sha256": "fbaf8fc0d9afc15a1cc47612f2860ddaab2e8217129b8f4ccc2b44351f288a3e",
+      "sha256": "8f89ee31e7fd2a8eaeb54c8e1f034a3a6345268e5dfb9b6f11d62f8b911b32d2",
       "symbols": [
         {
           "name": "invoice_fact",
@@ -14210,19 +14210,19 @@
         },
         {
           "name": "amounts",
-          "line": 36
+          "line": 37
         },
         {
           "name": "confirmation_key",
-          "line": 51
+          "line": 52
         },
         {
           "name": "confirmed",
-          "line": 60
+          "line": 61
         },
         {
           "name": "confirm_review",
-          "line": 67
+          "line": 68
         }
       ],
       "usage_indices": [
@@ -14233,7 +14233,7 @@
     },
     {
       "path": "backend/app/transaction_backup.py",
-      "sha256": "7f3d0bc0c83d6996e46838f41853129853c707070512481e0e9e05c220c347d5",
+      "sha256": "251c1437b63ff2cbc01aeb1f6df12016f54be312de9545f39b0ca11c26c0c7c6",
       "symbols": [
         {
           "name": "export",
@@ -14404,43 +14404,47 @@
     },
     {
       "path": "backend/app/transaction_lifecycle.py",
-      "sha256": "96420c649d3eba3485c4f1a5cea43ed94757164d83c8ef9bfda8842a0491662f",
+      "sha256": "2034fac42f95972f7cfc21825845c91f3d7c218dcfe7e0441a04efca7be764ec",
       "symbols": [
         {
+          "name": "has_voucher_source",
+          "line": 17
+        },
+        {
           "name": "snapshot",
-          "line": 16
+          "line": 58
         },
         {
           "name": "record",
-          "line": 29
+          "line": 71
         },
         {
           "name": "reserved_numbers",
-          "line": 51
+          "line": 93
         },
         {
           "name": "history",
-          "line": 66
+          "line": 108
         },
         {
           "name": "deletion",
-          "line": 106
+          "line": 148
         },
         {
           "name": "can_rebuild",
-          "line": 111
+          "line": 153
         },
         {
           "name": "summary",
-          "line": 117
+          "line": 159
         },
         {
           "name": "before_delete",
-          "line": 130
+          "line": 172
         },
         {
           "name": "regenerate",
-          "line": 171
+          "line": 213
         }
       ],
       "usage_indices": [],
@@ -14550,7 +14554,7 @@
     },
     {
       "path": "backend/app/transaction_platform.py",
-      "sha256": "0751fc925a607df25f0ab236a409790ed3cc89c215325ebbed2669d16485230e",
+      "sha256": "585c4e5a124430184afd3f1e34edbf11bb0b56626493cbeef12d3607adcea0e0",
       "symbols": [
         {
           "name": "owner_configs",
@@ -14581,12 +14585,20 @@
           "line": 191
         },
         {
-          "name": "customer",
+          "name": "voucher_summary",
           "line": 203
         },
         {
+          "name": "refresh_summary",
+          "line": 209
+        },
+        {
+          "name": "customer",
+          "line": 232
+        },
+        {
           "name": "supplement",
-          "line": 221
+          "line": 250
         }
       ],
       "usage_indices": [],
@@ -14630,7 +14642,7 @@
     },
     {
       "path": "backend/app/transaction_refunds.py",
-      "sha256": "c783b2d6bc5c6618c22d5501b15ea63355617abf2036213b9f571181437f271d",
+      "sha256": "da3ec21e0f9f911868774ae0be152834737308585b4335aa807f5f14fc5de5f6",
       "symbols": [
         {
           "name": "original_number",
@@ -14653,7 +14665,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "5ffa6cc438961f17829a7bc44811ef11179ad5b18dabdd03dac36d89b98c304b",
+      "sha256": "cd33faf548710db04937ce631e2e60f07ad101135251b453794a85b06d28e18a",
       "symbols": [
         {
           "name": "admin",
@@ -14729,83 +14741,83 @@
         },
         {
           "name": "generate",
-          "line": 159
+          "line": 160
         },
         {
           "name": "RegenerateIn",
-          "line": 163
+          "line": 164
         },
         {
           "name": "regenerate",
-          "line": 171
+          "line": 172
         },
         {
           "name": "TransactionReviewIn",
-          "line": 179
+          "line": 180
         },
         {
           "name": "review",
-          "line": 184
+          "line": 185
         },
         {
           "name": "download",
-          "line": 190
+          "line": 191
         },
         {
           "name": "import_statement",
-          "line": 198
+          "line": 199
         },
         {
           "name": "ConfirmIn",
-          "line": 210
+          "line": 211
         },
         {
           "name": "confirm_source",
-          "line": 216
+          "line": 217
         },
         {
           "name": "notify",
-          "line": 226
+          "line": 227
         },
         {
           "name": "documents_for_transaction",
-          "line": 256
+          "line": 257
         },
         {
           "name": "queue_transaction_documents",
-          "line": 269
+          "line": 270
         },
         {
           "name": "transaction_document_download",
-          "line": 286
+          "line": 287
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 295
+          "line": 296
         },
         {
           "name": "request_red",
-          "line": 300
+          "line": 301
         },
         {
           "name": "subscription_plan",
-          "line": 310
+          "line": 311
         },
         {
           "name": "subscription_generate",
-          "line": 318
+          "line": 319
         },
         {
           "name": "subscription_review",
-          "line": 328
+          "line": 329
         },
         {
           "name": "SubscriptionTaxIn",
-          "line": 337
+          "line": 338
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 344
+          "line": 345
         }
       ],
       "usage_indices": [],
@@ -14895,7 +14907,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "c98ee1d36b309b3f1245145a51b3ab061e4b337306c02a706c4efc0774402855",
+      "sha256": "dc1a95f60e34179dc13428dae44f2666dbb439b19f4734d991d8f689fc3b77c3",
       "symbols": [
         {
           "name": "now",
@@ -14943,27 +14955,27 @@
         },
         {
           "name": "row_out",
-          "line": 241
+          "line": 242
         },
         {
           "name": "evidence_blob",
-          "line": 243
+          "line": 244
         },
         {
           "name": "generate",
-          "line": 246
+          "line": 247
         },
         {
           "name": "fingerprint",
-          "line": 297
+          "line": 300
         },
         {
           "name": "review",
-          "line": 333
+          "line": 336
         },
         {
           "name": "ensure_postable",
-          "line": 369
+          "line": 372
         }
       ],
       "usage_indices": [

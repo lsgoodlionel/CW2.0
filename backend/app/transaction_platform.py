@@ -9,7 +9,7 @@ from . import models, transaction_config as cfg
 from .tenant import get_current_tenant, tenant_get
 from .payment_models import PaymentOrder, PaymentConfig, PaymentEvent
 from .billing_models import PaymentRefund, SubscriptionInvoice, PlatformBusinessConfig
-from .transaction_models import TransactionConnection, ExternalTransaction
+from .transaction_models import TransactionConnection, ExternalTransaction, TransactionStatement
 
 
 def owner_configs(db, conn):
@@ -188,16 +188,45 @@ def activity(db, connection_id=None):
     return out
 
 
-def summary(info, row):
+def summary(info, row, *, legacy=False, empty_memo='无'):
     """与平台订单补充JSON复用同一已核上下文；CSV按列名取值，不硬编码列位。"""
     info = info or {}
     text = lambda value: str(value or '').strip()
-    prefix = text(info.get('buyer_name')) + text(info.get('plan_name'))
+    prefix = ('' if legacy else '-').join(v for v in (text(info.get('buyer_name')), text(info.get('plan_name'))) if v)
     raw = row.raw or {}
     kind = text(raw['type'] if 'type' in raw else row.kind)
     memo = text(raw['trans_memo'] if 'trans_memo' in raw else row.description)
-    # 缺平台证据时不猜买方/套餐；空备注保留为空，完整字段仍留在原始附件。
-    return ((prefix + '-' if prefix else '') + kind + '-' + memo)[:200]
+    # 缺平台证据时不猜买方/套餐；当前摘要将空备注显示为“无”，旧格式用于识别历史草稿。
+    return ((prefix + '-' if prefix else '') + kind + '-' + (memo or ('' if legacy else empty_memo)))[:200]
+
+
+def voucher_summary(info, row, *, empty_memo='无'):
+    """凭证摘要共用真实字段，保留200字限制和完整渠道标记。"""
+    suffix = '（自动交易接口）'
+    return summary(info, row, empty_memo=empty_memo)[:200-len(suffix)] + suffix
+
+
+def refresh_summary(db, row, voucher, info, actor=None):
+    """只补系统旧摘要，不覆盖人工或已复核/审批记录；由现有补全流程调用。"""
+    if voucher.status!='draft' or voucher.workflow_instance_id or row.reviewed_at or row.state!='draft':return False
+    from .transaction_matching import view
+    projected=view(db,row)
+    if getattr(projected,'_matching_issues',[]):return False
+    before=summary(info,projected,legacy=True)
+    previous=summary(info,projected,empty_memo='')
+    after=summary(info,projected)
+    new_note=voucher_summary(info,projected)
+    old_marker='交易接口草稿；来源流水 '+row.external_key[:120]+'；规则 '
+    if not voucher.note.startswith(old_marker) and voucher.note!=voucher_summary(info,projected,empty_memo=''):return False
+    if not voucher.entries or any(e.summary not in {before,previous,after} for e in voucher.entries):return False
+    if voucher.note==new_note and all(e.summary==after for e in voucher.entries):return False
+    from .transaction_lifecycle import has_voucher_source, record
+    statement=tenant_get(db,TransactionStatement,row.statement_id)
+    if not has_voucher_source(db,row,voucher,statement):return False
+    record(db,row,'summary_updated',voucher,actor,reason='依据原账单与平台订单补全系统摘要',new_note=new_note,new_entry_summary=after)
+    for entry in voucher.entries:entry.summary=after
+    voucher.note=new_note;row.voucher_fingerprint=''
+    db.flush();return True
 
 
 def customer(db, info):
@@ -218,26 +247,29 @@ def customer(db, info):
     return row.id
 
 
-def supplement(db, row):
-    """仅追加未复核接口草稿的业务补充附件，不改已有摘要/科目/金额。"""
+def supplement(db, row, *, actor=None, stats=None):
+    """补未复核系统草稿附件/旧格式摘要；不改人工内容、科目或金额。"""
     from . import transaction_service as svc, attach_svc
     from .config import settings
-    voucher = tenant_get(db, models.Voucher, row.voucher_id) if row.voucher_id else None
-    if not voucher or voucher.status != 'draft' or row.reviewed_at or row.state != 'draft':
+    voucher = db.scalar(select(models.Voucher).where(models.Voucher.id==row.voucher_id,models.Voucher.tenant_id==row.tenant_id).with_for_update().execution_options(populate_existing=True)) if row.voucher_id else None
+    if not voucher or voucher.status != 'draft' or voucher.workflow_instance_id or row.reviewed_at or row.state != 'draft':
         return False
     info = context(db, row)
     if not info:
         return False
+    changed=refresh_summary(db,row,voucher,info,actor)
+    if changed and stats is not None:stats['summaries']+=1
     raw = json.dumps(info, ensure_ascii=False, sort_keys=True, indent=2).encode()
     digest = svc.digest(raw)
     name = '平台订单补充-'+row.id[:12]+'-'+digest[:12]+'.json'
     if db.scalar(select(models.Attachment.id).where(models.Attachment.tenant_id == row.tenant_id,
         models.Attachment.voucher_id == voucher.id, models.Attachment.original_name == name)):
-        return False
+        return changed
     root = Path(settings.upload_dir)/'transaction-evidence'/str(row.tenant_id)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = root/(row.id+'-'+digest+'.json'); path.write_bytes(raw); path.chmod(0o600)
     db.add(attach_svc.make_attachment(kind='payment_record', original_name=name, stored_path=path,
         mime_type='application/json', size_bytes=len(raw), voucher_id=voucher.id))
+    if stats is not None:stats['attachments']+=1
     row.voucher_fingerprint = ''; db.flush()
     return True

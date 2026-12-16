@@ -264,3 +264,96 @@ def test_supplement_route_forbids_nonoperator_and_nonmatching_tenant_name(connec
     assert client.get('/api/transaction-feed',headers=headers).json()['platform_evidence_available'] is False
     assert client.post(path,headers=headers,json={'ids':[row.id]}).status_code==403
     assert db.query(models.Attachment).count()==0
+
+
+def test_platform_online_payment_prefers_verified_subscription_over_type(connected,platform_order):
+    from tests.test_transaction_alipay_sales import sales_chart
+    from app.transaction_alipay import classification
+    db,t,u,e,conn=connected;sales_chart(db,t.id)
+    row=import_rows(connected,[cash(type='在线支付',direction='in',trans_amount='5',merchant_order_no=platform_order.order_no,trans_memo='')])[0]
+    assert classification(row,db)=='advance'
+    p=svc.proposal(db,row)
+    assert p['ready'] and any(x['account_name']=='预收账款' for x in p['entries'])
+    assert not any(x['account_name']=='主营业务收入' for x in p['entries'])
+    row.order_no='UNMATCHED_ORDER';db.commit()
+    assert classification(row,db) is None
+
+
+def legacy_clearing_refund(connected,platform_order,monkeypatch):
+    from app import transaction_alipay
+    from tests.test_transaction_alipay_sales import sales_chart
+    db,t,u,e,conn=connected
+    sales_chart(db,t.id)
+    db.add(models.Account(tenant_id=t.id,code='2241',name='其他应付款',category='liability',direction='credit'));db.commit()
+    original=import_rows(connected,[cash(type='在线支付',direction='in',trans_amount='5',merchant_order_no=platform_order.order_no,trans_memo='')])[0]
+    with monkeypatch.context() as m:
+        m.setattr(transaction_alipay,'classification',lambda *args:None)
+        svc.generate(db,[original.id])
+    voucher=db.get(models.Voucher,original.voucher_id)
+    from app.transaction_models import TransactionDocument
+    db.query(TransactionDocument).filter_by(kind='voucher_history',business_ref=original.id).delete()
+    voucher.note='交易接口草稿；来源流水 '+original.external_key+'；规则 历史暂收模板'
+    for entry in voucher.entries:entry.summary=platform.summary(platform.context(db,original),original,legacy=True)
+    assert any(x.sub_account=='暂收款项' for x in voucher.entries)
+    refund=PaymentRefund(order_no=platform_order.order_no,tenant_id=platform_order.tenant_id,amount_fen=500,
+        reason='合成退款',state='succeeded',request_key='legacy-clear-refund',provider_refund_no='CLEAR_REFUND_NO')
+    db.add(refund);db.commit()
+    import_rows(connected,[cash(account_log_id='CLEAR_REFUND_LEDGER',type='交易退款',direction='out',trans_amount='5',merchant_order_no=refund.id,orig_trade_no=original.transaction_no)])
+    row=db.scalar(select(ExternalTransaction).where(ExternalTransaction.external_key=='ledger:CLEAR_REFUND_LEDGER'))
+    return original,voucher,row
+
+
+def test_verified_legacy_clearing_refund_prefills_without_review_or_duplicate(connected,platform_order,monkeypatch):
+    from fastapi import HTTPException
+    db,t,u,e,conn=connected
+    original,voucher,row=legacy_clearing_refund(connected,platform_order,monkeypatch)
+    assert svc.proposal(db,row)['ready']
+    assert platform.supplement(db,original,actor=u)
+    db.commit()
+    assert voucher.note.endswith('在线支付-无（自动交易接口）') and '来源流水' not in voucher.note
+    p=svc.proposal(db,row)
+    assert p['ready'] and p['provisional'] and p['review_issues'] and '暂收退款' in p['rule_name']
+    assert sum(__import__('decimal').Decimal(x['debit']) for x in p['entries'])==5
+    result=svc.generate(db,[row.id]);new_id=row.voucher_id
+    assert result[0]['status']=='draft' and new_id!=voucher.id
+    assert svc.generate(db,[row.id])[0]['status']=='existing'
+    assert svc.proposal(db,row)['review_issues']
+    with pytest.raises(HTTPException,match='原收款'):svc.review(db,row,u.id)
+    with pytest.raises(HTTPException,match='暂记'):svc.review(db,original,u.id)
+    assert row.reviewed_at is None and original.reviewed_at is None
+    assert all(v.status=='draft' for v in db.scalars(select(models.Voucher)))
+    assert db.scalar(select(models.VoucherLink.id))
+
+
+@pytest.mark.parametrize('case',['wrong-operator','bad-hash','reviewed-original','manual-source','forged-note','posted-clearing','wrong-sub',
+    'history-hash','history-transaction','history-connection','history-voucher','history-statement'])
+def test_legacy_clearing_refund_never_expands_business_trust(connected,platform_order,monkeypatch,case):
+    from app.transaction_models import TransactionDocument,TransactionStatement
+    db,t,u,e,conn=connected
+    original,voucher,row=legacy_clearing_refund(connected,platform_order,monkeypatch)
+    if case=='wrong-operator':db.get(PlatformBusinessConfig,'operator').value={'company_name':'其他企业','credit_code':'OTHER'}
+    elif case=='bad-hash':db.get(TransactionStatement,original.statement_id).sha256='f'*64
+    elif case=='reviewed-original':original.reviewed_at=svc.now()
+    elif case=='manual-source':voucher.note='手工凭证'
+    elif case=='forged-note':
+        proof=next(a for a in voucher.attachments if a.original_name.startswith('支付宝资金依据-'))
+        from pathlib import Path
+        source=Path(proof.stored_path);uploaded=source.parent/'ordinary-upload.json'
+        uploaded.write_bytes(source.read_bytes());proof.stored_path=str(uploaded)
+    elif case.startswith('history-'):
+        assert platform.supplement(db,original,actor=u)
+        audit=db.scalar(select(TransactionDocument).where(TransactionDocument.kind=='voucher_history',
+            TransactionDocument.business_ref==original.id))
+        if case=='history-hash':audit.sha256='f'*64
+        else:
+            event=json.loads(audit.content)
+            if case=='history-voucher':event['voucher']['id']+=1
+            else:event[{'history-transaction':'transaction_id','history-connection':'connection_id','history-statement':'statement_sha256'}[case]]='other'
+            audit.content=json.dumps(event).encode();audit.sha256=svc.digest(audit.content)
+    elif case=='posted-clearing':voucher.status='posted'
+    else:
+        for entry in voucher.entries:
+            if entry.sub_account=='暂收款项':entry.sub_account='其他业务'
+    db.commit()
+    assert not svc.proposal(db,row)['ready']
+    assert svc.generate(db,[row.id])[0]['status']=='needs_review'

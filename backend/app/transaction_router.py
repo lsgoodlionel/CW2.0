@@ -151,9 +151,10 @@ def supplement_platform_evidence(payload:GenerateIn,db:Session=Depends(get_db),u
     if any(r is None for r in rows):raise HTTPException(404,'流水不存在或不属于当前企业')
     svc.lock(db)
     db.scalar(select(models.Tenant).where(models.Tenant.id==get_current_tenant()).with_for_update())
-    added=sum(supplement(db,r) for r in rows)
+    stats={'summaries':0,'attachments':0}
+    affected=sum(supplement(db,r,actor=user,stats=stats) for r in rows)
     db.commit()
-    return {'added':added,'message':'仅追加精确匹配且未复核草稿的订单补充附件；已有摘要、科目、金额及已过账记录不改写'}
+    return {'added':stats['attachments'],'updated_summaries':stats['summaries'],'affected':affected,'message':'已核订单补件及旧系统摘要按本次格式补全；人工摘要、科目、金额、已复核/审批/过账记录不改写'}
 
 @router.post('/api/transaction-feed/generate')
 def generate(payload:GenerateIn,db:Session=Depends(get_db),user=Depends(writer)):

@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 314 个类型。
+ * 共 315 个类型。
  */
 /* eslint-disable */
 
@@ -2151,6 +2151,12 @@ export interface RefundDecision {
 export interface RefundIn {
   reason: string
   request_key: string
+}
+
+export interface RegenerateIn {
+  deletion_event_id: string
+  reason: string
+  confirmed: boolean
 }
 
 export interface RegisterIn {

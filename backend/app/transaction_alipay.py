@@ -22,11 +22,12 @@ def invoice_fact(db,row):
 
 
 def classification(row,db=None):
-    if row.direction!='in' or row.kind not in SALE_TYPES or not row.transaction_no or not row.order_no:return None
+    if row.direction!='in' or not row.transaction_no or not row.order_no:return None
     if db is not None:
         from .transaction_platform import context
         known=context(db,row)
         if known and known['kind']=='payment':return 'advance'  # 平台订阅实质优先于网关商品简称。
+    if row.kind not in SALE_TYPES:return None
     text=row.description
     if not text.strip():return None
     if re.search('手续费|服务费退回|提现|充值|押金|保证金|借款|出资|代收|转账',text):return None

@@ -182,13 +182,14 @@ def proposal(db,row,*,allow_deleted=False):
             refund_match=match_refund(db,row,conn)
             if refund_match is None:refund_match=generic_refund(db,row,conn)
             matching=(refund_match or {}).get('matching') or evidence(row)
+            if refund_match:policy={**policy,**refund_match}
         entries=[]
         if voucher:
             for e in voucher.entries:
                 a=account(db,e.account_id)
                 entries.append(dict(account_id=e.account_id,account_name=a.name if a else '科目已失效',account_code=a.code if a else '',sub_account=e.sub_account,summary=e.summary,debit=str(e.debit),credit=str(e.credit)))
         return dict(transaction_id=row.id,ready=False,issues=[*issues,'已关联凭证，不再重复生成'],voucher_id=row.voucher_id,entries=entries,platform_context=platform_context,matching=matching,
-            warnings=policy['warnings'],provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
+            warnings=policy['warnings'],review_issues=policy.get('review_issues',[]),provisional=policy['provisional'],sales_confirmation_required=policy.get('sales_confirmation_required',False),rule_source=policy['rule_source'],rule_name=policy['rule_name'],rule_version=policy['rule_version'],rule_href=policy['rule_href'],
             basis='以下展示已保存凭证的当前分录；企业模板版本或分录变更后须重新复核，不重复生成')
     if row.state!='pending' and not allow_deleted:issues.append('该记录已有处理历史，不自动重新生成；请核对删除或人工处置记录')
     if conn.company_fingerprint!=cfg.company_stamp(cfg.company(db)):issues.append('企业身份已变化，请重新验证连接')
@@ -234,7 +235,7 @@ def proposal(db,row,*,allow_deleted=False):
     if conn.provider=='alipay':
         for entry in entries:entry['summary']=transaction_platform.summary(platform_context,row)
     return dict(transaction_id=row.id,ready=not issues,issues=issues,entries=entries,associations=related,platform_context=platform_context,matching=(refund or {}).get('matching') or evidence(row),
-        scenario=predicted,warnings=resolved['warnings'],provisional=resolved['provisional'],sales_confirmation_required=resolved.get('sales_confirmation_required',False),
+        scenario=predicted,warnings=resolved['warnings'],review_issues=resolved.get('review_issues',[]),provisional=resolved['provisional'],sales_confirmation_required=resolved.get('sales_confirmation_required',False),
         rule_source=resolved['rule_source'],rule_name=resolved['rule_name'],rule_version=resolved['rule_version'],rule_href=resolved['rule_href'],
         voucher_date=row.occurred_at[:10],basis=(refund or {}).get('basis') or resolved.get('basis') or '本企业交易例外；不推断税额、履约或跨期')
 
@@ -263,9 +264,11 @@ def generate(db,ids,*,commit=True,actor=None):
         if not p['ready']:results.append(dict(id=row.id,status='needs_review',issues=p['issues']));continue
         note='交易接口草稿；来源流水 '+row.external_key[:120]+'；规则 '+p.get('rule_name','')+' '+p.get('rule_version','')
         if p.get('provisional'):note+='；收入履约/适用税务待复核，禁止直接过账' if p.get('sales_confirmation_required') else '；暂记归属待核，禁止直接过账'
+        from . import transaction_platform
+        from .transaction_matching import view as transaction_view
+        if conn.provider=='alipay':note=transaction_platform.voucher_summary(p.get('platform_context'),transaction_view(db,row))
         payload=schemas.VoucherCreate(voucher_date=date.fromisoformat(p['voucher_date']),note=note,status='draft',required_attachment_kinds=['payment_record'],entries=[{k:v for k,v in e.items() if k not in ('account_name','account_code')} for e in p['entries']])
         amount=Decimal(row.amount_fen)/100
-        from . import transaction_platform
         party_id=transaction_platform.customer(db,p.get('platform_context'))
         voucher=models.Voucher(tenant_id=row.tenant_id,customer_id=party_id,voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',required_attachment_kinds='payment_record',total_debit=amount,total_credit=amount)
         _build_entries(db,voucher,payload);db.add(voucher);db.flush()
@@ -287,7 +290,7 @@ def generate(db,ids,*,commit=True,actor=None):
         monthly=transaction_subscription.generate(db,row)
         results.append(dict(id=row.id,status='draft',voucher_id=voucher.id,subscription=monthly))
         from .transaction_lifecycle import record
-        record(db,row,'generated',voucher,actor)
+        record(db,row,'generated',voucher,actor,accounting_rule={k:p.get(k) for k in ('rule_source','rule_name','rule_version','provisional','basis')})
         db.flush()
     from .transaction_links import link_orders
     link_orders(db,rows)
@@ -355,9 +358,9 @@ def review(db,row,actor_id,confirmed_business=False):
         still_pending=False
         for entry in voucher.entries:
             a=account(db,entry.account_id)
-            if (entry.account_id,entry.sub_account) in unresolved or (a and reports_cn.report_key(a.name,a.category) in {'1221','2241'} and entry.sub_account in {'暂收款项','代垫款项'}):
+            if (policy['provisional'] and (entry.account_id,entry.sub_account) in unresolved) or (a and reports_cn.report_key(a.name,a.category) in {'1221','2241'} and entry.sub_account in {'暂收款项','代垫款项'}):
                 still_pending=True
-        if policy['provisional'] and still_pending:
+        if still_pending:
             raise HTTPException(409,'本笔已预填暂记草稿，但业务归属尚未核实；请先调整真实科目及往来明细，核对依据后再复核，不得直接过账')
     stamp=fingerprint(db,voucher)
     for item in db.scalars(select(ExternalTransaction).where(ExternalTransaction.voucher_id==voucher.id)):
