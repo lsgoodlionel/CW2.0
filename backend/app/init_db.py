@@ -18,6 +18,9 @@ from . import transaction_models  # Tenant-owned source ledger; no startup sync 
 from . import alipay_merchant_models  # Register authorization tables for standalone bootstrap.
 
 
+# 全平台备份表在create_all前注册，不归属租户。
+from . import platform_backup_models
+
 def init_db() -> None:
     from .tenant import set_current_tenant
     from .config import DEFAULT_TENANT_ID

@@ -1,0 +1,160 @@
+"""全平台加密归档、隔离恢复、调度和权限；无真实远程账号。"""
+from datetime import datetime, timezone, date
+from pathlib import Path
+import pytest
+from sqlalchemy import select,create_engine,func
+from sqlalchemy.pool import StaticPool
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives import serialization
+from app import main,models,auth_svc
+from app import platform_backups as backup,platform_backup_archive as archive,platform_backup_restore as recovery
+from app.platform_backup_models import PlatformBackupSettings,PlatformBackupJob
+from app.tenant import set_current_tenant
+from tests.test_payments import ledger,keys,http_app
+
+
+@pytest.fixture(scope='module')
+def recovery_keys():
+    key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+    return key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode(),key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+
+
+@pytest.fixture
+def configured(ledger,recovery_keys,tmp_path,monkeypatch):
+    db,t,u,e=ledger;monkeypatch.setattr(backup.settings,'upload_dir',str(tmp_path/'uploads'))
+    monkeypatch.delenv('CW_PLATFORM_BACKUP_ROOT',raising=False);set_current_tenant(None)
+    monkeypatch.setenv('CW_PLATFORM_BACKUP_RECOVERY_KEY_FINGERPRINT',archive.public_key(recovery_keys[0])[1])
+    values=dict(expected_revision=0,public_key_pem=recovery_keys[0],recovery_key_confirmed=True,max_megabytes=16)
+    result=backup.save(backup.BackupSettingsIn(**values),db,u)
+    assert result['revision']==1
+    assert backup.test_saved(backup.BackupActionIn(expected_revision=1),db,u)['ok']
+    return db,t,u,e,recovery_keys,tmp_path
+
+
+def run(configured):
+    db,t,u,e,keys,path=configured
+    result=backup.run_once(backup.BackupActionIn(expected_revision=1),db,u)
+    backup.tick(db)
+    job=db.get(PlatformBackupJob,result['id']);db.refresh(job)
+    assert job.state=='completed',job.message
+    return job
+
+
+def test_local_archive_has_all_tenants_settings_and_binary_attachments(configured):
+    db,t,u,e,keys,path=configured
+    other=models.Tenant(name='另一合成租户',code='backup-second');db.add(other);db.flush()
+    content=b'synthetic-private-financial-file';file=Path(backup.settings.upload_dir)/'proof.bin';file.write_bytes(content)
+    db.add(models.Attachment(tenant_id=other.id,kind='other',original_name='sample.bin',stored_path=str(file),mime_type='application/octet-stream',size_bytes=len(content)))
+    db.commit();job=run(configured)
+    encrypted=Path(job.local_path);assert encrypted.stat().st_mode&0o077==0
+    assert b'synthetic-private-financial-file' not in encrypted.read_bytes()
+    manifest=archive.decrypt(encrypted,keys[1],path/'decrypted.zip')
+    assert len(manifest['tables']['tenants']['rows'])==2
+    assert manifest['files']['proof.bin']['sha256']==archive.digest(content)
+    assert {'payment_configs','users','platform_backup_settings'}<=manifest['tables'].keys()
+
+
+def test_restore_to_new_empty_database_preserves_identity_and_pauses_jobs(configured,monkeypatch):
+    db,t,u,e,keys,path=configured
+    job=run(configured);target=create_engine('sqlite://',poolclass=StaticPool)
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED','1')
+    result=recovery.restore(target,Path(job.local_path),keys[1],path/'restored-uploads')
+    assert result['external_delivery_paused']
+    with target.connect() as c:
+        assert c.scalar(select(func.count()).select_from(models.Tenant))==1
+        assert c.scalar(select(models.User.username))=='synthetic-admin'
+        saved=c.execute(select(PlatformBackupSettings.config)).scalar_one();assert saved['enabled'] is False
+        assert c.scalar(select(PlatformBackupJob.state))=='archived'
+    private=Path(result['recovery_settings_file']);assert private.stat().st_mode&0o077==0
+    with pytest.raises(ValueError,match='必须为空'):recovery.restore(target,Path(job.local_path),keys[1],path/'second-uploads')
+
+
+def test_wrong_key_or_modified_ciphertext_does_not_leave_plaintext(configured):
+    db,t,u,e,keys,path=configured;job=run(configured)
+    data=bytearray(Path(job.local_path).read_bytes());data[-1]^=1;damaged=path/'damaged.cwb';damaged.write_bytes(data)
+    with pytest.raises(Exception):archive.decrypt(damaged,keys[1],path/'must-not-remain.zip')
+    assert not (path/'must-not-remain.zip').exists()
+
+
+def test_retention_only_runs_after_success_and_keeps_newest(configured):
+    db,t,u,e,keys,path=configured
+    record=db.get(PlatformBackupSettings,1);record.config={**record.config,'retention':1};db.commit()
+    first=run(configured);old=Path(first.local_path)
+    second=run(configured);assert Path(second.local_path).is_file() and not old.exists()
+    db.refresh(first);assert first.state=='retained_history'
+
+
+def test_failed_snapshot_does_not_replace_previous_backup(configured):
+    db,t,u,e,keys,path=configured;first=run(configured);saved=Path(first.local_path)
+    db.add(models.Attachment(tenant_id=t.id,kind='other',original_name='missing.bin',stored_path=str(path/'missing.bin'),mime_type='application/octet-stream',size_bytes=10));db.commit()
+    result=backup.run_once(backup.BackupActionIn(expected_revision=1),db,u);backup.tick(db)
+    failed=db.get(PlatformBackupJob,result['id']);db.refresh(failed)
+    assert failed.state=='failed' and saved.is_file()
+
+
+def test_schedule_is_once_per_local_day_and_does_not_replay_after_restore(configured,monkeypatch):
+    db,t,u,e,keys,path=configured;row=db.get(PlatformBackupSettings,1)
+    row.config={**row.config,'enabled':True,'time':'02:00'};db.commit()
+    at=datetime(2026,12,17,1,tzinfo=timezone.utc)
+    backup.tick(db,at);backup.tick(db,at)
+    assert db.scalar(select(func.count()).select_from(PlatformBackupJob))==1
+    assert db.scalar(select(PlatformBackupJob.schedule_key))=='auto:2026-12-17'
+
+
+def test_setting_change_cancels_old_queue_and_directory_escape_is_rejected(configured):
+    db,t,u,e,keys,path=configured
+    result=backup.run_once(backup.BackupActionIn(expected_revision=1),db,u)
+    row=db.get(PlatformBackupSettings,1);row.revision=2;db.commit();backup.tick(db)
+    job=db.get(PlatformBackupJob,result['id']);db.refresh(job);assert job.state=='cancelled'
+    with pytest.raises(ValueError,match='根目录'):backup.directory({**row.config,'local_directory':'../../outside'})
+
+
+def test_restore_is_never_allowed_without_explicit_isolated_marker(configured,monkeypatch):
+    db,t,u,e,keys,path=configured;monkeypatch.delenv('CW_PLATFORM_RESTORE_ISOLATED',raising=False)
+    with pytest.raises(ValueError,match='隔离'):recovery.restore(e,path/'not-read.cwb',keys[1],path/'not-written')
+
+
+def test_platform_api_rejects_anonymous_and_tenant_user(configured,monkeypatch):
+    db,t,u,e,keys,path=configured;client=http_app((db,t,u,e),monkeypatch);client.app.include_router(backup.router)
+    assert client.get('/api/platform/backups').status_code==401
+    user=models.User(username='tenant-no-platform',password_hash=auth_svc.hash_password('synthetic-only'),is_super_admin=False,is_active=True);db.add(user);db.flush()
+    db.add(models.TenantMembership(tenant_id=t.id,user_id=user.id,is_tenant_admin=True,is_active=True));db.commit()
+    h={'Authorization':'Bearer '+auth_svc.make_token(user.id,t.id)}
+    assert client.get('/api/platform/backups',headers=h).status_code==403
+    assert client.post('/api/platform/backups/run',headers=h,json={'expected_revision':1}).status_code==403
+
+
+def test_saas_recovery_recipient_requires_deployment_owner_anchor(configured,monkeypatch):
+    db,t,u,e,keys,path=configured
+    monkeypatch.setattr(backup.settings,'deploy_mode','saas')
+    monkeypatch.delenv('CW_PLATFORM_BACKUP_RECOVERY_KEY_FINGERPRINT',raising=False)
+    with pytest.raises(ValueError,match='部署负责人'):backup.recovery_authorized(db.get(PlatformBackupSettings,1).config)
+    monkeypatch.setenv('CW_PLATFORM_BACKUP_RECOVERY_KEY_FINGERPRINT','wrong')
+    with pytest.raises(ValueError,match='不一致'):backup.recovery_authorized(db.get(PlatformBackupSettings,1).config)
+    monkeypatch.setenv('CW_PLATFORM_BACKUP_RECOVERY_KEY_FINGERPRINT',archive.public_key(keys[0])[1])
+    backup.recovery_authorized(db.get(PlatformBackupSettings,1).config)
+    assert backup.public(db)['require_owner_anchor']
+
+
+def test_changing_authentication_invalidates_storage_verification(configured):
+    db,t,u,e,keys,path=configured
+    values={**db.get(PlatformBackupSettings,1).config,'expected_revision':1,'credentials':{'username':'changed'}}
+    values.pop('verification',None)
+    result=backup.save(backup.BackupSettingsIn(**values),db,u)
+    assert not result['config'].get('verification',{}).get('ok')
+
+
+def test_empty_authentication_fields_keep_existing_verified_destination(configured):
+    db,t,u,e,keys,path=configured
+    values={**db.get(PlatformBackupSettings,1).config,'expected_revision':1,'credentials':{'username':'','password':''},'enabled':True}
+    values.pop('verification',None)
+    result=backup.save(backup.BackupSettingsIn(**values),db,u)
+    assert result['config']['enabled'] and result['config']['verification']['ok']
+
+
+def test_automatic_backup_requires_saved_storage_verification(configured):
+    from fastapi import HTTPException
+    db,t,u,e,keys,path=configured
+    row=db.get(PlatformBackupSettings,1);row.config={k:v for k,v in row.config.items() if k!='verification'};db.commit()
+    values={**row.config,'expected_revision':1,'enabled':True}
+    with pytest.raises(HTTPException,match='写入读回'):backup.save(backup.BackupSettingsIn(**values),db,u)

@@ -35,9 +35,11 @@ async def lifespan(app: FastAPI):
     mail_stop,mail_thread=start_mail()
     from .billing_notifications import start as start_messages
     message_stop,message_thread=start_messages()
+    from .platform_backups import start as start_backup
+    backup_stop,backup_thread=start_backup()
     try:yield
     finally:
-        stop.set();mail_stop.set();message_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2);message_thread.join(timeout=2)
+        backup_stop.set();backup_thread.join(timeout=2);stop.set();mail_stop.set();message_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2);message_thread.join(timeout=2)
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
@@ -70,6 +72,8 @@ app.add_middleware(AuthMiddleware)
 from . import platform_ops
 app.add_middleware(platform_ops.MetricsMiddleware)
 app.include_router(platform_ops.router)
+from . import platform_backups
+app.include_router(platform_backups.router)
 from . import platform_account_recovery
 app.include_router(platform_account_recovery.router)
 
