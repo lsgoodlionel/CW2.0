@@ -73,7 +73,9 @@ def test_exact_order_receipt_customer_and_idempotent_draft_supplement(connected,
     p=svc.proposal(db,row);assert p['ready'] and all('下单时买方企业名称' in e['summary'] for e in p['entries'])
     result=svc.generate(db,[row.id]);voucher=db.get(models.Voucher,result[0]['voucher_id'])
     assert voucher.status=='draft' and voucher.total_debit==voucher.total_credit==5
-    assert db.get(models.Customer,voucher.customer_id).name=='下单时买方企业名称'
+    assert voucher.customer_id is None and db.query(models.Customer).count()==0
+    customer=models.Customer(name='下单时买方企业名称',party_type='enterprise');db.add(customer);db.commit()
+    assert platform.customer(db,context)==customer.id
     before=[(e.account_id,str(e.debit),str(e.credit),e.summary) for e in voucher.entries]
     assert not platform.supplement(db,row)
     assert len(voucher.attachments)==2 and before==[(e.account_id,str(e.debit),str(e.credit),e.summary) for e in voucher.entries]

@@ -348,9 +348,10 @@ def update_voucher(
     protect_source_update(db,voucher,payload)
     from ..transaction_review import sources
     transaction_rows=sources(db,voucher)
+    if transaction_rows and voucher.status=='posted':raise HTTPException(409,'交易凭证已入账，审批已结束，不能直接修改原记录；请通过红字冲销或更正凭证处理')
     if voucher.workflow_instance_id:
         inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
-        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'凭证已进入业务审批，请先撤回或按调整流程处理')
+        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'未入账凭证已关联业务审批，请先点击编辑页的“撤回修改”，保存后重新核对并提交')
     retain_review=False
     if transaction_rows and payload.status=='draft' and all(r.voucher_fingerprint for r in transaction_rows):
         from ..transaction_service import fingerprint

@@ -156,7 +156,7 @@ def _three_column_group(db, code, name, sub_label, start, end, entries,
         total_c += credit
         row = {
             "date": voucher.voucher_date.isoformat(),
-            "voucher_no": voucher.voucher_no,
+            "voucher_no": voucher.voucher_no, "voucher_id": voucher.id,
             "summary": entry.summary or voucher.note,
             "debit": _f(debit), "credit": _f(credit),
             "direction": _dir_label(running), "balance": _f(running),
@@ -333,7 +333,7 @@ def _multi_group(code: str, name: str, rows, opening: Decimal) -> dict:
         total_by_sub[sub] = total_by_sub.get(sub, ZERO) + debit
         out_rows.append({
             "date": voucher.voucher_date.isoformat(),
-            "voucher_no": voucher.voucher_no,
+            "voucher_no": voucher.voucher_no, "voucher_id": voucher.id,
             "summary": entry.summary or voucher.note,
             "debit": _f(debit), "credit": _f(credit), "balance": _f(running),
             "subs": {s: _f(debit if s == sub else ZERO) for s in sub_cols},
@@ -376,7 +376,7 @@ def _qty_amount(db, base, period: Period, account_code):
             running += debit - credit
             out_rows.append({
                 "date": voucher.voucher_date.isoformat(),
-                "voucher_no": voucher.voucher_no,
+                "voucher_no": voucher.voucher_no, "voucher_id": voucher.id,
                 "summary": entry.summary or voucher.note,
                 "in_qty": "", "in_amount": _f(debit) if debit else None,
                 "out_qty": "", "out_amount": _f(credit) if credit else None,

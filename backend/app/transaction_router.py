@@ -25,12 +25,20 @@ class ReviewRequestIn(BaseModel):
     employee_id:int|None=Field(default=None,gt=0)
 
 
+class AmendIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    reason:str=Field(min_length=8,max_length=300)
+    confirmed:bool=Field(default=False,strict=True)
+
+
 class ReviewDecisionIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     instance_id:int=Field(gt=0)
     approved:bool=Field(strict=True)
     fingerprint:str=Field(default='',max_length=64)
     confirmed_sales_treatment:bool=Field(default=False,strict=True)
+    confirmed_customer:bool=Field(default=False,strict=True)
+    customer_stamp:str=Field(default='',max_length=64)
     comment:str=Field(default='',max_length=300)
     continue_after_review:bool=Field(default=False,strict=True)
     confirmed_posting:bool=Field(default=False,strict=True)
@@ -103,6 +111,24 @@ def continue_voucher_review(voucher_id:int,payload:ReviewContinueIn,db:Session=D
     if not voucher:raise HTTPException(404,'凭证不存在')
     result=continue_entry(db,voucher,user,payload.confirmed_posting,payload.fingerprint)
     db.commit();return result
+
+@router.get('/api/vouchers/{voucher_id}/amend-state')
+def amendment_state(voucher_id:int,db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_amend import state
+    from .transaction_customer import state as customer_state
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    return dict(**state(db,voucher,user),customer=customer_state(db,voucher))
+
+
+@router.post('/api/vouchers/{voucher_id}/withdraw-for-edit')
+def amendment_withdraw(voucher_id:int,payload:AmendIn,db:Session=Depends(get_db),user=Depends(finance)):
+    from .transaction_amend import withdraw
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    result=withdraw(db,voucher,user,payload.reason,payload.confirmed)
+    db.commit();return result
+
 
 @router.get('/api/company/transaction-connections')
 def connections(db:Session=Depends(get_db),_=Depends(admin)):
@@ -252,6 +278,8 @@ def regenerate(number:str,payload:RegenerateIn,db:Session=Depends(get_db),user=D
 class TransactionReviewIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     confirmed_sales_treatment:bool=Field(default=False,strict=True)
+    confirmed_customer:bool=Field(default=False,strict=True)
+    customer_stamp:str=Field(default='',max_length=64)
 
 @router.post('/api/transaction-feed/{number}/review')
 def review(number:str,payload:TransactionReviewIn|None=None,db:Session=Depends(get_db),user=Depends(writer)):

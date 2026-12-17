@@ -14,6 +14,7 @@ import {
   LinkedVoucher, CATEGORY_LABEL, ATTACHMENT_KIND_LABEL, PARTY_LABEL, formatAmount as yuan, toAmount,
 } from '../api'
 import AttachmentPreview from '../components/AttachmentPreview'
+import TransactionAmendment from '../components/TransactionAmendment'
 import VoucherLinks from '../components/VoucherLinks'
 import VoucherContractLinks from '../components/VoucherContractLinks'
 
@@ -60,6 +61,8 @@ export default function VoucherEdit() {
   const [links, setLinks] = useState<LinkedVoucher[]>([])
   const [saving, setSaving] = useState(false)
   const [reviewing, setReviewing] = useState(false)
+  const [editVersion,setEditVersion]=useState(0)
+  const [amendState,setAmendState]=useState<any>(null)
   const [voucherStatus, setVoucherStatus] = useState('posted')
   const [transactionReviewHref,setTransactionReviewHref]=useState<string|null>(null)
   const [intakeReview, setIntakeReview] = useState<IntakeReviewState | null>(null)
@@ -180,7 +183,7 @@ export default function VoucherEdit() {
       .then((r) => setIntakeReview(r.data))
       .then(() => setReviewStateReady(true))
       .catch(() => message.error('凭证来源状态读取失败，请刷新页面后再操作'))
-  }, [id, isEdit, form])
+  }, [id, isEdit, form, editVersion])
 
   const refreshAttachmentContext = () => {
     if (!isEdit) return
@@ -447,6 +450,7 @@ export default function VoucherEdit() {
       extra={<Button onClick={() => navigate('/vouchers')}>返回列表</Button>}>
       {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
+      {isEdit&&id&&<TransactionAmendment voucherId={Number(id)} onState={setAmendState} onChanged={()=>setEditVersion(v=>v+1)}/>}
       {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账；更正请走冲销或调整流程'} description="先保存本页修改，再前往核对页申请指定人员。明确同意入账且符合预设同人审核时可连续完成；其他授权仍按企业流程。退款须先满足原收款等依赖。" action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
@@ -557,11 +561,11 @@ export default function VoucherEdit() {
           借方负数与贷方正数的方向相同；贷方负数与借方正数的方向相同。
         </>} />
 
-      <Space style={{ marginTop: 12 }}>
+      <Space id="correction-actions" style={{ marginTop: 12 }}>
         <Button icon={<PlusOutlined />} onClick={() => setEntries((p) => [...p, emptyEntry()])}>
           增加分录
         </Button>
-        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady} onClick={() => void save()}>
+        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady || (amendState?.is_transaction && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
           {isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft') ? '保存草稿' : '保存凭证'}
         </Button>
         {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>

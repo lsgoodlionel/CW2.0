@@ -11,7 +11,7 @@ from .transaction_models import ExternalTransaction, TransactionDocument, Transa
 
 KIND = 'voucher_history'
 LABELS = {'generated':'生成草稿','reviewed':'复核交易来源','deleted':'删除凭证',
-          'regenerated':'重新生成草稿','monthly_deleted':'删除订阅分月草稿','summary_updated':'更新系统摘要'}
+          'regenerated':'重新生成草稿','monthly_deleted':'删除订阅分月草稿','summary_updated':'更新系统摘要','amend_requested':'撤回修改','customer_confirmed':'确认企业客户'}
 
 
 def has_voucher_source(db, row, voucher, statement):
@@ -58,7 +58,7 @@ def has_voucher_source(db, row, voucher, statement):
 def snapshot(db, voucher, row):
     workflow=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id) if voucher.workflow_instance_id else None
     return dict(id=voucher.id,number=voucher.voucher_no,date=str(voucher.voucher_date),status=voucher.status,
-        note=voucher.note,total_debit=str(voucher.total_debit),total_credit=str(voucher.total_credit),
+        customer_id=voucher.customer_id,customer_name=voucher.customer.name if voucher.customer else '',note=voucher.note,total_debit=str(voucher.total_debit),total_credit=str(voucher.total_credit),
         workflow_instance_id=voucher.workflow_instance_id,
         workflow_status=workflow.status if workflow else None,
         reviewed_at=row.reviewed_at.isoformat() if row.reviewed_at else None,reviewer_id=row.reviewer_id,

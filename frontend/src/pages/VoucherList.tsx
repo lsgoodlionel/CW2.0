@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
-  Table, Button, Space, DatePicker, Input, Popconfirm, Tag, message, Select,
+  Table, Button, Space, DatePicker, Input, Popconfirm, Tag, message, Select, Popover,
 } from 'antd'
 import { PlusOutlined, PaperClipOutlined } from '@ant-design/icons'
 import {TransactionFeed} from './TenantTransactions'
@@ -105,7 +105,7 @@ export default function VoucherList() {
   const columns = [
     { title: '凭证号', dataIndex: 'voucher_no', width: 150 },
     { title: '日期', dataIndex: 'voucher_date', width: 120 },
-    { title: '摘要', dataIndex: 'note', ellipsis: true },
+    { title: '摘要', dataIndex: 'note', width: 260, ellipsis: true },
     {
       title: '状态', dataIndex: 'status', width: 150,
       render: (s: string, r: VoucherListItem) => (
@@ -126,7 +126,7 @@ export default function VoucherList() {
     },
     { title: '分录', dataIndex: 'entry_count', width: 60 },
     {
-      title: '附件', dataIndex: 'attachment_count', width: 170,
+      title: '附件', dataIndex: 'attachment_count', width: 230,
       render: (_n: number, r: VoucherListItem) => {
         const sources = r.attachment_kind_source_counts || {}
         const sourceLabels: Record<string, string> = { self: '本凭证', linked_voucher: '关联凭证', linked_contract: '关联合同' }
@@ -134,12 +134,13 @@ export default function VoucherList() {
           Object.entries(kinds).filter(([, count]) => count > 0)
             .map(([kind, count]) => ({ source, kind, count })))
         return entries.length ? (
-          <Space size={4} wrap>
-            {entries.map(({ source, kind, count }) => (
-              <Tag key={`${source}-${kind}`} color={source === 'self' ? 'blue' : 'default'}>
+          <Space direction="vertical" size={4} style={{width:'100%',minWidth:0}}>
+            {entries.slice(0,2).map(({ source, kind, count }) => (
+              <Tag key={`${source}-${kind}`} style={{maxWidth:'100%',whiteSpace:'normal',overflowWrap:'anywhere',marginInlineEnd:0}} color={source === 'self' ? 'blue' : 'default'}>
                 <PaperClipOutlined /> {sourceLabels[source] || source}·{ATTACHMENT_KIND_LABEL[kind] || kind} {count}
               </Tag>
             ))}
+            {entries.length>2&&<Popover title="全部附件来源与类型" content={<div style={{maxWidth:360}}>{entries.map(({source,kind,count})=><div key={source+'-'+kind} style={{overflowWrap:'anywhere'}}>{sourceLabels[source]||source} · {ATTACHMENT_KIND_LABEL[kind]||kind}：{count} 件</div>)}</div>}><Button type="link" size="small">另 {entries.length-2} 类，查看全部</Button></Popover>}
           </Space>
         ) : '-'
       },
@@ -157,9 +158,9 @@ export default function VoucherList() {
       },
     },
     {
-      title: '操作', width: 180,
+      title: '操作', width: 220,
       render: (_: unknown, r: VoucherListItem) => (
-        <Space>
+        <Space wrap style={{whiteSpace:'nowrap'}}>
           <a onClick={() => navigate(`/vouchers/${r.id}`)}>编辑</a>
           {r.transaction_review_href&&<a onClick={()=>navigate(r.transaction_review_href!)}>交易来源核对</a>}
           <a onClick={() => navigate(`/vouchers/new?copyFrom=${r.id}`)}>复制新建</a>
@@ -201,7 +202,7 @@ export default function VoucherList() {
           onClick={() => navigate('/vouchers/new')}>新建凭证</Button>
       </Space>
       <Table
-        rowKey="id" loading={loading} columns={columns} dataSource={items}
+        rowKey="id" loading={loading} columns={columns} dataSource={items} tableLayout="fixed" scroll={{x:1650}}
         pagination={{
           current: page, total, pageSize, showSizeChanger: true,
           pageSizeOptions: ['10', '20', '50', '100'], showTotal: (t) => `共 ${t} 张`,
