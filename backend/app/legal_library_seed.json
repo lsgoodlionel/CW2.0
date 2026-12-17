@@ -9072,11 +9072,13 @@
         "routers/vouchers.py",
         "transaction_amend.py",
         "transaction_customer.py",
-        "workflow_presets.py"
+        "workflow_presets.py",
+        "init_db.py",
+        "tenant_provision.py"
       ],
       "clause": "第十二条、第五十至五十一条、第六十至六十一条",
-      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。 未入账撤回修改留存旧审批及修改原因，重新核对；已登记账簿原记录按红字/更正办理。客户字段以本企业唯一客户匹配，缺失经指定人明确确认；这是资料质量与权限控制，不是法规指定的名称算法。",
-      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。 系统审批预设仅为工程控制，不是法定固定八类流程，既有停用/自定义保留。",
+      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。 未入账撤回修改留存旧审批及修改原因，重新核对；已登记账簿原记录按红字/更正办理。客户字段以本企业唯一客户匹配，缺失经指定人明确确认；这是资料质量与权限控制，不是法规指定的名称算法。 默认账套启动和新租户开通调用同一预设目录，仅补完全缺失的审批业务类型；费用报销预设采用部门负责人及财务审核岗位，已有及停用自定义流程不改写。",
+      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。 系统审批预设仅为工程控制，不是法定固定八类流程，既有停用/自定义保留。 初始化入口统一和缺项存在性判断属于软件一致性控制，不是条文明定的固定审批步骤；旧版流程保留不等于已认定其具体企业适用性。",
       "kind": "法规原则与工程守卫对应",
       "page": 7,
       "article_anchor": {
@@ -9095,7 +9097,9 @@
           "routers/vouchers.py",
           "transaction_amend.py",
           "transaction_customer.py",
-          "workflow_presets.py"
+          "workflow_presets.py",
+          "init_db.py",
+          "tenant_provision.py"
         ]
       }
     }
@@ -10707,6 +10711,80 @@
       ],
       "usage_indices": [
         86
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/init_db.py",
+      "sha256": "4ebac49f1c2fba6d93cbecb09f16cd4bdbc7fe6240d265475182649204ea91d4",
+      "symbols": [
+        {
+          "name": "init_db",
+          "line": 24
+        },
+        {
+          "name": "_seed_tenant",
+          "line": 58
+        },
+        {
+          "name": "_seed_membership",
+          "line": 80
+        },
+        {
+          "name": "_migrate",
+          "line": 211
+        },
+        {
+          "name": "_migrate_tenant_id",
+          "line": 231
+        },
+        {
+          "name": "_migrate_unique_constraints",
+          "line": 251
+        },
+        {
+          "name": "_relax_attachment_voucher",
+          "line": 289
+        },
+        {
+          "name": "_seed_accounts",
+          "line": 303
+        },
+        {
+          "name": "_seed_company",
+          "line": 321
+        },
+        {
+          "name": "_seed_super_admin",
+          "line": 327
+        },
+        {
+          "name": "_seed_roles",
+          "line": 351
+        },
+        {
+          "name": "_seed_subaccounts",
+          "line": 383
+        },
+        {
+          "name": "_backfill_approval_perms",
+          "line": 410
+        },
+        {
+          "name": "_seed_workflow",
+          "line": 436
+        },
+        {
+          "name": "_backfill_employee_positions",
+          "line": 443
+        },
+        {
+          "name": "_backfill_entry_sub_account_id",
+          "line": 463
+        }
+      ],
+      "usage_indices": [
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     },
@@ -14253,6 +14331,24 @@
         116,
         117,
         118
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/tenant_provision.py",
+      "sha256": "b635c7c8bff9241936613564a921bb59472a99f61fba3edfbf00516b572327e0",
+      "symbols": [
+        {
+          "name": "provision_tenant",
+          "line": 13
+        },
+        {
+          "name": "provision_tenant_by_id",
+          "line": 33
+        }
+      ],
+      "usage_indices": [
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     },

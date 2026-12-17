@@ -434,32 +434,7 @@ def _backfill_approval_perms(db) -> None:
 
 
 def _seed_workflow(db) -> None:
-    """预置默认「费用申请」「费用报销」审批流程,使其可在审批流程设计页查看/修改。幂等。"""
-    changed = False
-    if db.scalar(select(models.WorkflowDefinition.id).where(
-            models.WorkflowDefinition.biz_type == "expense").limit(1)) is None:
-        d = models.WorkflowDefinition(
-            name="费用报销审批流程", biz_type="expense",
-            note="系统预置,可在审批流程页修改审批人与步骤", is_active=True)
-        d.steps.append(models.WorkflowStep(
-            step_no=1, name="部门负责人审批", approver_type="department_head"))
-        d.steps.append(models.WorkflowStep(
-            step_no=2, name="财务/管理层审批", approver_type="any"))
-        db.add(d)
-        changed = True
-    if db.scalar(select(models.WorkflowDefinition.id).where(
-            models.WorkflowDefinition.biz_type == "expense_apply").limit(1)) is None:
-        d = models.WorkflowDefinition(
-            name="费用申请审批流程", biz_type="expense_apply",
-            note="系统预置事前审批,可在审批流程页修改审批人与步骤", is_active=True)
-        d.steps.append(models.WorkflowStep(
-            step_no=1, name="部门负责人审批", approver_type="department_head"))
-        d.steps.append(models.WorkflowStep(
-            step_no=2, name="分管/管理层审批", approver_type="any"))
-        db.add(d)
-        changed = True
-    if changed:
-        db.commit()
+    """统一新账套、默认账套与缺项补齐；已有(含停用/旧版)流程不改写。"""
     from .workflow_presets import ensure_defaults
     ensure_defaults(db)
     db.commit()
