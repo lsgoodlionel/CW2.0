@@ -26,7 +26,7 @@ interface TaxFilingAudit {
   tax_item: string; other_tax_item_credits: Record<string,number>; unclassified_credit: number
   filing_id: number; tax_type: string; tax_type_label: string; period: string; status: string
   tax_amount: number; paid_amount: number; expected_sub_account: string | null
-  comparison_status: string; group_tax_amount: number; group_filing_ids: number[]; comparison_basis: string
+  payment_evidence?: {voucher_id:number;voucher_no:string;date:string;tax_amount:number;late_fee_amount:number;bank_amount:number;basis:string}[]; comparison_status: string; group_tax_amount: number; group_filing_ids: number[]; comparison_basis: string
   account_balance: number | null; current_balance: number
   income_comparison?: {expected_income?: number | null; expected_tax?: number | null; formula?: string; scope?: string}
   issues: { code: string; level: string; message: string }[]
@@ -201,10 +201,10 @@ function Filings({ meta, revision }: { meta: Meta; revision: number }) {
     { title: '联动审查', width: 120, render: (_: unknown, r: TaxFiling) => {
       const a = audit?.filings.find((x) => x.filing_id === r.id)
       if (!a) return '-'
-      const detail = <div><div>{a.tax_item && `本次核对项目：${a.tax_item}。`}{a.comparison_basis}</div>
+      const detail = <div>{a.payment_evidence?.map(p=><div key={p.voucher_id}>账务依据：{p.voucher_no} · {p.date}，税款{p.tax_amount}，滞纳金{p.late_fee_amount}，银行合计{p.bank_amount}。{p.basis}</div>)}<div>{a.tax_item && `本次核对项目：${a.tax_item}。`}{a.comparison_basis}</div>
         {r.tax_type === 'iit' ? <div>申报收入 {formatYuan(r.tax_basis)}；识别收入 {a.income_comparison?.expected_income == null ? '待核实' : formatYuan(a.income_comparison.expected_income)}；申报税额 {formatYuan(a.tax_amount)}；标准测算 {a.income_comparison?.expected_tax == null ? '待核实' : formatYuan(a.income_comparison.expected_tax)}。{a.income_comparison?.formula}</div> : <><div>本期间其他税目或历史分类：{Object.entries(a.other_tax_item_credits || {}).map(([key,value])=>`${key} ${formatYuan(value)}`).join('；') || '无'}；未明确税目：{formatYuan(a.unclassified_credit || 0)}</div><div>本条 {formatYuan(a.tax_amount)}；同组 {a.group_filing_ids?.length || 0} 条合计 {formatYuan(a.group_tax_amount)}；期间计提 {a.account_balance == null ? '未核验' : formatYuan(a.account_balance)}</div></>}
         {a.issues.map((issue, index)=><div key={`${issue.code}-${index}`}>{issue.message}</div>)}</div>
-      const label = a.issues.some(issue => issue.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'review' ? '需复核依据' : a.comparison_status === 'matched' ? r.tax_type === 'iit' ? '账内收入／税额一致' : '期间合计一致' : a.comparison_status === 'mismatch' ? '存在核对差异' : '待核验'
+      const label = a.issues.some(issue => issue.code === 'filing_period_overlap') ? '期间重叠待核验' : a.comparison_status === 'payment_matched' ? '账内缴款已匹配' : a.comparison_status === 'review' ? '需复核依据' : a.comparison_status === 'matched' ? r.tax_type === 'iit' ? '账内收入／税额一致' : '期间合计一致' : a.comparison_status === 'mismatch' ? '存在核对差异' : '待核验'
       return <Tooltip title={detail}><Tag color={a.comparison_status === 'mismatch' || a.comparison_status === 'review' ? 'warning' : a.comparison_status === 'matched' ? 'success' : 'default'}>{label}</Tag></Tooltip>
     } },
     { title: '备注', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },

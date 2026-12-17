@@ -63,14 +63,28 @@ def audit(db: Session, as_of: date | None = None, *, include_personal_details: b
                 if index==0:
                     issues.extend(dict(code=it["code"],level=it["level"],title="个人所得税 "+filing.period,message=it["message"],amount=row['tax_amount'],related=['应交个人所得税']) for it in row['issues'])
             else:
-                filings.append(_filing_row(db, filing, sub_rows, issues, group, index == 0, overlaps))
+                filings.append(_filing_row(db, filing, sub_rows, issues, group, index == 0, overlaps, as_of))
     records_by_id={f.id:f for f in records}
+    payment_claims=defaultdict(list)
+    for row in filings:
+        for proof in row.get('payment_evidence',[]):
+            for ident in proof['tax_entry_ids']:payment_claims[ident].append(row)
+    for claimed in payment_claims.values():
+        if len({r['filing_id'] for r in claimed})<2:continue
+        for row in claimed:
+            if row['comparison_status']!='mismatch':row['comparison_status']='review'
+            item=dict(code='filing_payment_reused',level='warning',message='同一税款分录被多条申报作为候选，须核唯一税源及申报回执，不重复认定缴款')
+            if not any(i['code']==item['code'] for i in row['issues']):
+                row['issues'].append(item);issues.append({**item,'title':row['tax_type_label']+' '+row['period'],'amount':row['tax_amount'],'related':[]})
     for row in filings:
         filing=records_by_id[row['filing_id']]
         if filing.status=='paid' and abs(Decimal(filing.paid_amount)-Decimal(filing.tax_amount))>=Decimal('.01'):
             item=dict(code='filing_paid_state_amount',level='warning',message='记录状态为已缴纳，但已缴金额与应纳税额不一致；请核完税、退抵税及实际缴纳金额，不自动认定欠税或改写原记录')
+            if len(row.get('payment_evidence',[]))==1:
+                proof=row['payment_evidence'][0]
+                item['message']+=f"；账内候选{proof['voucher_no']}于{proof['date']}缴款，税款{proof['tax_amount']}、滞纳金{proof['late_fee_amount']}，请核后补正申报已缴字段"
             row['issues'].append(item)
-            if row['comparison_status']=='matched':row['comparison_status']='review'
+            if row['comparison_status'] in ('matched','payment_matched'):row['comparison_status']='review'
             issues.append({**item,'title':f"{TAX_TYPE_LABEL.get(filing.tax_type,filing.tax_type)} {filing.period}",'amount':float(filing.paid_amount),'related':[]})
     for month in personal['months']:
         issues.extend(dict(code=it['code'],level=it['level'],title='个人所得税 '+month['period'],message=it['message'],amount=month['income'],related=['账内个人付款']) for it in month['issues'])
@@ -97,10 +111,12 @@ def audit(db: Session, as_of: date | None = None, *, include_personal_details: b
         personal={}
         contract_stamp={}
         for row in filings:
+            row['payment_evidence']=[]
+            row['issues']=[{**it,'message':'税款缴纳依据请在具备税务权限的税务管理中查看'} if it['code'].startswith(('filing_payment_','filing_tax_late_fee_','filing_paid_state_amount')) else it for it in row['issues']]
             if row['tax_type']=='iit':
                 row['income_comparison']=None
                 row['issues']=[dict(code=it['code'],level=it['level'],message='个人所得资料需在具备税务权限的税务管理中核对') for it in row['issues']]
-        issues=[{**it,'title':'税务资料待核验','message':'个人所得或合同税源资料需在具备税务权限的税务管理中核对','amount':0,'related':[]} if it['code'].startswith(('iit_', 'stamp_contract_')) else it for it in issues]
+        issues=[{**it,'title':'税务资料待核验','message':'个人所得或合同税源资料需在具备税务权限的税务管理中核对','amount':0,'related':[]} if it['code'].startswith(('iit_', 'stamp_contract_', 'filing_payment_', 'filing_tax_late_fee_', 'filing_paid_state_amount')) else it for it in issues]
     return {
         "personal_income": personal,
         "contract_stamp": contract_stamp,
@@ -173,7 +189,7 @@ def _subaccount_issues(sub_rows: list[dict]) -> list[dict]:
 
 
 def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
-                issues: list[dict], group: list[models.TaxFiling], first: bool, overlaps: list[models.TaxFiling]) -> dict:
+                issues: list[dict], group: list[models.TaxFiling], first: bool, overlaps: list[models.TaxFiling], as_of: date | None = None) -> dict:
     expected_sub = TAX_SUB_BY_TYPE.get(filing.tax_type)
     tax_item = filing_item(filing)
     movement = _period_tax_accrual(db, expected_sub, filing.period_start, filing.period_end, tax_item) \
@@ -228,6 +244,24 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
             "level": "info",
             "message": "该税种仍有应交余额且申报记录为待申报。",
         })
+    from .tax_payment_evidence import payments
+    payment_evidence = payments(db, filing, as_of or date.today())
+    if len(payment_evidence) == 1:
+        proof=payment_evidence[0]
+        paid_tax=Decimal(str(proof['tax_amount'])); late=Decimal(str(proof['late_fee_amount']))
+        if len(group)>1:
+            comparison_status='review'
+            filing_issues.append(dict(code='filing_payment_allocation',level='warning',message='同一所属范围有多条申报记录，缴款候选不能重复计作每条的已核依据；请核税源分项或更正申报，不按同额自动分配'))
+        elif abs(paid_tax-Decimal(filing.tax_amount)) < Decimal('.01'):
+            filing_issues=[it for it in filing_issues if it['code']!='stamp_paid_basis_unconfirmed']
+            if comparison_status=='unavailable' and not any(it['level']=='warning' for it in filing_issues):comparison_status='payment_matched'
+            filing_issues.append(dict(code='filing_payment_evidence',level='info',message=f"账内缴款已匹配{proof['voucher_no']}（{proof['date']}），税款{paid_tax}、滞纳金{late}分别核对；书立所属期与实际缴款日分开，不把2221零计提当作未付款。完税回执的期间和税目仍以原文为准。"))
+        elif late and abs(Decimal(str(proof['bank_amount']))-Decimal(filing.tax_amount))<Decimal('.01'):
+            comparison_status='review'
+            filing_issues.append(dict(code='filing_tax_late_fee_mixed',level='warning',message=f"已匹配{proof['voucher_no']}：银行合计{proof['bank_amount']}含税款{paid_tax}及滞纳金{late}，申报应纳税额不能将二者混作税款。请核回执分项后分别填写，系统不自动改申报。"))
+    elif len(payment_evidence)>1:
+        comparison_status='review'
+        filing_issues.append(dict(code='filing_payment_ambiguous',level='warning',message='找到多张同业务税款候选凭证，不能只按金额或付款日认定归属；请核回执及合同税源编号'))
     if filing_issues:
         issues.extend({
             "code": it["code"],
@@ -239,6 +273,7 @@ def _filing_row(db: Session, filing: models.TaxFiling, sub_rows: list[dict],
         } for it in filing_issues if first or it["code"] not in {"filing_amount_mismatch", "filing_period_overlap"})
     return {
         "filing_id": filing.id,
+        "payment_evidence":payment_evidence,
         "tax_item": tax_item,
         "other_tax_item_credits": {key:float(value) for key,value in movement["other_items"].items()} if movement else {},
         "unclassified_credit": float(movement["unclassified_credit"]) if movement else 0,
