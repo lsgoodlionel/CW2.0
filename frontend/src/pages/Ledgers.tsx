@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { Card, Select, Segmented, Button, Space, Table, Tag, Empty, Alert, DatePicker, Modal, Tree, Input, message, Radio, Typography, Tabs } from 'antd'
 import { DownloadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
+import {Link} from 'react-router-dom'
 import { http, Account, withToken, Ledger, LedgerRow, LEDGER_TYPE_LABEL, formatAmount } from '../api'
 
 type ReportType = 'month' | 'quarter' | 'year'
@@ -193,7 +194,7 @@ export default function Ledgers() {
               key: ci,
               align: ci >= 3 ? ('right' as const) : ci === 2 ? ('left' as const) : ('center' as const),
               render: (_: unknown, row: LedgerRow) => (
-                <span style={row.is_summary ? { fontWeight: 600 } : undefined}>{fmt(row.cells[ci])}</span>
+                <span style={row.is_summary ? { fontWeight: 600 } : undefined}>{ci===1&&row.voucher_id&&!row.is_summary?<Link to={'/vouchers/'+row.voucher_id}>{fmt(row.cells[ci])}</Link>:fmt(row.cells[ci])}</span>
               ),
             }))}
             rowClassName={(row) => (row.is_summary ? 'ledger-sum-row' : '')}

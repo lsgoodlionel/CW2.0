@@ -72,7 +72,8 @@ def context(db, voucher, user):
     selected=next((e.id for role in ('auditor','accountant') if (e:=company_staff.resolve(db,company,role)) and e.id in {v['id'] for v in options}),None)
     assigned=tenant_get(db,models.Employee,task.approver_employee_id) if task and task.approver_employee_id else None
     from .voucher_approval import preview
-    return dict(entry_processing=preview(db,voucher,user),is_transaction_voucher=True,voucher_id=voucher.id,voucher_no=voucher.voucher_no,voucher_total=str(voucher.total_debit),reviewed=reviewed,
+    from .transaction_customer import state as customer_state
+    return dict(customer_resolution=customer_state(db,voucher),entry_processing=preview(db,voucher,user),is_transaction_voucher=True,voucher_id=voucher.id,voucher_no=voucher.voucher_no,voucher_total=str(voucher.total_debit),reviewed=reviewed,
         fingerprint=stamp,issues=list(dict.fromkeys(issues)),review_href=f'/approvals?review_voucher_id={voucher.id}',
         transaction_href=f'/vouchers?transactions=1&review_voucher_id={voucher.id}',
         transactions=[dict(id=r.id,transaction_no=r.transaction_no,kind=r.kind) for r in rows],
@@ -132,6 +133,8 @@ def decide(db,voucher,user,payload):
     if voucher.status!='draft' or voucher.workflow_instance_id:raise HTTPException(409,'凭证已进入业务审批或过账，不再修改来源复核')
     if payload.approved:
         if not payload.fingerprint or svc.fingerprint(db,voucher)!=payload.fingerprint:raise HTTPException(409,'已保存凭证、原件或规则发生变化，请刷新核对页后重新核实')
+        from .transaction_customer import confirm_on_review
+        confirm_on_review(db,voucher,user,getattr(payload,'confirmed_customer',False),getattr(payload,'customer_stamp',''))
         for row in sources(db,voucher):svc.review(db,row,user.id,confirmed_business=payload.confirmed_sales_treatment,commit=False,assigned_review_id=inst.id)
     from .workflow_svc import act
     act(db,task,payload.approved,payload.comment)
@@ -142,6 +145,6 @@ def decide(db,voucher,user,payload):
         try:
             with db.begin_nested():
                 from .voucher_approval import continue_entry
-                continuation=continue_entry(db,voucher,user,getattr(payload,'confirmed_posting',False),payload.fingerprint)
+                continuation=continue_entry(db,voucher,user,getattr(payload,'confirmed_posting',False),svc.fingerprint(db,voucher))
         except HTTPException as exc:continuation=dict(status='needs_attention',message=str(exc.detail),voucher_id=voucher.id)
     db.commit();return dict(reviewed=payload.approved,existing=False,continuation=continuation)

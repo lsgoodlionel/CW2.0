@@ -279,6 +279,7 @@ class TaxFilingAuditOut(BaseModel):
     status: str
     tax_amount: float
     paid_amount: float
+    payment_evidence: list[dict] = Field(default_factory=list)
     comparison_status: str = "unavailable"
     group_tax_amount: float = 0
     group_filing_ids: list[int] = []
@@ -386,6 +387,8 @@ class TrialBalanceOut(BaseModel):
 # 账簿行的字段随账簿种类变化(日记账有对方科目、多栏式有明细科目列…),
 # 这里只描述前端通用渲染依赖的稳定部分,仅作 OpenAPI 文档,不参与序列化。
 class LedgerRowOut(BaseModel):
+    voucher_id: int | None = None
+    voucher_no: str | None = None
     #: 扁平化后的单元格,顺序与所在分组的 columns 对应
     cells: list[str | float | None]
     #: 合计 / 期初期末等强调行

@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 318 个类型。
+ * 共 322 个类型。
  */
 /* eslint-disable */
 
@@ -128,6 +128,11 @@ export interface AllocationPart {
 export interface AllocationPreview {
   total: number | string
   parts: AllocationPart[]
+}
+
+export interface AmendIn {
+  reason: string
+  confirmed?: boolean
 }
 
 export interface ApplicationIn {
@@ -252,6 +257,27 @@ export interface AuthorizationDecision {
   decision: 'verify' | 'revoke'
   review_token: string
   signed_original_checked?: boolean
+}
+
+export interface BackupActionIn {
+  expected_revision: number
+}
+
+export interface BackupSettingsIn {
+  expected_revision: number
+  enabled?: boolean
+  time?: string
+  timezone?: string
+  weekdays?: number[]
+  local_directory?: string
+  keep_local?: boolean
+  retention?: number
+  max_megabytes?: number
+  public_key_pem?: string
+  recovery_key_confirmed?: boolean
+  remote?: RemoteSettings
+  credentials?: Record<string, string>
+  clear_credentials?: boolean
 }
 
 export interface BalanceSheetOut {
@@ -1564,6 +1590,8 @@ export interface LedgerOut {
 }
 
 export interface LedgerRowOut {
+  voucher_id: number | null
+  voucher_no: string | null
   cells: (string | number | null)[]
   is_summary: boolean | null
 }
@@ -2213,6 +2241,19 @@ export interface RelationsSelection {
   document_ids: number[]
 }
 
+export interface RemoteSettings {
+  mode?: string
+  endpoint?: string
+  directory?: string
+  region?: string
+  bucket?: string
+  host?: string
+  port?: number
+  host_key_sha256?: string
+  ca_pem?: string
+  allow_private?: boolean
+}
+
 export interface ReportPeriodOut {
   label: string
   report_type: string
@@ -2279,6 +2320,8 @@ export interface ReviewDecisionIn {
   approved: boolean
   fingerprint?: string
   confirmed_sales_treatment?: boolean
+  confirmed_customer?: boolean
+  customer_stamp?: string
   comment?: string
   continue_after_review?: boolean
   confirmed_posting?: boolean
@@ -2644,6 +2687,7 @@ export interface TaxFilingAuditOut {
   status: string
   tax_amount: number
   paid_amount: number
+  payment_evidence: Record<string, unknown>[]
   comparison_status: string
   group_tax_amount: number
   group_filing_ids: number[]
@@ -2815,6 +2859,8 @@ export interface TestResult {
 
 export interface TransactionReviewIn {
   confirmed_sales_treatment?: boolean
+  confirmed_customer?: boolean
+  customer_stamp?: string
 }
 
 export interface TrendPointOut {

@@ -18,6 +18,9 @@ from . import transaction_models  # Tenant-owned source ledger; no startup sync 
 from . import alipay_merchant_models  # Register authorization tables for standalone bootstrap.
 
 
+# 全平台备份表在create_all前注册，不归属租户。
+from . import platform_backup_models
+
 def init_db() -> None:
     from .tenant import set_current_tenant
     from .config import DEFAULT_TENANT_ID
@@ -42,7 +45,7 @@ def init_db() -> None:
         _backfill_approval_perms(db)
         _seed_workflow(db)
         _seed_membership(db)             # 为已有用户补齐默认租户成员关系
-        from .voucher_approval import ensure_defaults
+        from .workflow_presets import ensure_defaults
         for tenant_id in db.scalars(select(models.Tenant.id)).all():
             set_current_tenant(tenant_id)
             ensure_defaults(db)
@@ -457,7 +460,7 @@ def _seed_workflow(db) -> None:
         changed = True
     if changed:
         db.commit()
-    from .voucher_approval import ensure_defaults
+    from .workflow_presets import ensure_defaults
     ensure_defaults(db)
     db.commit()
 

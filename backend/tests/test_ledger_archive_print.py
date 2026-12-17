@@ -67,6 +67,14 @@ def test_archive_and_print():
             general = ledgers.build_ledger(db, "general", period)
             assert all(row["voucher_no"] != draft.voucher_no for group in general["groups"]
                        for row in group["rows"])
+            for ledger_kind in ledgers.LEDGER_TYPES:
+                linked=ledgers.build_ledger(db,ledger_kind,period)
+                for group in linked['groups']:
+                    for ledger_row in group['rows']:
+                        if ledger_row.get('voucher_no')==posted.voucher_no:
+                            assert ledger_row['voucher_id']==posted.id
+                        if ledger_row.get('is_summary'):
+                            assert not ledger_row.get('voucher_id')
             details = ledgers.build_ledger(db, "detail_three", period)
             prior_group = next(g for g in details["groups"] if g["code"] == "6602" and g["sub"] == "办公")
             assert prior_group["opening"] == 50 and prior_group["closing"] == 50

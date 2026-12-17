@@ -230,21 +230,9 @@ def refresh_summary(db, row, voucher, info, actor=None):
 
 
 def customer(db, info):
-    if not info or info['kind'] == 'fee' or not info['legal_name_available']:
-        return None
-    name = info['buyer_name']
-    if name == cfg.company(db).name:
-        return None  # 自身测试付款不能自动建立自身客户。
-    candidates = list(db.scalars(select(models.Customer).where(models.Customer.tenant_id == get_current_tenant(),
-        models.Customer.name == name).limit(2)))
-    if len(candidates) == 1:
-        return candidates[0].id if candidates[0].is_active else None
-    if candidates:
-        return None
-    row = models.Customer(tenant_id=get_current_tenant(), name=name, party_type='enterprise',
-        note='平台订单抬头补充生成，名称来源：'+info['name_basis']+'；待财务复核')
-    db.add(row); db.flush()
-    return row.id
+    from .transaction_customer import automatic
+    return automatic(db, info)
+
 
 
 def supplement(db, row, *, actor=None, stats=None):

@@ -120,7 +120,7 @@ def _build_step_chain(db: Session, inst: models.WorkflowInstance,
         task_by_step[t.step_no] = t
 
     chain: list[schemas.InstanceStepOut] = []
-    reached_end = inst.status in ("approved", "rejected")
+    reached_end = inst.status in ("approved", "rejected", "cancelled")
     for s in steps:
         task = task_by_step.get(s.step_no)
         approver_label = APPROVER_TYPES.get(s.approver_type, s.approver_type)
@@ -131,7 +131,7 @@ def _build_step_chain(db: Session, inst: models.WorkflowInstance,
                 state = "rejected"
             else:
                 # 有待办任务:整单已结束(被前面驳回)则视为未进行,否则为当前步
-                state = "skipped" if inst.status == "rejected" else "current"
+                state = "skipped" if inst.status in ("rejected", "cancelled") else "current"
             approver_name = (names.get(task.approver_employee_id, "")
                              if task.approver_employee_id else "")
             chain.append(schemas.InstanceStepOut(
@@ -231,6 +231,13 @@ def _act(task_id: int, approve: bool, comment: str, db: Session,user=None) -> sc
         raise HTTPException(status_code=409, detail="该待办已处理")
     inst=tenant_get(db,models.WorkflowInstance,task.instance_id)
     if inst and inst.biz_type=='transaction_review':raise HTTPException(409,'请打开本单交易核对页核原账单及分录后处理，不从通用通过按钮跳过核对')
+    if inst and inst.biz_type!='voucher':
+        from ..workflow_presets import MARKER
+        definition=tenant_get(db,models.WorkflowDefinition,inst.definition_id)
+        if definition and definition.note==MARKER:
+            from ..transaction_review import employee_for
+            employee=employee_for(db,user) if isinstance(user,models.User) else None
+            if not employee or employee.id!=task.approver_employee_id:raise HTTPException(403,'系统预设审批须由当前账号实际绑定的指定人员处理')
     if inst and inst.biz_type=='voucher':
         from ..transaction_review import employee_for,reviewer_permissions,candidates
         employee=employee_for(db,user)
@@ -346,11 +353,17 @@ def delete_instance(inst_id: int, db: Session = Depends(get_db)):
     inst = tenant_get(db, models.WorkflowInstance, inst_id)
     if inst is None:
         raise HTTPException(status_code=404, detail="审批单不存在")
-    if inst.biz_type=='transaction_review':raise HTTPException(409,'交易来源核对保留审核轨迹，请撤销待办，不直接删除')
+    if inst.biz_type in {'transaction_review','voucher'}:raise HTTPException(409,'凭证审批保留审核轨迹，请在凭证编辑页撤回未入账记录，不直接删除')
     _revert_biz(db, inst)
     db.execute(delete(models.WorkflowTask).where(models.WorkflowTask.instance_id == inst_id))
     db.delete(inst)
     db.commit()
+
+
+@router.get("/presets")
+def workflow_presets(db:Session=Depends(get_db)):
+    from ..workflow_presets import catalog
+    return {"presets":catalog(db)}
 
 
 @router.get("/meta", response_model=WorkflowMetaOut)

@@ -379,5 +379,7 @@ def ensure_postable(db,voucher,payload=None):
     rows=list(db.scalars(select(ExternalTransaction).where(ExternalTransaction.tenant_id==voucher.tenant_id,ExternalTransaction.voucher_id==voucher.id)))
     if not rows:return
     if any(not r.voucher_fingerprint for r in rows):raise HTTPException(409,'交易接口草稿须先在交易核对页复核原账单与分录')
+    from .transaction_customer import ensure_current
+    ensure_current(db,voucher)
     stamp=fingerprint(db,voucher,payload)
     if any(r.voucher_fingerprint!=stamp for r in rows):raise HTTPException(409,'分录、原账单、附件或企业财务规则/账户设置变化，请重新复核交易来源')

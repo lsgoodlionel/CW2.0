@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import {
   Card, Table, Tag, Button, Space, Modal, Form, Input, Select, Popconfirm,
-  message, Alert,
+  message, Alert, Collapse,
 } from 'antd'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import {
@@ -10,11 +10,13 @@ import {
 
 
 export default function Workflow() {
+  const [presets,setPresets]=useState<any[]>([])
   const [defs, setDefs] = useState<WorkflowDef[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
   const [check, setCheck] = useState<ApproverCheck | null>(null)
 
   const loadDefs = useCallback(() => {
+    http.get('/workflow/presets').then(r=>setPresets(r.data.presets))
     http.get<WorkflowDef[]>('/workflow/definitions').then((r) => setDefs(r.data))
     http.get<ApproverCheck>('/workflow/approver-check').then((r) => setCheck(r.data))
   }, [])
@@ -26,6 +28,10 @@ export default function Workflow() {
   return (
     <Card>
       <Alert type="info" showIcon style={{marginBottom:12}} message="系统已预设凭证入账财务审核和大额分级授权" description="普通凭证自动匹配企业信息中的会计主管/审核岗；达到企业大额阈值时另需管理层/股东授权。核对与预设财务审核同人时，经本人明确同意可连续办理，不重复核相同内容。企业自定义流程优先，停用设置不会被覆盖。来源核对记录按单生成，不作为入账模板编辑。"/>
+      <Collapse style={{marginBottom:12}} items={[{key:'presets',label:'系统预设流程库（'+presets.length+'类）',children:<Table rowKey="biz_type" size="small" pagination={false} dataSource={presets} columns={[
+        {title:'审批事项',dataIndex:'name'},{title:'适用业务与办理方式',dataIndex:'description'},
+        {title:'状态',render:(_:unknown,r:any)=>r.per_voucher?'按凭证自动生成并指派':r.enabled?'已启用；企业自定义优先':'企业已停用，系统不覆盖'},
+      ]}/>}]} />
       {check && !check.ready && (
         <Alert type="warning" showIcon style={{ marginBottom: 12 }}
           message={check.has_approver ? '部分流程步骤未匹配到审批人' : '经营/大额授权岗位待补；普通财务审核另按会计主管匹配'}
@@ -83,7 +89,7 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
       <Table rowKey="id" size="small" dataSource={defs} pagination={false}
         columns={[
           { title: '流程名称', dataIndex: 'name' },
-          { title: '业务类型', dataIndex: 'biz_type', width: 110, render: (v: string) => BIZ_TYPE_LABEL[v] || v },
+          { title: '业务类型', dataIndex: 'biz_type', width: 110, render: (v: string) => BIZ_TYPE_LABEL[v] || '自定义审批事项' },
           {
             title: '审批步骤', dataIndex: 'steps',
             render: (steps: WorkflowDef['steps']) => (

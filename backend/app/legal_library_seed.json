@@ -7235,18 +7235,20 @@
       "paths": [
         "tax_report.py",
         "intake_tax_mixed.py",
-        "intake_tax_settlement.py"
+        "intake_tax_settlement.py",
+        "tax_payment_evidence.py"
       ],
       "clause": "第四、八、十、五十四条",
-      "method": "25%法定税率；税收滞纳金等不得扣除项目和预缴/年度汇算区分。",
-      "boundary": "扣除资格与纳税调整须核对外部凭证、实际发生及优惠。",
+      "method": "25%法定税率；税收滞纳金等不得扣除项目和预缴/年度汇算区分。 所得税季度计提与随后缴款分开追溯，按明确年度季度及已入账税费借方、资金贷方和实际回单匹配；缴款不必发生于所属季度内，但申报已缴字段为0仍显示差异。",
+      "boundary": "扣除资格与纳税调整须核对外部凭证、实际发生及优惠。 跨期窗口、文字匹配、唯一候选和附件哈希是工程守卫，不是法律规定的自动认定算法；不自动更改税款所属期、税额或申报状态。",
       "kind": "法条原则",
       "page": null,
       "article_anchor": {
         "label": "第四条",
         "page": 1,
         "snippet": "第四条企业所得税的税率为25％。"
-      }
+      },
+      "reviewed_on": "2026-12-17"
     },
     {
       "source_url": "https://12366.chinatax.gov.cn/bzds/061/061-5-2.html",
@@ -8970,14 +8972,15 @@
       "source_url": "https://fgk.chinatax.gov.cn/zcfgk/c102416/c5210453/content.html",
       "paths": [
         "stamp_contract_review.py",
-        "tax_reconcile.py"
+        "tax_reconcile.py",
+        "tax_payment_evidence.py"
       ],
       "clause": "2023年第12号公告第二条及执行期限（2023—2027年）",
-      "method": "按书立日期及明确税目识别合同税源；仅在原合同明确单列增值税时扣除，按书立时适用资格给优惠候选。已过账税费分录只在独占关联下归集，按同税目同期间申报合计交叉核验；缺事实及期间重叠不判一致。",
-      "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
+      "method": "按书立日期及明确税目识别合同税源；仅在原合同明确单列增值税时扣除，按书立时适用资格给优惠候选。已过账税费分录只在独占关联下归集，按同税目同期间申报合计交叉核验；缺事实及期间重叠不判一致。 已入账缴款按税种、期间和合同语义及实际回单附件匹配，展示直接费用化、跨期缴款与独立滞纳金；多候选、证据复用不自动判一致。",
+      "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。 附件存在不等于原文已核验，税务联审不改实际申报金额。",
       "kind": "税务规则与只读交叉核验",
       "page": null,
-      "reviewed_on": "2026-12-08"
+      "reviewed_on": "2026-12-17"
     },
     {
       "title": "合同印花税：税源、账务与申报交叉核验",
@@ -8991,7 +8994,7 @@
       "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
       "kind": "税务规则与只读交叉核验",
       "page": null,
-      "reviewed_on": "2026-12-08",
+      "reviewed_on": "2026-12-17",
       "article_anchor": {
         "label": "第五条",
         "page": 2,
@@ -9010,7 +9013,7 @@
       "boundary": "合同管理计算税金不证明原文单列税额；一般服务、民间借贷、多方、变更、免税及外币须核专门依据。未登记税源或汇总申报不证明逐合同已完税，不改真实税额或自动报送。",
       "kind": "税务规则与只读交叉核验",
       "page": null,
-      "reviewed_on": "2026-12-08"
+      "reviewed_on": "2026-12-17"
     },
     {
       "source_url": "https://kjs.mof.gov.cn/zt/kjfxcgc/kjfqw/202408/t20240814_3941788.htm",
@@ -9066,11 +9069,14 @@
         "transaction_review.py",
         "workflow_svc.py",
         "routers/workflow.py",
-        "routers/vouchers.py"
+        "routers/vouchers.py",
+        "transaction_amend.py",
+        "transaction_customer.py",
+        "workflow_presets.py"
       ],
-      "clause": "第十二条、第五十至五十一条、第六十条",
-      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。",
-      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。",
+      "clause": "第十二条、第五十至五十一条、第六十至六十一条",
+      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。 未入账撤回修改留存旧审批及修改原因，重新核对；已登记账簿原记录按红字/更正办理。客户字段以本企业唯一客户匹配，缺失经指定人明确确认；这是资料质量与权限控制，不是法规指定的名称算法。",
+      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。 系统审批预设仅为工程控制，不是法定固定八类流程，既有停用/自定义保留。",
       "kind": "法规原则与工程守卫对应",
       "page": 7,
       "article_anchor": {
@@ -9078,7 +9084,7 @@
         "page": 7,
         "snippet": "第六十条 会计人员应当根据审核无误的会计凭证登记会计账簿。"
       },
-      "reviewed_on": "2026-12-16",
+      "reviewed_on": "2026-12-17",
       "review_evidence": {
         "scope": "核财政部2019修订官网正文及本地归档页2/5/7，不使用2024或2025征求意见稿作为生效依据",
         "implementation_files": [
@@ -9086,7 +9092,10 @@
           "transaction_review.py",
           "workflow_svc.py",
           "routers/workflow.py",
-          "routers/vouchers.py"
+          "routers/vouchers.py",
+          "transaction_amend.py",
+          "transaction_customer.py",
+          "workflow_presets.py"
         ]
       }
     }
@@ -9491,7 +9500,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "ab98f5f426ace26329b6b21b41567cf9817ef58fbded7b977806e5032abf1a00",
+      "sha256": "72cac13acd3e36c081c5263c8c90543dedc2c398d94f8683dc291ab043d9bdb0",
       "symbols": [
         {
           "name": "hash_password",
@@ -9531,15 +9540,15 @@
         },
         {
           "name": "user_perms",
-          "line": 175
+          "line": 176
         },
         {
           "name": "user_has",
-          "line": 192
+          "line": 193
         },
         {
           "name": "platform_operator",
-          "line": 202
+          "line": 203
         }
       ],
       "usage_indices": [
@@ -12559,7 +12568,7 @@
     },
     {
       "path": "backend/app/ledgers.py",
-      "sha256": "3b1341639e777cf0b543a8f371233eb972a2dacde6bb07770ae1b76472e747bb",
+      "sha256": "afb8121a9d5d579bb1cb19c6efb8cbc3adab01070a4f14f17d49295a7d9c54eb",
       "symbols": [
         {
           "name": "_f",
@@ -13923,8 +13932,27 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/tax_payment_evidence.py",
+      "sha256": "59f1bcfa3fe785532b1c1e8428fe316a836d2027221deabd402cce99d8221f67",
+      "symbols": [
+        {
+          "name": "semantic",
+          "line": 11
+        },
+        {
+          "name": "payments",
+          "line": 26
+        }
+      ],
+      "usage_indices": [
+        20,
+        119
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/tax_reconcile.py",
-      "sha256": "30084add1c1a05958fef6659805f9a56d70f2edecfc627a7a6468f293152b740",
+      "sha256": "093c91cf3ceb7db88d47dbcaf36949e6f2c8af1c03158d4dbadf14674d704864",
       "symbols": [
         {
           "name": "audit",
@@ -13932,19 +13960,19 @@
         },
         {
           "name": "_tax_payable_subaccounts",
-          "line": 117
+          "line": 133
         },
         {
           "name": "_subaccount_issues",
-          "line": 148
+          "line": 164
         },
         {
           "name": "_filing_row",
-          "line": 175
+          "line": 191
         },
         {
           "name": "_period_tax_accrual",
-          "line": 264
+          "line": 299
         }
       ],
       "usage_indices": [
@@ -14264,6 +14292,24 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/transaction_amend.py",
+      "sha256": "4c53416bee5ff4ec8b4b85db967163712ab27b17973ecfebb9f0725a87a33c4b",
+      "symbols": [
+        {
+          "name": "state",
+          "line": 8
+        },
+        {
+          "name": "withdraw",
+          "line": 20
+        }
+      ],
+      "usage_indices": [
+        124
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/transaction_backup.py",
       "sha256": "251c1437b63ff2cbc01aeb1f6df12016f54be312de9545f39b0ca11c26c0c7c6",
       "symbols": [
@@ -14344,6 +14390,44 @@
       ],
       "usage_indices": [
         122
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/transaction_customer.py",
+      "sha256": "bd17a951e995d03d3a37aa62c0826f73d65bf7b03afded302f4deadd703812a8",
+      "symbols": [
+        {
+          "name": "name_key",
+          "line": 9
+        },
+        {
+          "name": "matching",
+          "line": 13
+        },
+        {
+          "name": "automatic",
+          "line": 18
+        },
+        {
+          "name": "buyer_infos",
+          "line": 24
+        },
+        {
+          "name": "state",
+          "line": 29
+        },
+        {
+          "name": "confirm_on_review",
+          "line": 50
+        },
+        {
+          "name": "ensure_current",
+          "line": 70
+        }
+      ],
+      "usage_indices": [
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     },
@@ -14436,7 +14520,7 @@
     },
     {
       "path": "backend/app/transaction_lifecycle.py",
-      "sha256": "715d5a188494ee83fe6082dc9e86b8ff07dd290fe3d8ad9c50b0d133f77eef42",
+      "sha256": "e28faae8852845d90d9567204c540804be0716a79e6e2071cf89c73f4826111a",
       "symbols": [
         {
           "name": "has_voucher_source",
@@ -14586,7 +14670,7 @@
     },
     {
       "path": "backend/app/transaction_platform.py",
-      "sha256": "585c4e5a124430184afd3f1e34edbf11bb0b56626493cbeef12d3607adcea0e0",
+      "sha256": "1172598862482a413a0c5952c9ce9ea968724b19f438509666717660fc92a285",
       "symbols": [
         {
           "name": "owner_configs",
@@ -14630,7 +14714,7 @@
         },
         {
           "name": "supplement",
-          "line": 250
+          "line": 238
         }
       ],
       "usage_indices": [],
@@ -14697,7 +14781,7 @@
     },
     {
       "path": "backend/app/transaction_review.py",
-      "sha256": "fc98fa9f8339cf6c313d95a2bfd26350ce12dfb3c34d29dc9b65628409242a0d",
+      "sha256": "7136db455ad87b39acc5e0aa965696d8e7e3a72be1339426e9b20628ab9ee47f",
       "symbols": [
         {
           "name": "reviewer_permissions",
@@ -14725,15 +14809,15 @@
         },
         {
           "name": "request",
-          "line": 86
+          "line": 87
         },
         {
           "name": "guard_direct",
-          "line": 108
+          "line": 109
         },
         {
           "name": "decide",
-          "line": 117
+          "line": 118
         }
       ],
       "usage_indices": [
@@ -14743,191 +14827,203 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "b24a99dbc58cab6f23c0e6a83898a26c844f3f61cf158f45af2e787770eccfb9",
+      "sha256": "953feb7b513eaf6fb785998090b695b007ee1ff6166b564c005bd4281b0ce667",
       "symbols": [
         {
           "name": "ReviewRequestIn",
           "line": 23
         },
         {
-          "name": "ReviewDecisionIn",
+          "name": "AmendIn",
           "line": 28
         },
         {
+          "name": "ReviewDecisionIn",
+          "line": 34
+        },
+        {
           "name": "ReviewContinueIn",
-          "line": 39
+          "line": 47
         },
         {
           "name": "admin",
-          "line": 44
+          "line": 52
         },
         {
           "name": "finance",
-          "line": 49
+          "line": 57
         },
         {
           "name": "writer",
-          "line": 53
+          "line": 61
         },
         {
           "name": "voucher_review_context",
-          "line": 59
-        },
-        {
-          "name": "request_voucher_review",
           "line": 67
         },
         {
+          "name": "request_voucher_review",
+          "line": 75
+        },
+        {
           "name": "transaction_review_tasks",
-          "line": 76
+          "line": 84
         },
         {
           "name": "decide_voucher_review",
-          "line": 90
+          "line": 98
         },
         {
           "name": "continue_voucher_review",
-          "line": 99
+          "line": 107
+        },
+        {
+          "name": "amendment_state",
+          "line": 116
+        },
+        {
+          "name": "amendment_withdraw",
+          "line": 125
         },
         {
           "name": "connections",
-          "line": 108
+          "line": 134
         },
         {
           "name": "save_connection",
-          "line": 112
+          "line": 138
         },
         {
           "name": "upload_material",
-          "line": 122
+          "line": 148
         },
         {
           "name": "RetireLegacyIn",
-          "line": 131
+          "line": 157
         },
         {
           "name": "retire_legacy",
-          "line": 137
-        },
-        {
-          "name": "DayIn",
-          "line": 141
-        },
-        {
-          "name": "test_connection",
-          "line": 146
-        },
-        {
-          "name": "synchronize",
-          "line": 151
-        },
-        {
-          "name": "run_out",
           "line": 163
         },
         {
+          "name": "DayIn",
+          "line": 167
+        },
+        {
+          "name": "test_connection",
+          "line": 172
+        },
+        {
+          "name": "synchronize",
+          "line": 177
+        },
+        {
+          "name": "run_out",
+          "line": 189
+        },
+        {
           "name": "scenarios",
-          "line": 166
+          "line": 192
         },
         {
           "name": "rule_library",
-          "line": 171
+          "line": 197
         },
         {
           "name": "feed",
-          "line": 176
+          "line": 202
         },
         {
           "name": "preview",
-          "line": 203
+          "line": 229
         },
         {
           "name": "GenerateIn",
-          "line": 211
+          "line": 237
         },
         {
           "name": "supplement_platform_evidence",
-          "line": 217
+          "line": 243
         },
         {
           "name": "generate",
-          "line": 232
+          "line": 258
         },
         {
           "name": "RegenerateIn",
-          "line": 236
+          "line": 262
         },
         {
           "name": "regenerate",
-          "line": 244
+          "line": 270
         },
         {
           "name": "TransactionReviewIn",
-          "line": 252
+          "line": 278
         },
         {
           "name": "review",
-          "line": 257
+          "line": 285
         },
         {
           "name": "download",
-          "line": 263
+          "line": 291
         },
         {
           "name": "import_statement",
-          "line": 271
-        },
-        {
-          "name": "ConfirmIn",
-          "line": 283
-        },
-        {
-          "name": "confirm_source",
-          "line": 289
-        },
-        {
-          "name": "notify",
           "line": 299
         },
         {
+          "name": "ConfirmIn",
+          "line": 311
+        },
+        {
+          "name": "confirm_source",
+          "line": 317
+        },
+        {
+          "name": "notify",
+          "line": 327
+        },
+        {
           "name": "documents_for_transaction",
-          "line": 329
+          "line": 357
         },
         {
           "name": "queue_transaction_documents",
-          "line": 342
+          "line": 370
         },
         {
           "name": "transaction_document_download",
-          "line": 359
+          "line": 387
         },
         {
           "name": "RedInvoiceRequest",
-          "line": 368
+          "line": 396
         },
         {
           "name": "request_red",
-          "line": 373
-        },
-        {
-          "name": "subscription_plan",
-          "line": 383
-        },
-        {
-          "name": "subscription_generate",
-          "line": 391
-        },
-        {
-          "name": "subscription_review",
           "line": 401
         },
         {
+          "name": "subscription_plan",
+          "line": 411
+        },
+        {
+          "name": "subscription_generate",
+          "line": 419
+        },
+        {
+          "name": "subscription_review",
+          "line": 429
+        },
+        {
           "name": "SubscriptionTaxIn",
-          "line": 410
+          "line": 438
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 417
+          "line": 445
         }
       ],
       "usage_indices": [],
@@ -15017,7 +15113,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "56014beaf23d1a62a57e2607554fc1691638b954b15d86a70629c172a4e61113",
+      "sha256": "df3a78f3d7818fc8c0ae07b7aada9e5e00b6ccd222c69a8b69c8331cf7438c5a",
       "symbols": [
         {
           "name": "now",
@@ -15420,6 +15516,24 @@
       ],
       "usage_indices": [
         1
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/workflow_presets.py",
+      "sha256": "cd487a4b62ea7a0413759a4305e75748884971bf7ef360ded227d51dfb5c38d6",
+      "symbols": [
+        {
+          "name": "ensure_defaults",
+          "line": 18
+        },
+        {
+          "name": "catalog",
+          "line": 30
+        }
+      ],
+      "usage_indices": [
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     },
