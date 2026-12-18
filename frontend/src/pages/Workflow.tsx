@@ -86,9 +86,9 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
     <>
       <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }}
         onClick={() => openEdit(null)}>新建流程</Button>
-      <Table rowKey="id" size="small" dataSource={defs} pagination={false}
+      <Table rowKey="id" size="small" dataSource={defs.filter(d=>d.biz_type!=='transaction_review' && !d.redundant_system_of)} pagination={false}
         columns={[
-          { title: '流程名称', dataIndex: 'name' },
+          { title: '流程名称', render: (_:unknown,r:WorkflowDef)=><>{r.name}<div><Tag>{r.source_label}</Tag><small>编号 {r.id} · 历史 {r.instance_ids?.length||0} · 进行中 {r.pending_instances||0}</small></div></> },
           { title: '业务类型', dataIndex: 'biz_type', width: 110, render: (v: string) => BIZ_TYPE_LABEL[v] || '自定义审批事项' },
           {
             title: '审批步骤', dataIndex: 'steps',
@@ -115,6 +115,12 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
           },
         ]} />
 
+      <Collapse style={{marginTop:16}} items={[{key:'history',label:`按单核对与重复系统记录（${defs.filter(d=>d.biz_type==='transaction_review'||d.redundant_system_of).length}条，保留历史）`,children:<Table rowKey="id" pagination={false} dataSource={defs.filter(d=>d.biz_type==='transaction_review'||d.redundant_system_of)} columns={[
+        {title:'记录',render:(_:unknown,r:WorkflowDef)=><>{r.name} · 编号 {r.id}<div>{r.source_label}{r.redundant_system_of?` · 与系统流程 ${r.redundant_system_of} 规则及状态相同`:''}</div></>},
+        {title:'步骤与指定人员',render:(_:unknown,r:WorkflowDef)=>r.steps.map(s=>`${s.name} · ${s.approver_name||APPROVER_TYPE_LABEL[s.approver_type]}`).join(' → ')},
+        {title:'引用与状态',render:(_:unknown,r:WorkflowDef)=><>{r.instance_ids?.length||0} 个历史实例 · {r.pending_instances||0} 个进行中 · {r.is_active?'启用':'停用'}<div>按单记录的启停不代表共享模板启停</div></>},
+        {title:'办理',render:()=> <a href="/approvals">到审批中心查看对应业务与历史</a>},
+      ]}/>}]} />
       <Modal title={editing ? '编辑流程' : '新建流程'} open={open} onOk={save}
         onCancel={() => setOpen(false)} okText="保存" width={680}>
         <Form form={form} layout="vertical">
@@ -124,7 +130,7 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
             </Form.Item>
             <Form.Item name="biz_type" label="业务类型" rules={[{ required: true }]}>
               <Select style={{ width: 140 }}
-                options={Object.entries(BIZ_TYPE_LABEL).map(([value, label]) => ({ value, label }))} />
+                options={Object.entries(BIZ_TYPE_LABEL).filter(([value])=>value!=='transaction_review').map(([value, label]) => ({ value, label }))} />
             </Form.Item>
           </Space>
           <Form.Item name="note" label="说明"><Input /></Form.Item>

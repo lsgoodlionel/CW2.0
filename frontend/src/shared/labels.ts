@@ -42,6 +42,7 @@ export const RELATION_LABEL: Record<string, string> = {
   write_off: '核销',
   receivable: '应收款',
   reversal: '冲销',
+  correction: '更正调整',
   other: '其他',
 }
 

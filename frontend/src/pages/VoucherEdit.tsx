@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Card, Form, DatePicker, Input, Button, Table, Select, InputNumber, Space,
   message, Upload, Tag, Popconfirm, Divider, Typography, Modal, AutoComplete,
-  Alert,
+  Alert, Checkbox,
 } from 'antd'
 import {
   DeleteOutlined, PlusOutlined, UploadOutlined, SaveOutlined, EyeOutlined, RollbackOutlined,
@@ -377,6 +377,16 @@ export default function VoucherEdit() {
     }
   }
 
+  const createCorrection = () => {
+    let confirmed=false,reason=''
+    Modal.confirm({title:'创建关联更正 / 调整草稿',okText:'创建草稿',content:<Space direction="vertical">
+      <span>原凭证及已结束审批保持不变。新草稿只填本次差额或重分类分录，不会复制原金额、发起退款或自动入账。请核对原单、退款依赖、服务归期及分月影响，保存后提交指定人员审核。</span>
+      <Input.TextArea placeholder="更正原因（至少8字）" onChange={e=>reason=e.target.value}/>
+      <Checkbox onChange={e=>confirmed=e.target.checked}>确认仅创建差额调整草稿，另行核对审批</Checkbox>
+    </Space>,onOk:async()=>{if(!confirmed||reason.trim().length<8){message.warning('请填写原因并确认差额调整方式');throw new Error('未确认更正')}
+      const {data}=await http.post(`/vouchers/${id}/correction-draft`,{confirmed,reason});navigate(`/vouchers/${data.voucher_id}`)}})
+  }
+
   const reverse = () => {
     Modal.confirm({
       title: '生成红字冲销凭证?',
@@ -450,10 +460,11 @@ export default function VoucherEdit() {
       extra={<Button onClick={() => navigate('/vouchers')}>返回列表</Button>}>
       {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
-      {isEdit&&id&&<TransactionAmendment voucherId={Number(id)} onState={setAmendState} onChanged={()=>setEditVersion(v=>v+1)}/>}
-      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账；更正请走冲销或调整流程'} description="先保存本页修改，再前往核对页申请指定人员。明确同意入账且符合预设同人审核时可连续完成；其他授权仍按企业流程。退款须先满足原收款等依赖。" action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
+      {isEdit&&id&&<TransactionAmendment key={`${id}:${editVersion}`} voucherId={Number(id)} onState={setAmendState} onChanged={()=>setEditVersion(v=>v+1)}/>}
+      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账；更正请走冲销或调整流程'} description={voucherStatus==='draft'?'先保存变更，再申请指定人员重新核对。退款须先满足原收款等依赖。':'原凭证已入账，保存已禁用。请在下方创建关联更正 / 调整草稿，或单独办理红字冲销。'} action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
+      {amendState?.is_correction && <Alert showIcon type="warning" style={{marginBottom:16}} message="关联更正 / 差额调整草稿" description={<span>请填写本次调整分录，原单金额不会复制；先保存，再提交指定人员审核。原单、退款及订阅分月依据请一并核对。<a href={`/vouchers/${amendState.origin_id}`}>查看原凭证及依据</a></span>}/>}
       <PrepaidSchedule accounts={accounts} original={() => isEdit ? form.getFieldValue('voucher_no') : ''} />
       {isIntakeCreate && <Alert type="info" showIcon style={{ marginBottom: 16 }}
         message={`智能收集原件 ${intakeDocumentIds.length} 份`}
@@ -565,13 +576,15 @@ export default function VoucherEdit() {
         <Button icon={<PlusOutlined />} onClick={() => setEntries((p) => [...p, emptyEntry()])}>
           增加分录
         </Button>
-        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady || (amendState?.is_transaction && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
+        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady || ((amendState?.is_transaction || amendState?.is_correction) && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
           {isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft') ? '保存草稿' : '保存凭证'}
         </Button>
         {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>
           <Button loading={reviewing} onClick={() => void reviewIntakeVoucher()}>复核原件与分录</Button>
           <Button disabled={!intakeReview.reviewed_at} loading={saving} onClick={() => void save('posted')}>确认过账</Button>
         </>}
+        {isEdit && voucherStatus==='posted' && <Button onClick={createCorrection}>创建更正 / 调整草稿</Button>}
+        {isEdit && amendState?.is_correction && voucherStatus==='draft' && <Button onClick={async()=>{await http.post(`/vouchers/${id}/submit`);message.success('已提交更正审批，请由指定人员核对原单及调整分录');setEditVersion(v=>v+1)}}>提交已保存更正草稿审核</Button>}
         {isEdit && (
           <Button danger icon={<RollbackOutlined />} onClick={reverse}>
             红字冲销

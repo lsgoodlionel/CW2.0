@@ -69,6 +69,8 @@ def proposal(db,row,conn):
         result.update(rule_name='已核平台订单暂收退款（支付宝）',basis='官方资金原单哈希＋同企业已授权收款主体＋已核平台收款/退款完整编号；仅预填历史暂收的反向草稿，不代表可复核或过账')
         result['review_issues'].append('原收款仍是历史暂收草稿：先按订阅预收/实际业务调整原凭证并复核过账，再按原单最新科目核对退款草稿；禁止直接复核暂收退款')
     def blocked(message):return {**result,'issues':[message]}
+    from .voucher_corrections import has_adjustment
+    if has_adjustment(db,voucher.id):return blocked('原单已有关联更正，请先核定更正后余额及退款分摊，不按旧原单自动反冲')
     if shared.system_pack_disabled(db,Evidence('neutral','payment_transaction_confirmed',(signal,),())):return blocked('本企业已停用对应支付宝退款默认规则，不自动重新启用')
     if len(list(db.scalars(select(ExternalTransaction.id).where(ExternalTransaction.tenant_id==row.tenant_id,ExternalTransaction.voucher_id==voucher.id))))!=1:return blocked('原凭证包含多笔资金，请先核订单分摊，不按整张凭证反冲')
     original_cash=sum((Decimal(e.debit)-Decimal(e.credit) for e in voucher.entries if e.account_id==funds_id),Decimal(0))

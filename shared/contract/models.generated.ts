@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 322 个类型。
+ * 共 325 个类型。
  */
 /* eslint-disable */
 
@@ -271,6 +271,8 @@ export interface BackupSettingsIn {
   public_key_pem?: string
   recovery_key_confirmed?: boolean
   remote?: RemoteSettings
+  remotes?: RemoteSettings[] | null
+  credentials_by_mode?: Record<string, Record<string, string>>
   credentials?: Record<string, string>
   clear_credentials?: boolean
 }
@@ -645,6 +647,17 @@ export interface ComplexStatementsIn {
   bundled_disposals?: BundledDisposal[]
   nonfinancial_group?: boolean
   listing_status?: 'unspecified' | 'cross_listed' | 'domestic_listed' | 'nonlisted' | 'early_adopter'
+}
+
+export interface ConfigIn {
+  expected_revision: number
+  enabled?: boolean
+  sign_scene?: string
+  product_code?: string
+  personal_product_code?: string
+  channel?: string
+  reminder_days?: number
+  contract_confirmed?: boolean
 }
 
 export interface ConfirmIn {
@@ -1418,6 +1431,9 @@ export interface InstanceOut {
   created_at: string
   tasks: TaskOut[]
   steps: InstanceStepOut[]
+  correction_origin_id: number | null
+  correction_fingerprint: string
+  correction_review_issue: string
 }
 
 /** 完整流程链的一步(合并流程定义步骤 + 实际审批任务)。 */
@@ -1838,6 +1854,7 @@ export interface OpsSummaryOut {
 
 export interface OrderIn {
   plan_code: string
+  agreements?: Record<string, string>
   replacement_for?: string | null
   provider: 'alipay' | 'wechat' | 'stripe'
   idempotency_key: string
@@ -2124,6 +2141,14 @@ export interface ProposalSelection {
   business_context?: string
 }
 
+export interface PublishIn {
+  expected_revision: number
+  title: string
+  content: string
+  publish?: boolean
+  confirmed_review?: boolean
+}
+
 export interface QuoteIn {
   plan_code: string
 }
@@ -2261,6 +2286,7 @@ export interface RequestIn {
   purpose: string
   tenant_name?: string
   display_name?: string
+  agreements?: Record<string, string>
 }
 
 export interface ResetPwIn {
@@ -2462,6 +2488,13 @@ export interface SplitReview {
   evidence_checked?: boolean
 }
 
+export interface StartIn {
+  plan_code: string
+  quote_token: string
+  agreements: Record<string, string>
+  confirmed?: boolean
+}
+
 export interface StarterIn {
   revision: string
   jobs: string[]
@@ -2579,6 +2612,8 @@ export interface SwitchTenantIn {
 
 export interface TaskAction {
   comment?: string
+  confirmed_correction?: boolean
+  correction_fingerprint?: string
 }
 
 export interface TaskOut {
@@ -3095,6 +3130,10 @@ export interface WorkflowDefOut {
   note: string
   is_active: boolean
   steps: StepOut[]
+  source_label: string
+  instance_ids: number[]
+  pending_instances: number
+  redundant_system_of: number | null
 }
 
 export interface WorkflowMetaOut {

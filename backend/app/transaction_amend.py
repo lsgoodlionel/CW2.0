@@ -8,11 +8,13 @@ from .tenant import tenant_get
 def state(db, voucher, user):
     from .transaction_review import sources, pending
     rows = sources(db, voucher)
+    from .voucher_corrections import origin_for
+    origin = origin_for(db, voucher)
     inst = tenant_get(db, models.WorkflowInstance, voucher.workflow_instance_id) if voucher.workflow_instance_id else None
-    return dict(is_transaction=bool(rows), status=voucher.status,
+    return dict(is_transaction=bool(rows), is_correction=bool(origin), origin_id=origin.id if origin else None, status=voucher.status,
         workflow_status=inst.status if inst else None, workflow_id=inst.id if inst else None,
-        can_amend=bool(rows and voucher.status == 'draft' and auth_svc.user_has(user, 'voucher', 'edit')),
-        needs_withdrawal=bool(inst or pending(db, voucher.id)),
+        can_amend=bool((rows or origin) and voucher.status == 'draft' and auth_svc.user_has(user, 'voucher', 'edit')),
+        needs_withdrawal=bool(inst or pending(db, voucher.id) or any(r.reviewed_at for r in rows)),
         explanation='未入账凭证可撤回修改，旧来源核对及业务审批保留，保存后重新核对和提交。'
             if voucher.status == 'draft' else '凭证已入账，审批已结束，不能撤回为草稿覆盖账簿；请按红字冲销/更正凭证处理。')
 
@@ -26,7 +28,8 @@ def withdraw(db, voucher, user, reason, confirmed):
         models.Voucher.tenant_id == voucher.tenant_id).with_for_update().execution_options(populate_existing=True))
     from .transaction_review import sources
     rows = sources(db, voucher)
-    if not rows: raise HTTPException(409, '本入口仅办理交易接口凭证')
+    from .voucher_corrections import origin_for
+    if not rows and not origin_for(db,voucher): raise HTTPException(409, '本入口仅办理交易接口凭证或关联更正草稿')
     if voucher.status != 'draft': raise HTTPException(409, '已入账凭证不能撤回覆盖；审批已结束，请通过红字冲销或更正凭证处理')
     instances = list(db.scalars(select(models.WorkflowInstance).where(
         models.WorkflowInstance.biz_type.in_(('transaction_review', 'voucher')),
@@ -50,6 +53,8 @@ def withdraw(db, voucher, user, reason, confirmed):
         for task in inst.tasks:
             if task.result == 'pending':
                 task.result = 'cancelled'; task.comment = '撤回修改：' + reason.strip(); task.acted_at = svc.now()
+    db.add(models.OperationLog(action_type='voucher',action='撤回修改',operator=user.username,entity_id=voucher.id,
+        method='POST',path=f'/api/vouchers/{voucher.id}/withdraw-for-edit',summary=reason.strip(),status_code=200))
     voucher.workflow_instance_id = None
     for row in rows:
         row.reviewed_at = None; row.reviewer_id = None; row.voucher_fingerprint = ''; row.state = 'draft'

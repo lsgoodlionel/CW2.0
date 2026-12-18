@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import {
   Card, Table, Tag, Button, Space, Modal, Form, Input, Select, Alert, Timeline,
-  Divider, message, Popconfirm,
+  Divider, message, Popconfirm, Checkbox,
 } from 'antd'
 import {useSearchParams} from 'react-router-dom'
 import {TransactionFeed} from './TenantTransactions'
@@ -109,13 +109,22 @@ export default function ApprovalCenter() {
     if(inst.biz_type==='voucher'&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
     const task = pendingTask(inst)
     if (!task) { message.warning('该单当前步骤不由你审批'); return }
-    let comment = ''
+    let comment = '',confirmedCorrection=false
     Modal.confirm({
       title: approve ? '审批通过' : '审批驳回',
-      content: <Input.TextArea placeholder="审批意见(可选)" onChange={(e) => { comment = e.target.value }} />,
+      content: <Space direction="vertical" style={{width:'100%'}}>
+        {inst.correction_origin_id && <><Alert type="warning" message="关联更正审核" description={inst.correction_review_issue||'请核原单、原始附件、本次差额和所属期间；原审批不自动同意本次调整。'}/>
+          <a href={`/vouchers/${inst.biz_id}`} target="_blank" rel="noreferrer">查看本次调整分录及附件</a>
+          <a href={`/vouchers/${inst.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>
+          {approve&&<Checkbox onChange={e=>confirmedCorrection=e.target.checked}>已核原单、差额及归期，明确同意本次更正入账</Checkbox>}</>}
+        <Input.TextArea placeholder={inst.correction_origin_id?'更正审核依据（至少8字）':'审批意见(可选)'} onChange={(e) => { comment = e.target.value }} />
+      </Space>,
       okText: approve ? '通过' : '驳回', okButtonProps: { danger: !approve },
       onOk: async () => {
-        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment })
+        if(approve&&inst.correction_origin_id&&(!confirmedCorrection||comment.trim().length<8||!inst.correction_fingerprint)){
+          message.warning(inst.correction_review_issue||'请核对原单及本次调整，明确勾选并填写至少8字审核依据');throw new Error('更正审核未确认')
+        }
+        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment,confirmed_correction:confirmedCorrection,correction_fingerprint:inst.correction_fingerprint||'' })
         message.success('已处理'); loadTodos(); loadAll(); setDetail(null)
       },
     })
@@ -187,6 +196,7 @@ export default function ApprovalCenter() {
 
             {bizDoc && <BizContent doc={bizDoc} />}
 
+            {detail.biz_type==='voucher'&&detail.biz_id&&<Alert type="info" style={{marginBottom:12}} message={detail.correction_origin_id?'关联更正：本次重新审核':'凭证入账审核'} description={<Space><a href={`/vouchers/${detail.biz_id}`} target="_blank" rel="noreferrer">查看本次凭证分录及附件</a>{detail.correction_origin_id&&<a href={`/vouchers/${detail.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>}</Space>}/>}
             <Divider orientation="left" plain>审批流程</Divider>
             <Timeline items={detail.steps.map((s) => ({
               color: STEP_STATE_COLOR[s.state] || 'gray',

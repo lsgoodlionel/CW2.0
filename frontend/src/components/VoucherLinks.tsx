@@ -53,7 +53,7 @@ export default function VoucherLinks({ voucherId, links, onChange }: VoucherLink
     <>
       <Space wrap style={{ marginBottom: 12 }}>
         <Select value={relationType} style={{ width: 110 }} onChange={setRelationType}
-          options={Object.entries(RELATION_LABEL).map(([value, label]) => ({ value, label }))} />
+          options={Object.entries(RELATION_LABEL).filter(([value])=>value!=='correction').map(([value, label]) => ({ value, label }))} />
         <Select showSearch placeholder="搜索凭证号/摘要关联" style={{ width: 280 }}
           value={targetId} filterOption={false} onSearch={searchVouchers} onChange={setTargetId}
           options={options.map((v) => ({
@@ -89,7 +89,7 @@ export default function VoucherLinks({ voucherId, links, onChange }: VoucherLink
           { title: '备注', dataIndex: 'note', width: 120, render: (v: string) => v || '-' },
           {
             title: '', width: 50,
-            render: (_: unknown, r: LinkedVoucher) => (
+            render: (_: unknown, r: LinkedVoucher) => r.relation_type==='correction' ? <span>审计保留</span> : (
               <Popconfirm title="删除该关联?" onConfirm={() => removeLink(r.link_id)}>
                 <Button type="text" danger icon={<DeleteOutlined />} />
               </Popconfirm>
