@@ -59,6 +59,8 @@ def policy(db):
 
 
 def ledger_source(db,row,voucher,liability):
+    from .voucher_corrections import has_adjustment
+    if has_adjustment(db,voucher.id):raise ValueError('原收款已有关联更正，请财务核定调整后服务期及余额，不按旧原单自动分月')
     from .transaction_alipay import invoice_fact
     originals=list(voucher.entries);entries=[e for e in originals if e.account_id==liability.id]
     if len(entries)!=1 or entries[0].debit or entries[0].credit<=0:raise ValueError('原收款须有唯一预收/合同负债贷方，不重复已有收入')

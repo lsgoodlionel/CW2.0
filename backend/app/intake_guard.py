@@ -268,6 +268,8 @@ def ensure_postable(db: Session, voucher: models.Voucher,
     """仅拦截有智能收集来源的凭证；旧 CW 凭证保持原过账规则。"""
     from .transaction_service import ensure_postable as transaction_guard
     transaction_guard(db,voucher,payload)
+    from .voucher_corrections import guard as correction_guard
+    correction_guard(db,voucher)
     review = db.scalar(select(IntakePostingReview).where(
         IntakePostingReview.tenant_id == voucher.tenant_id,
         IntakePostingReview.voucher_id == voucher.id,

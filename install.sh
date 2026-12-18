@@ -1,28 +1,14 @@
 #!/usr/bin/env bash
-# 小企业财务记账系统 —— 一键部署 / 升级(Ubuntu),同一条命令通吃
-#
-# 脚本自动识别:未部署→首次安装;已部署→升级(升级前自动备份、保留数据卷)。
-#   curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
-#
-# 网络不稳导致 curl 取到错误页(<head>/502)时,改为「先下载再执行」:
-#   curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
-#
-# 可选参数(环境变量):
-#   APP_DIR=/opt/cw2   安装目录(默认 $HOME/CW2.0;升级时自动定位已有部署)
-#   BRANCH=main       分支
-#   HTTP_PORT=8080    对外端口(可写 host:port,如 127.0.0.1:18080)
-#   DEPLOY_MODE=saas  部署模式(private 私有化 / saas 多租户)
-#   ALLOW_SELF_REGISTRATION=true / ADMIN_PASSWORD=... / PIP_INDEX_URL=...
-#   FORCE=1           升级时即使代码已最新也强制重建
-#
-# 私有化一键:  curl -fsSL .../install.sh | bash
-# SaaS 一键:   curl -fsSL .../install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash
+# CW2.0 固定发布首次安装。已有部署由 scripts/safe-upgrade.py 接管。
+# 先准备 Python3.12+/Git/curl/GNU timeout/Docker Compose 与PG基础镜像。
+# RELEASE=vX.Y.Z APP_DIR=/opt/cw2 DEPLOY_MODE=saas CW_ALLOW_PRERELEASE=1 bash install.sh
+# 新装默认HTTP_PORT=127.0.0.1:8080，关闭访客注册；不隐式下载系统依赖或本地构建。
 set -euo pipefail
+umask 077
 
 REPO_SLUG="lsgoodlionel/CW2.0"
 REPO_URL="${REPO_URL:-https://github.com/${REPO_SLUG}.git}"
 APP_DIR="${APP_DIR:-$HOME/CW2.0}"
-BRANCH="${BRANCH:-main}"
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 info() { echo -e "${GREEN}[部署]${NC} $1"; }
@@ -41,6 +27,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 GT=""; command -v timeout >/dev/null 2>&1 && GT="timeout 120"
+[ -n "$GT" ] || { err "需要GNU timeout以限定网络及部署等待时间。"; exit 1; }
 
 # docker compose(自动 sudo 兜底,兼容插件版与独立版)
 dc() {
@@ -51,23 +38,12 @@ dc() {
 
 # ---------- 依赖:git / docker / compose ----------
 install_prereqs() {
-  if ! command -v apt-get >/dev/null 2>&1; then
-    warn "未检测到 apt-get,本脚本面向 Ubuntu/Debian。请手动装 git 与 Docker 后在仓库目录执行 ./deploy.sh。"
-  fi
-  if ! command -v git >/dev/null 2>&1; then
-    info "安装 git ..."; $SUDO apt-get update -y
-    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y git
-  fi
-  if ! command -v docker >/dev/null 2>&1; then
-    info "安装 Docker(官方脚本)..."
-    curl -fsSL --connect-timeout 20 --max-time 300 --retry 2 https://get.docker.com | $SUDO sh
-    $SUDO systemctl enable --now docker 2>/dev/null || true
-  fi
-  if ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
-    info "安装 docker compose 插件 ..."; $SUDO apt-get update -y
-    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y docker-compose-plugin || \
-      warn "compose 插件安装失败,请手动安装。"
-  fi
+  local missing=0 tool
+  for tool in curl git python3 docker; do
+    if ! command -v "$tool" >/dev/null 2>&1; then err "缺少基础运行工具 $tool，请按官方说明安装后重试。"; missing=1; fi
+  done
+  [ "$missing" = "0" ] || return 1
+  docker compose version >/dev/null 2>&1 || { err "需要 Docker Compose 插件。"; return 1; }
 }
 
 # ---------- 定位已部署目录(用于识别升级) ----------
@@ -103,32 +79,6 @@ _find_repo_dir() {
   return 1
 }
 
-# ---------- 归档下载(免 git 兜底)。$1=目标目录 $2=fresh|update ----------
-_dl_tarball() {
-  local dir="$1" mode="${2:-fresh}" tmp src url
-  command -v tar >/dev/null 2>&1 || return 1
-  tmp="$(mktemp -d)" || return 1
-  for url in \
-    "https://codeload.github.com/${REPO_SLUG}/tar.gz/refs/heads/${BRANCH}" \
-    "https://github.com/${REPO_SLUG}/archive/refs/heads/${BRANCH}.tar.gz"; do
-    if curl -fsSL --connect-timeout 20 --max-time 300 --retry 2 --retry-delay 2 \
-         "$url" -o "$tmp/s.tgz" 2>/dev/null && tar xzf "$tmp/s.tgz" -C "$tmp" 2>/dev/null; then
-      src="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
-      if [ -n "$src" ] && [ -f "$src/docker-compose.yml" ]; then
-        mkdir -p "$dir"
-        if [ "$mode" = "update" ] && command -v rsync >/dev/null 2>&1; then
-          rsync -a --exclude='.git' --exclude='.env' --exclude='backups' \
-                --exclude='.deployed_sha' "$src"/ "$dir"/ 2>/dev/null
-        else
-          cp -R "$src"/. "$dir"/
-        fi
-        rm -rf "$tmp"; return 0
-      fi
-    fi
-  done
-  rm -rf "$tmp"; return 1
-}
-
 # ---------- .env 参数透传 ----------
 set_env() {
   local key="$1" val="$2"
@@ -145,7 +95,7 @@ apply_env_overrides() {
   local fresh=0
   if [ ! -f .env ]; then
     cp .env.example .env
-    set_env POSTGRES_PASSWORD "$(openssl rand -hex 16 2>/dev/null || date +%s%N | sha256sum | head -c 32)"
+    set_env POSTGRES_PASSWORD "$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
     fresh=1
   fi
   if [ "$fresh" = "0" ]; then
@@ -178,71 +128,44 @@ apply_env_overrides() {
 }
 
 run_deploy() {
-  if docker info >/dev/null 2>&1; then bash deploy.sh; else $SUDO bash deploy.sh; fi
+  if docker info >/dev/null 2>&1; then bash deploy.sh; else $SUDO env CW_VERIFIED_INSTALL_PLAN="${CW_VERIFIED_INSTALL_PLAN:-}" bash deploy.sh; fi
 }
 
 # ---------- 升级 ----------
 do_upgrade() {
-  local dir="$1"; cd "$dir"
-  info "检测到已部署:$dir —— 执行升级(数据卷保留、数据不丢)"
-  if ! repo_git "$dir" diff --quiet || ! repo_git "$dir" diff --cached --quiet; then
-    err "仓库存在未提交的受跟踪文件改动,停止升级并保留现场。"
-    exit 1
-  fi
-  apply_env_overrides
-  # 升级前自动备份。</dev/null 关键:curl|bash 时若不切断 stdin,docker 会读走管道里
-  # 剩余脚本内容,导致备份后脚本静默退出、代码与容器都未更新。
-  $SUDO mkdir -p backups
-  local bk="backups/finance-backup-$(date +%Y%m%d-%H%M%S).zip"
-  local temp_bk
-  temp_bk="$(mktemp)"
-  if dc exec -T backend python -m app.backup_cli </dev/null > "$temp_bk" 2>/dev/null \
-     && [ -s "$temp_bk" ] && $SUDO install -m 600 "$temp_bk" "$bk"; then
-    rm -f "$temp_bk"
-    info "已自动备份当前数据 → $dir/$bk"
-  else
-    rm -f "$temp_bk"
-    err "升级前自动备份失败,停止升级并保留现有服务。请先排查备份或手动导出。"
-    exit 1
-  fi
-  local before after
-  before="$(repo_git "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  info "拉取最新代码(分支 ${BRANCH})..."
-  if ! repo_git "$dir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 fetch --quiet origin "$BRANCH"; then
-    err "git 拉取失败,停止升级并保留当前代码与容器。"
-    exit 1
-  fi
-  if ! repo_git "$dir" merge --ff-only "origin/${BRANCH}" >/dev/null; then
-    err "本地与远端无法安全快进,停止升级；未重置或覆盖工作树。"
-    exit 1
-  fi
-  after="$(repo_git "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  if [ "$before" != "$after" ]; then
-    info "版本更新:$before → $after"
-    repo_git "$dir" log --oneline "${before}..${after}" 2>/dev/null | sed 's/^/  • /' || true
-  elif [ "${FORCE:-}" = "1" ]; then
-    warn "代码已是最新($after),按 FORCE=1 强制重建。"
-  else
-    info "代码已是最新($after),仍重建以确保容器为最新镜像。"
-  fi
-  run_deploy
-  info "✅ 升级完成($before → $after)。"
+  local dir="$1"
+  err "已有部署请在 $dir 使用固定发布安全升级：./upgrade.sh --release vX.Y.Z --check，再 --start。首次先 --init 登记本机/项目/卷。"
+  return 1
 }
 
 # ---------- 首次安装 ----------
 do_install() {
-  info "获取代码到:$APP_DIR"
-  if $GT git clone --branch "$BRANCH" "$REPO_URL" "$APP_DIR" 2>/dev/null; then :
-  else
-    warn "git clone 失败/超时(网络),改用 HTTPS 归档下载..."
-    _dl_tarball "$APP_DIR" fresh || { err "无法获取代码:git 与归档下载均失败。请检查服务器到 GitHub 的网络后重试。"; exit 1; }
-  fi
+  [ -n "${RELEASE:-}" ] && [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { err "首次安装请指定固定 RELEASE=vX.Y.Z；禁止直接安装移动main。"; return 1; }
+  info "有界核验官方代码源与可选同提交镜像源 ..."
+  local source before result best="" best_ms="" started elapsed
+  before="$( $GT git ls-remote "$REPO_URL" "refs/tags/$RELEASE" 2>/dev/null)"
+  [ -n "$before" ] || { err "固定标签不存在或官方源不可用。"; return 1; }
+  # 候选仅由部署人显式提供；同标签对象严格一致才择快，不写入生产Git默认源。
+  for source in "$REPO_URL" ${CW_GIT_CANDIDATES:-}; do
+    started="$(python3 -c 'import time;print(time.monotonic())')"
+    result="$( $GT git ls-remote "$source" "refs/tags/$RELEASE" 2>/dev/null || true)"
+    elapsed="$(python3 -c 'import time,sys;print(int((time.monotonic()-float(sys.argv[1]))*1000))' "$started")"
+    if [ "$result" = "$before" ] && { [ -z "$best_ms" ] || [ "$elapsed" -lt "$best_ms" ]; }; then best="$source"; best_ms="$elapsed"; fi
+  done
+  [ -n "$best" ] || { err "没有通过固定标签核验的代码源。"; return 1; }
+  $GT git clone --branch "$RELEASE" --depth 1 "$best" "$APP_DIR" || { err "固定版本获取失败；保留现场。"; return 1; }
   cd "$APP_DIR"
+  git remote set-url origin "$REPO_URL"
   apply_env_overrides
-  info "开始部署 ..."
+  set_env HTTP_PORT "${HTTP_PORT:-127.0.0.1:8080}"
+  set_env AUTH_SECRET "$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
+  chmod 600 .env
+  local prerelease_args=()
+  [ "${CW_ALLOW_PRERELEASE:-0}" != "1" ] || prerelease_args=(--allow-prerelease)
+  python3 scripts/safe-upgrade.py --prepare-install --release "$RELEASE" --app-dir "$APP_DIR" --project "${COMPOSE_PROJECT_NAME:-cw2}" "${prerelease_args[@]}"
+  export CW_VERIFIED_INSTALL_PLAN="$APP_DIR/backups/install-verified.json"
   run_deploy
-  echo
-  info "完成。以后再次执行本命令即为「升级」(自动定位、升级前备份、保留数据)。"
+  info "固定发布首次安装完成；公网反代、负责人开户与业务签收另行验收。"
 }
 
 # ---------- 主流程 ----------

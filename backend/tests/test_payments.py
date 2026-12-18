@@ -75,6 +75,16 @@ def ledger(keys,monkeypatch):
         with engine.begin() as c:c.execute(text('DROP SCHEMA '+schema+' CASCADE'))
     engine.dispose()
 
+def published_terms(db,actor):
+    from app import platform_agreements as legal
+    from app.billing_models import PlatformBusinessConfig
+    if not db.get(PlatformBusinessConfig,'operator'):
+        db.add(PlatformBusinessConfig(key='operator',value=dict(company_name='合成协议运营方',contact_email='operator@example.test')));db.commit()
+    for kind,(title,content) in legal.TEMPLATES.items():
+        if kind=='renewal':continue
+        if not legal.row_for(db,kind):legal.save(kind,legal.PublishIn(expected_revision=0,title=title,content=content,publish=True,confirmed_review=True),db,actor)
+    return {d['kind']:d['current']['digest'] for d in legal.public(db) if d['kind']!='renewal'}
+
 def order(ledger,provider='alipay',key='synthetic-order-key'):
     db,t,u,_=ledger
     return svc.create_order(db,t,u,provider,'standard',key,False)
@@ -212,7 +222,7 @@ def test_real_http_callback_idempotency_and_cross_tenant_permissions(ledger,keys
     headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
     assert client.get('/api/platform/payments').status_code==401
     quote=client.post('/api/billing/quote',headers=headers,json={'plan_code':'standard'}).json()
-    result=client.post('/api/billing/orders',headers=headers,json=dict(provider='alipay',plan_code='standard',idempotency_key='http-synthetic',quote_token=quote['quote_token']))
+    result=client.post('/api/billing/orders',headers=headers,json=dict(provider='alipay',plan_code='standard',idempotency_key='http-synthetic',quote_token=quote['quote_token'],agreements=published_terms(db,u)))
     assert result.status_code==201,result.text
     o=db.get(PaymentOrder,result.json()['order_no']);data=signed_notice(keys,paid(o))
     assert client.post('/api/payments/alipay/notify',content=urlencode(data)).text=='success'

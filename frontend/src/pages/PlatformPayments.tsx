@@ -5,6 +5,7 @@ import {useSearchParams} from 'react-router-dom'
 import StripeSettings from './StripeSettings'
 import AlipayInvoiceSettings from './AlipayInvoiceSettings'
 import AlipayMessageSettings from './AlipayMessageSettings'
+import AlipayRenewalSettings from './AlipayRenewalSettings'
 import AlipayMerchantApplication from './AlipayMerchantApplication'
 
 const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',stripe:'Stripe信用卡'}
@@ -16,7 +17,7 @@ export default function PlatformPayments(){
  const [query,setQuery]=useSearchParams()
  const provider=Object.keys(names).includes(query.get('channel') || '') ? query.get('channel')! : 'alipay'
  const setProvider=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab','payments');next.set('channel',value);return next})
- const sectionKeys=['config','merchant','invoice','messages']
+ const sectionKeys=['config','merchant','invoice','messages','renewal']
  const section=sectionKeys.includes(query.get('alipayTab')||'')?query.get('alipayTab')!:'config'
  const setSection=(value:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab','payments');next.set('channel','alipay');next.set('alipayTab',value);return next})
  const [form]=Form.useForm()
@@ -33,7 +34,7 @@ export default function PlatformPayments(){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="平台统一收款，与各租户财务账分开" description="仅平台超级管理员配置收款主体及证书。租户管理员在“套餐与支付”购买；订单金额、配额和周期来自服务端快照。回调/查单均验签，套餐只生效一次；网页返回或截图不能确认到账。"/>
   <Tabs activeKey={provider} onChange={setProvider} items={Object.entries(names).map(([key,label])=>({key,label}))}/>
-  {provider==='alipay'&&<Tabs activeKey={section} onChange={setSection} items={[{key:'config',label:'收款配置'},{key:'merchant',label:'企业扫码接入'},{key:'invoice',label:'订阅发票'},{key:'messages',label:'消息与通知'}]}/>}
+  {provider==='alipay'&&<Tabs activeKey={section} onChange={setSection} items={[{key:'config',label:'收款配置'},{key:'merchant',label:'企业扫码接入'},{key:'invoice',label:'订阅发票'},{key:'messages',label:'消息与通知'},{key:'renewal',label:'自动续费'}]}/>}
   {provider==='alipay'&&section!=='config'?null:!current?.implemented ? <Alert type="warning" showIcon message="已预留通道，暂未实现收款协议" description="本版本不显示可支付按钮；后续接入后再维护认证材料并验收。"/> : provider==='stripe' ? <StripeSettings settings={settings} reload={load}/> : <Card title={names[provider]+'配置'} extra={<Tag color={settings?.enabled?'green':'default'}>{settings?.enabled?'已启用':'未启用'}</Tag>}>
    {checkFailure&&<Alert showIcon type="error" message="本次连接核验未完成" description={checkFailure}/>}
    <Form form={form} name={'platformPayment-'+provider} layout="vertical">
@@ -67,6 +68,7 @@ export default function PlatformPayments(){
   </Card>}
   {provider==='alipay'&&section==='merchant'&&<AlipayMerchantApplication paymentConfig={settings}/>}
   {provider==='alipay'&&section==='invoice'&&<AlipayInvoiceSettings/>}
+  {provider==='alipay'&&section==='renewal'&&<AlipayRenewalSettings/>}
   {provider==='alipay'&&section==='messages'&&<AlipayMessageSettings/>}
  </Space>
 }

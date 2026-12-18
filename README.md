@@ -733,73 +733,33 @@ GET    /api/diag/status | /recent           POST /api/diag/report
 | `PAPER_REPO_TOKEN` | 空 | GitHub PAT(该仓库 contents 写权限);**空则不上传** |
 | `PAPER_REPO_BRANCH` / `LOG_APP_SLUG` | `main` / `CW` | 诊断上传分支 / 仓库内应用目录 |
 | `ERROR_REPORT_COOLDOWN` | `600` | 同类错误上传冷却秒数 |
-| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | 验证部署后固定为当前提交或 Release 标签 | 单独执行 `docker compose` 也沿用已验证镜像；升级由 `deploy.sh` 切到新提交并在成功后更新 `.env` |
-| `FORCE_BUILD` | `0` | 设 `1` 强制本地构建(自定义代码/离线) |
+| `BACKEND_IMAGE` / `FRONTEND_IMAGE` | 已核官方固定 digest | 核 config ID、OCI 完整提交和前后端构建信息后固定 |
+| `CW_ALLOW_PRERELEASE` | `0` | 首次安装显式选择全部门槛已通过的预发布版本 |
 | `PIP_INDEX_URL` | 空 | 本地构建后端时的 PyPI 镜像源(慢速网络) |
 
 ---
 
 ## 部署
 
-### 云端一行命令部署(推荐)
+### 云端固定发布安装
 
-在全新 Ubuntu 云服务器上,一行命令自动完成「安装 Docker/git → 拉取代码 → 构建启动」:
+Ubuntu/Debian 主机须先备好 Python 3.12+、Git、curl、GNU timeout、Docker Compose 插件及可用的 `postgres:16-alpine` 缓存。依赖和基础镜像须在目标环境对官方及可用候选源有界测速、核验后准备；安装器不隐式执行 apt/pip/npm 或服务器本地构建。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
-```
-
-自定义端口 / 安装目录:
+先在 [Releases](https://github.com/lsgoodlionel/CW2.0/releases) 核对所选 `vX.Y.Z` 的完整提交、CI、SHA/版本双镜像任务及九份资产。取得该固定提交的安装脚本后执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | HTTP_PORT=80 APP_DIR=/opt/cw2 bash
+RELEASE=vX.Y.Z APP_DIR=/opt/cw2 DEPLOY_MODE=saas \
+  ALLOW_SELF_REGISTRATION=false HTTP_PORT=127.0.0.1:18080 \
+  CW_ALLOW_PRERELEASE=1 bash /path/to/fixed-release/install.sh
 ```
 
-部署完成后访问 `http://<服务器IP>:<端口>`(默认 8080)。非 root 用户需具备 `sudo`。如果通过 SSH 远程执行且 `sudo` 需要输入密码,请使用交互终端,例如 `ssh -t <host> 'curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash'`,或先登录服务器后执行脚本;非 TTY 管道里无法安全读取 sudo 密码。
+`CW_ALLOW_PRERELEASE=1` 表示明确选用本项目预发布版本，仍须全部门槛通过；正式发布可省略。新装随机生成数据库密码与 `AUTH_SECRET`，SaaS 不预设管理员，负责人通过首次设置页开户。默认回环端口，公网 HTTPS/反代由运维配置并独立验收。安装完成不代表已开通真实支付、签约或远程备份。
 
-> **已有 Nginx 前置的服务器**:不要让 Docker 直接绑定公网端口。先在部署目录 `.env` 设置 `HTTP_PORT=127.0.0.1:18080`,再由 Nginx 监听公网端口(如 8080/443)并反代到 `127.0.0.1:18080`。升级脚本检测到已有 `.env` 后会保留该端口绑定,不会再把它改回裸 `8080`。
+安装器先比较官方及显式 `CW_GIT_CANDIDATES` 候选源的固定标签；随后核官方镜像 child digest/config/OCI 提交，优先缓存及增量 pull，失败才使用核摘要的官方离线包。独占 internal 网络、新 PG/附件卷通过完整五 worker 启动、会话守卫和重启后，才允许首次起栈。已有部署一律转用下节安全升级。
 
-> **连不上 GitHub / 报「502 Bad Gateway」或「语法错误 `<head>`」?** 说明 `curl` 取到的是错误页而非脚本(服务器到 raw.githubusercontent 的网络不稳)。改用 **jsDelivr 镜像**并「先下载再执行」:
->
-> ```bash
-> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw-install.sh && bash /tmp/cw-install.sh
-> ```
->
-> 脚本内部拉取源码也已内置**超时 + 归档下载兜底**,git 不通时会自动改用 HTTPS 归档,不会卡死。
+**制品契约**：只认固定 Release/tag/40 位 SHA；前后端保存官方 digest，运行 config ID 和构建信息须同提交。官方资产按大小及 GitHub SHA256 校验；候选镜像/转发为本机显式配置，保留官方回退。移动 `main`、`latest` 和其他提交的本地构建不能替代发布身份。
 
-### 多租户 SaaS 一键部署
-
-以多租户 SaaS 模式部署(登录选租户、平台管理后台、按租户隔离、可选自助注册):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | DEPLOY_MODE=saas ALLOW_SELF_REGISTRATION=true bash
-```
-
-- **无默认管理员**:SaaS 部署不预置任何账号。首次访问 `http://<服务器IP>:<端口>`,登录页会自动进入 **「首次设置超级管理员」**,填写用户名/密码即创建平台超管并自动登录;该入口设置后即失效(防接管)。
-- **可选参数**(前置于 `bash`):`HTTP_PORT=80`、`ALLOW_SELF_REGISTRATION=false`(关闭访客自助注册)、`ADMIN_PASSWORD=xxx`(显式预置超管、跳过首登设置)。
-- 平台超管登录后可在**平台管理**开通/停用租户、设租户管理员、管理套餐与到期;**运行诊断**页可查看日志并手动打包上传排查仓库。
-
-#### 后端镜像走 GitHub Releases/GHCR(稳定升级,免服务器 pip 构建)
-
-`main` 的每次提交须先通过完整 CI；Release 工作流设计为在 CI 成功后发布不可变的 GitHub 预发布：当前 `VERSION` 首次出现时创建 `vX.Y.Z`，同版本的后续提交创建 `build-<提交 SHA>`。首次版本标签还会触发原生安装包和 GHCR 版本标签补齐；平时 GHCR 保留 `sha-xxxxxxx` 镜像标签。**截至 2026-12-02，GitHub 尚未观察到 `workflow_run` 自动触发此工作流**；当前须在 CI 成功后手动运行「发布 CW2.0 版本与提交快照」，它会再次核对当前 `main` 提交已有成功 CI。自动触发需另行排查，不能依赖它保证每次提交都发布。Release 只表示该提交完成自动检查，财务口径、迁移与生产试点须单独验收；部署脚本仍按实际 Git 提交固定镜像，发布 Release 不会自动改动运行中的服务器。版本号变更须同时更新 `VERSION`、后端、前端、Windows 打包版本及手册标注，CI 的 `scripts/check-version.sh` 会检查一致性。查看 [CW2.0 Releases](https://github.com/lsgoodlionel/CW2.0/releases)。
-
-**镜像与提交契约**：`deploy.sh` 按仓库当前提交寻找 `sha-<前 7 位>` 的前后端镜像，因此 GHCR 在每次 `main` 提交后都发布两镜像，纯文档提交也不跳过；镜像带完整提交号标签。部署前须核对该提交的 CI 和双镜像发布都成功。发布失败时保留旧容器与 `.env` 固定标签，不用其他提交的镜像冒充当前源码。
-
-升级时 `deploy.sh` 会先通过数据库网桥验证当前 `.env` 的账号密码,再按当前 Git 提交的 `sha-xxxxxxx` 标签或对应 Release 的 `vX.Y.Z` 标签拉取 GHCR 镜像。已有服务拉取失败时会停止并保留旧容器;需要服务器本地构建时显式使用 `FORCE_BUILD=1`。新装环境拉取失败可回退本地构建。服务健康、前后端镜像 ID 和版本全部核对通过后，脚本原子更新 `.env` 中的两个镜像标签并记录 `.deployed_sha`；因此后续单独执行 `docker compose` 不会回退 `latest`。升级失败时 `.env` 保留旧标签并尝试恢复旧容器；外部环境变量指定不匹配当前提交或 `.env` 使用非 CW2.0 镜像时，脚本会停止并提示人工核对。
-
-服务器上的 `HTTP_PORT=8080` 会让 Docker 前端监听所有网络接口；不能只凭 UFW 状态判断它不对外开放。当前 Ubuntu VM 延续了这一监听方式，反向代理及回环绑定调整由该 VM 的运维任务处理，改动前须核对现有访问路径。
-
-若预检提示数据库密码认证失败,**不要删除数据库卷或反复重建容器**。PostgreSQL 数据卷中的账户密码不会因修改 `.env` 自动更新;先核对现有账户并安全统一凭据。运行中的数据库容器初始化环境与 `.env` 不一致时,预检以实际密码认证结果为准,不会显示密码值。
-
-> **一次性设置(启用免鉴权拉取)**:首次 CI 发布后,打开 <https://github.com/lsgoodlionel?tab=packages> → 分别进入 `cw2-backend`、`cw2-frontend` → **Package settings → Change visibility → Public**。设为公开后,服务器即可免登录拉取预构建镜像。
->
-> 若暂不公开镜像:已有服务会保持运行并停止升级;需要显式本地构建时,可先在服务器 `.env` 设置 PyPI 镜像源再执行 `FORCE_BUILD=1`:
->
-> ```bash
-> cd ~/CW && echo 'PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple' >> .env && FORCE_BUILD=1 ./deploy.sh
-> ```
->
-> 如果本地构建拉 Docker Hub 基础镜像时出现 IPv6 reset(例如 `node:24-alpine ... read tcp [IPv6]->[2600:...]:443: read: connection reset by peer`),脚本会提示 IPv6 诊断方向。处理原则是优先使用 GHCR 预构建镜像;必须本地构建时,在服务器网络层临时禁用 Docker 到 Docker Hub 的 IPv6 或配置可审计的 IPv4 优先策略后重试,不要把服务器专属 `/etc/hosts` 写入通用部署脚本。
+端口 `8080` 会使 Docker 前端监听全部网卡，不能凭 UFW 推断其不对外开放。已有部署保持当前监听配置，反代/端口调整另由运维处理；API、PG 存在宿主端口的目标会被安全升级预检拒绝。
 
 ### 本地桌面(Windows / macOS)一键安装客户端
 
@@ -838,7 +798,7 @@ docker compose up -d --build
 # 访问 http://localhost:8080
 ```
 
-或在已克隆的仓库目录执行 `./deploy.sh`(自动生成随机数据库密码的 `.env` 并起栈)。
+开发 Compose 不用于正式升级。`deploy.sh` 仅接受固定发布安装器的受限验证计划，已有部署使用安全状态机。
 
 > 生产建议:前置反向代理(Nginx/Caddy)配置 HTTPS 与域名,并在 `.env` 收紧 `CORS_ORIGINS`。
 
@@ -846,42 +806,34 @@ docker compose up -d --build
 
 ## 升级
 
-版本号以[VERSION](VERSION)为准，发布日期以`backend/app/version.py`及`frontend/public/version.json`为准。普通开发修改无需逐处改号；成功CI后的发布流程自动准备下一个补丁版本并提交回main，再验证该提交。等待`chore(release): vX.Y.Z`提交的CI、双镜像及Release完成，再拉取main和部署；deploy.sh默认拒绝缺少同提交版本标签的中间代码，隔离测试才可显式设置ALLOW_UNRELEASED_BUILD=1；自动提交后本地需在工作区清洁时`git pull --ff-only`，不能强推覆盖自动版本提交。较大的兼容功能升级可先执行`python3 scripts/release-version.py sync --version 2.1.0`并正常提交，自动流程保留该显式版本。
+版本号以[VERSION](VERSION)为准，发布日期以`backend/app/version.py`及`frontend/public/version.json`为准。普通开发修改无需逐处改号；成功CI后的发布流程自动准备下一个补丁版本并提交回main，再验证该提交。等待`chore(release): vX.Y.Z`提交的CI、双镜像及Release完成，再拉取main和部署；安全升级仅接受已核完整发布，开发测试使用独立Compose；自动提交后本地需在工作区清洁时`git pull --ff-only`，不能强推覆盖自动版本提交。较大的兼容功能升级可先执行`python3 scripts/release-version.py sync --version 2.1.0`并正常提交，自动流程保留该显式版本。
 
 同一已发布提交重跑发布不递增；失败安装包可重跑对应native-build任务，不必为重试新建版本。正常发布默认增加最后一段（2.0.1→2.0.2），较大功能增加次版本（2.1.0）。标签不可重写；版本低于已发布版本、保护分支拒绝或并发快进失败时停止并核对分支。构建提交在镜像和安装包制作时写入，不写自引用的提交号到源码；本地手动构建可传`CW_BUILD_COMMIT`或运行`python3 scripts/release-version.py stamp`，未登记时不冒充正式制品。
 
 自动发布使用仓库GITHUB_TOKEN的普通推送以及显式workflow_dispatch，不需要额外个人PAT。行为依据[GitHub工作流令牌说明](https://docs.github.com/en/actions/concepts/security/github_token)。正式包校验失败时不会上传该平台资产；CI/GHCR通过不等于三平台包或服务器已验收，分别核对任务结论。
 
 
-**安装与升级是同一条命令**——脚本自动识别:已部署则升级(自动定位目录、升级前备份、保留数据卷),未部署则首次安装。
+已有主机第一次使用本流程，先从核验过的固定发布取得 `scripts/safe-upgrade.py`、`upgrade_ops/` 和 `upgrade-runtime.py`；旧版本仓库不一定自带它们。以下 `UPGRADER` 指向这份固定源码的脚本，`APP` 指向原有干净部署目录。主机/项目/卷登记依据现场确认，示例不自动执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | bash
+APP=/path/to/existing/CW2.0
+UPGRADER=/path/to/fixed-release/scripts/safe-upgrade.py
+python3 "$UPGRADER" --app-dir "$APP" --init --expect-host ACTUAL_HOSTNAME \
+  --project ACTUAL_COMPOSE_PROJECT --public-url https://actual-origin.example
+python3 "$UPGRADER" --app-dir "$APP" --release vX.Y.Z --allow-prerelease --check
+python3 "$UPGRADER" --app-dir "$APP" --release vX.Y.Z --allow-prerelease --start
+# 按启动回执中的绝对路径查看；SSH失联先读状态，禁止重复停写/loader/恢复。
+python3 "$UPGRADER" --app-dir "$APP" --status --job /absolute/job/directory
+python3 "$UPGRADER" --app-dir "$APP" --resume --job /absolute/job/directory
 ```
 
-升级流程:**自动定位部署目录 → 保留已有 `.env` 端口与数据库凭据 → 升级前自动备份 → 拉取最新代码(git,失败回退 HTTPS 归档)→ 重建重启(保留数据卷,数据不丢)→ 健康检查**。后端优先拉取 GHCR 预构建镜像,不在服务器跑 pip。
+新版 `./upgrade.sh` 转调同一状态机。`--check` / `--dry-run` 只读核对并写受限证据，不拉镜像、不切 Git/容器或写业务；`--start` 脱离 SSH 后台运行，主机互斥、原子阶段 checkpoint、`exit.json` 和 stdout/stderr 分流摘要可审计。日志保留操作、耗时、退出码、字节数与摘要，不持久化可能含 SQL、密钥或业务的原始输出。原生备份和私有环境保存在受限任务目录。
 
-> 兼容:旧的 `upgrade.sh` 仍可用,它会转调最新的 `install.sh`。
->
-> **务必用管道或先下载执行,不要让脚本读丢自身**:`curl ... | bash` 已修复(备份步骤切断 stdin)。若服务器 raw 报 502/取到错误页,用镜像先下载再执行:
-> ```bash
-> curl -fsSL https://cdn.jsdelivr.net/gh/lsgoodlionel/CW2.0@main/install.sh -o /tmp/cw.sh && bash /tmp/cw.sh
-> ```
+强制顺序：固定制品与容量 → 停写原生 PG/附件/私有配置及补充应用 ZIP → 及时恢复旧服务 → 独占 PG/附件真实恢复与原始指纹 → 首 HTTP 前关闭克隆邮件/交易自动任务/平台备份/续费并撤旧会话 → 完整五 worker、稳定观察及重启 → 逐旧 ID/字段保持与精确空表/缺项审批迁移 → 最终停写增量栅栏 → 维护闸门内切换 → 本机镜像、公开 HTTPS/版本及请求命中目标、数据/附件/匿名边界 → 完成标记 → 仅保留最新三份成功恢复点。未知/失败现场及诊断日志不随备份轮换删除。
 
-自动定位失败时显式指定目录;`FORCE=1` 可在代码已最新时强制重建:
+备份后业务变化会停止切换并恢复原服务，须取新一致性点；不会忽略短期记录或覆盖新订单。切换失败只在无业务增量、迁移精确受限、旧镜像已在迁移副本验证兼容时回切；不自动 DROP/回灌数据库。未知变化保留维护闸门交人工。开放业务的意图已写入后，即使响应丢失也不自动覆盖数据库。运行 `.deployed_sha` 与最终 `.upgrade-completed.json` 分开。
 
-```bash
-APP_DIR=/opt/cw2 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh)"
-```
-
-也可在仓库目录内运行 `./install.sh`(或兼容的 `./upgrade.sh`)。数据库表结构变更在启动时自动迁移。
-`HTTP_PORT` 支持写成 `host:port`(如 `127.0.0.1:18080`),健康检查会自动取其中的端口。已有部署升级时,脚本默认忽略外部传入的 `HTTP_PORT`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`、`DEPLOY_MODE`、`ALLOW_SELF_REGISTRATION`、`ADMIN_PASSWORD`、`PIP_INDEX_URL`,以部署目录 `.env` 为准;如需修改,先编辑 `.env` 再运行升级。
-
-> **多租户(SaaS)升级注意**:
-> - 升级用**不带参数**的 `curl … | bash` 即可——它只升级,不改 `.env`(`DEPLOY_MODE=saas` 等配置原样保留)。**升级时不要再带 `DEPLOY_MODE`/`ADMIN_PASSWORD` 等参数**,以免覆盖已有配置。
-> - 升级前会自动生成**全量备份**(含所有租户与成员)到 `backups/`。
-> - 脚本发现服务器有未提交的受跟踪代码改动、自动备份失败或无法安全快进时会停止并保留现场；不会执行 `git reset --hard`。
-> - 部署在非常见目录(非 `$HOME/CW2.0`、`/opt/cw2` 等)时,升级请带 `APP_DIR=/你的目录` 以确保正确定位、避免误装成新实例。
+正式 `.env` 的非镜像项、数据库与上传卷保持。企业 ZIP 不能替代 SaaS 整站原生恢复。脚本不执行真实网关、付款、退款、开票、邮件、审批或过账验收；固定发布与九资产齐备后，由运维窗口按实际授权执行升级。
 
 ### 一键卸载(停用服务 + 删除数据)
 
@@ -905,15 +857,7 @@ ASSUME_YES=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/lsgoodlione
 
 > 重装后可在「数据备份」页导入卸载前保留的备份 zip 恢复数据。
 
-**升级后界面没显示新功能?** 多为容器未重建或浏览器缓存,依次尝试:
-
-```bash
-# 1) 强制重建容器(即使代码已是最新)
-curl -fsSL https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh | FORCE=1 bash
-# 2) 浏览器强制刷新:Ctrl+Shift+R(Mac 为 Cmd+Shift+R),或用无痕窗口
-```
-
-验证后端是否已更新:`curl -s localhost:8080/api/ledgers/types` 有 JSON 输出即为新版。
+**升级后界面未更新**：先核对 `build-info.json`、运行镜像、`checkpoint.json`、`exit.json` 与最终完成标记，再强制刷新浏览器。不要用 `FORCE=1` 盲目重建；健康接口 200 不能单独证明固定版本及数据完整性通过。
 
 ---
 
@@ -1026,8 +970,8 @@ CW/
 ├── .github/workflows/           ci.yml(PR 检查:后端测试/前端构建/镜像构建)· project-sync.yml(同步 Project 执行看板)· docker-images.yml(构建推送 GHCR)· native-build.yml(原生包)
 ├── docker-compose.yml           三容器 + 镜像/构建参数透传
 ├── install.sh                   云端一键安装(透传 DEPLOY_MODE 等)
-├── deploy.sh                    优先拉 GHCR 预构建镜像,失败回退本地构建
-├── upgrade.sh / uninstall.sh    一键升级(自动定位+备份)/ 卸载
+├── deploy.sh                    固定发布首次安装的已验证镜像启动
+├── upgrade.sh / uninstall.sh    固定发布安全升级状态机 / 卸载
 └── .env.example
 ```
 
@@ -1534,3 +1478,49 @@ Chrome 实查当前第三方应用开发设置：“验证”打开“激活开�
 - 本轮实测：全量1536通过/9既有跳过（501.24秒），148个CI同路径独立模块全部通过；Docker和独立PG初始化专项各16通过。新增在途记录用例首次因字段名写成current_step失败1项，改为模型current_step_no后14初始化矩阵通过，不把首轮写成全绿。
 - 隔离实际平台HTTP创建3个合成租户；通过真实provision入口的新账套费用角色/标记一致，人工设置的停用自定义步骤保留，完全缺失的报销重启后精确新增1定义2步骤，全部原定义/步骤按ID全字段保留，第二次完整服务重启无新增。Chrome原生界面正常登录三类合成企业，核新报销第二步财务审核、自定义停用/旧授权步骤不变、缺项补齐及刷新；未操作正式账号/审批/凭证。Chrome扩展本轮未连接，采用原生Chrome操作，并未关闭扩展或降低安全。
 - 前端构建、法规索引/映射、版本2.0.32及企业备份47、安装脚本语法和diff检查通过。无依赖版本变化，本地复用已核缓存不进行网络下载安装；Docker为缓存运行环境挂本候选源码，最终官方镜像身份另由发布链核验。当前候选分支codex/workflow-seed-consistency，main基线4bfb31b；提交推送/CI/Release按实际后续结果记录，未视作已上线。
+
+
+### 2026-12-18 订阅续费、协议与多目标备份（候选开发，未发布/部署）
+
+- 企业信息→套餐与支付集中办理普通购买、支付宝自动续费开通/继续签约/验签查证/取消。默认关闭，沿用运营方收款应用和独立商家扣款产品；平台维护签约场景和提醒天数，微信/Stripe续费仅预留。企业账单扫码授权与运营收款/个人扣款协议不混用。不申请个人手机号权限。
+- 仅当前有明确服务期的同套餐固定价可签约；签约页面回跳不是成功证明，须验签查询协议且商户签约号、产品及场景一致。按每月1–28日约定，月底服务期可在28日提前扣，付费服务期顺延；不足提前提醒期请先手动续费。逐期站内及邮件提醒时间、金额、取消途径，邮件未确认发送或等待不足不扣款；默认至少5天是平台策略，不冒称法定固定五天。错过日期不补扣，价格/服务期/条款变化暂停旧授权。未知扣款只查原单，同周期唯一订单，复用验签收款与一次权益台账；不能另开收银台重复付款。
+- 取消先持久化本地停扣再发支付宝解约；远端失败显示待确认且保持停扣，已发出的原单继续核对，已付服务期保持。订阅订单号进入租户订单详情，可按URL恢复，展示企业、金额、支付与权益、退款发票和下单协议版本，不暴露网关材料。
+- 平台管理→平台协议维护使用协议、隐私政策及续费规则，模板只作草案，运营方核实真实主体/联系人和业务后主动发布。注册和下单不预勾选，服务端核对当前版本摘要；版本发布后不改写历史。注册证明独立留存，订单/续费保存实际协议快照。营销授权不与必要服务通知捆绑；不以协议替代依法所需单独授权。
+- 平台备份支持TXT/PEM/PUB唯一RSA公钥识别，拒绝私钥、支付证书和冲突多公钥，执行时仍核部署负责人独立指纹。S3/WebDAV/SFTP可同时选择，认证按方式分开加密，各目标显示校验结果；任一传输未核验保留本地加密副本且不轮换旧点。尚未保存时按钮禁用，API提示先保存，不再显示revision>=1英文错误。保留TLS/SSH指纹及内网目标显式授权守卫。
+- 应用备份格式v48增加全局自动续费/周期与注册协议证明，租户ZIP不得导出/覆盖平台授权。整站恢复暂停自动续费和开关；真实授权不能在恢复副本复用扣款。上线迁移仅新增3张空表，不创建协议、签约或扣款。独立恢复必须在首HTTP前关闭新续费worker的配置开关，保留全worker稳定与重启门槛。
+- 法规目录新增《互联网平台价格行为规则》第二十、二十七条和《个人信息保护法》第十三至十七、二十一、四十四至五十条的官方正文排印留存、条文与实现映射；条款模板与技术守卫不等于专业合规签收。当前规则生效日及自建网站参照范围已核。
+- 验证进行中：新增专项12通过、Docker/PG各25通过，首全量1543通过/9跳过/5失败（3个旧HTTP夹具未提供新协议确认、法规指纹未刷新、手册备份版本待同步），正在补齐后复验；不能当最终全绿。Chrome已验TXT实际上传、未保存按钮禁用、WebDAV+SFTP同时展示、本地保存后读写测试中文成功及协议草案保留已发布版。真实支付宝商家扣款开通、本人签约/实际扣款及真实远程账号尚未验；正式站保持v2.0.33，不自动发布或部署。
+
+- **停线事实（2026-12-18）**：备份格式从47升48后，旧版本断言两轮仍未完整清理，按本人AGENTS停止第三轮自动修复/测试推进/提交/发布。独立150模块有test_phase3的“导出版本47”失败；最终全量1535通过、9既有跳过、15失败，15项均在当前导出仍断言版本47处停止；后续恢复断言未执行，不能声称这些往返全部通过。后续需新窗口明确接续，先收齐/tmp/cw-sub-full-final.log，核所有真实导出断言与格式契约，不能机械替换财务表行号47。新增14专项及Docker中的最终PG27通过，Chrome合成签约回跳→验签启用→取消→刷新服务期不变、普通订单详情URL/刷新/已付款及协议版本、注册默认不勾选与隐私可读通过。正式站未操作，未推送或生成新Release。停线文档更新后的法规位置索引未再刷新复验。
+
+
+### 2026-12-18 新窗口授权接续：安全升级、流程分组与凭证更正（候选，未部署）
+
+- 保留上一窗口停线历史。按新授权逐项复核当前导出版本48，保留明确旧版本导入用例及财务行号/金额；接续回归1531通过、9既有跳过，原来被版本断言阻挡的恢复检查已实际执行。最终冻结回归/独立151模块、源码契约/法规检查另按最终验收记录核对，不能把中间结果当发布完成。
+- 正式Chrome只读复现11流程中4条交易来源核对混列，以及已入账凭证更正链接只有冲红。来源核对是按单指派轨迹；新UI分开共享模板与按单/相同系统规则历史，显示编号、来源、规则和实例计数。同名自定义、停用状态及全部实例不删除、不改写。初始化继续按tenant/业务类型ANY已有定义跳过，仅补缺项，新建/补齐/重启幂等已有专项。
+- 未过账待审/已审交易凭证提供“撤回并更正”，保留旧结果，撤销未完成任务，保存后重新核对/审批。已入账原单保存禁用；独立“创建更正 / 调整草稿”只创建与原单关联的空白差额草稿、保留原单及附件索引。新分录保存后重新指定人员审核；审核须核当前指纹、原单/附件/差额及期间、填写具体依据并明确勾选同意，旧审批不能追认。关联不可单删；调整不得重复原流水资金。原单有关联更正时停止按旧余额自动退款/订阅分月，交财务核定；不自动判断重大差错或跨期适用口径。红字冲销保持独立。
+- 安装/升级命令已更新：只认固定Release/tag/SHA、九资产/全部CI、官方child digest/config/OCI；有界测速、缓存/增量pull与官方离线包摘要续传，官方源保留回退。已有实例禁移动main/隐式本地构建。新装先隔离PG/附件和完整五worker/重启；升级按持久阶段执行停写原生备份→恢复旧服务→真实克隆恢复→首HTTP前外发/复制会话/自动备份/续费守卫→完整worker稳定/重启→精确迁移与旧ID保持→最终增量栅栏→维护切换/公开入口命中/数据校验→完成标记→最新3成功恢复点。SSH独立后台、互斥、容量、超时、checkpoint/exit与双流摘要日志；运行标记不等于最终完成。未知增量/迁移不自动覆盖，业务开放后不自动回灌。只从原safe-upgrade脏树审阅历史设计，未修改或合入其未提交文件。
+- 本轮专项45通过，新增维护/恢复Docker3通过；真实Docker故障注入证明pg_dump失败恢复旧服务、切前新增业务阻止切换（1项通过）。首次夹具误加载缓存旧源码、故障样本直接SQL缺默认字段的失败均保留，纠正后的通过结果分开记录。缓存镜像挂源码不能冒充最终官方发布镜像。前端构建通过，最终源码/元数据/浏览器及GitHub按实际结果补记。
+- 未动正式财务、实例/任务、网关或服务器部署；未SSH，服务器容量不能沿用旧报告。真实商家扣款资格、本人签约扣款、SMTP/远程存储及财务签收仍待负责人。新PR默认draft，未授权合并不触发新正式发布；固定新版本CI和九资产齐备、隔离全门槛后才交03运维，不能把候选写成上线。
+
+- **本窗口冻结验收（2026-12-18）**：全量1558通过/9既有跳过（492.65秒）；151独立模块全部通过；最终PG21、主机契约13、Docker完整恢复/会话/五worker与维护3、真实Docker备份失败/增量栅栏故障注入1通过。Web构建、325共享类型、法规位置/代码指纹、版本/安装脚本检查通过。Chrome已实走撤回修改/保存刷新、关联差额草稿/提交即时锁定、原单与调整审阅链接、未明示拒绝及指定人明示后更正入账；原2.50保持、调整0.01。PG首次审批字符串ID类型问题已修正复验，主动中止的370/1回归不算完成。最后三合成容器已停、数据与诊断保留，node_modules临时链接已移除。正式新版本/发布资产/部署/真人签约扣款及外发未验；分支同步与CI按实际提交回执及现有Obsidian记录核对，未授权合并。
+
+- 收尾静态复核补齐HTTPS登记地址到Docker固定摘要引用的转换，避免将URL scheme直接交给Docker；候选仍核同一child digest，官方回退保持。新增回归后主机升级/镜像固定契约共14项通过，未改业务代码。
+
+
+### PR #3 合入前补验：精确引用与扣款接口（2026-12-18）
+- 流程定义的“查看精确引用”按 `workflow_instances.definition_id` 查询，展示实例编号、真实引用定义编号、业务类型/编号和状态；同名、编号相同或停用均不作为删除依据，接口同时限定企业归属。
+- 正式库只读补证：11定义关联14个已通过实例，孤儿和跨租户定义/任务引用均为0。停用定义23、24分别保留实例17、19；定义17对应实例18/20/21/22，证明不能以编号相同猜配。
+- 平台自动续费新增保存配置后的只读协议查询校验，使用随机协议号、原证书验签，不签约/扣款；显示安全代码、耗时、诊断编号及配置有效性。未知结果或权限不足不会记成功，配置变化使结果失效，校验期间设置变化不覆盖新配置。
+- 正式站尚无自动续费配置、场景码或协议记录，不能将接口测试、普通收款成功等同商家扣款资格或真实周期扣款通过。真实签约、首次扣款、取消后的网关状态及财务入账由本人确认；发布保持默认关闭，不申请个人手机号权限。
+- 本段为实现与只读补证记录；最终全量/Docker/Chrome、固定CI、Release九资产及正式升级结果按既有验收记录分别回填，未完成不得标为通过。
+
+- 接续停线状态：SQLite新增定向20通过、最终前端构建通过；PostgreSQL环境两次未建立，按约定停止。全量主动中断仅401通过/1跳过，不算完整通过；新增Docker/Chrome未验，PR #3未合并，候选未提交/发布/部署。详细日志及接续在既有私有HANDOFF与Obsidian。
+
+
+### 新授权接续验收（2026-12-18）
+- 已核实隔离PostgreSQL未设置POSTGRES_USER，实际postgres角色；使用cw_payment_test专库和随机schema，无业务绕过。Docker内新增定向20通过，CI对应四模块40通过。
+- 当前候选全量1566通过、9项既有跳过（620.36秒）；151独立模块全部通过。Web构建、326共享类型、法规指纹、版本与安装检查通过。
+- Chrome本地合成验收：定义8显示实际引用实例5/4/2及中文状态；协议查询对非预期10000响应拒绝通过，展示安全代码、耗时及诊断。无真实签约扣款或凭证入账。
+- Docker首轮恢复/克隆守卫/五worker维护3项通过；故障注入因前项合成API遗留连接触发数据库独占保护，已修正测试夹具先停止前项API；整组复验4项全部通过（252.51秒），保护逻辑未放宽。文档更新后法规/发布专项19项通过。
+- 接续此前环境停线，历史中断不作通过。用户已授权验证后合入PR #3及交03升级；仍须新head CI、自动版本CI/双镜像及九资产全部通过，当前未合并/发布/升级。

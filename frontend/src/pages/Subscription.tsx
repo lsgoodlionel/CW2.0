@@ -4,11 +4,15 @@ import {useSearchParams} from 'react-router-dom'
 import {http} from '../api'
 import {paymentStates,fulfillmentStates} from './PlatformPayments'
 import BillingAftercare from './BillingAftercare'
+import AgreementConsent from '../components/AgreementConsent'
+import SubscriptionRenewal from './SubscriptionRenewal'
+import SubscriptionOrderDetail from './SubscriptionOrderDetail'
 
 export default function Subscription(){
  const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
+ const [agreements,setAgreements]=useState<Record<string,string>>({})
  const [archived,setArchived]=useState(false),[parent,setParent]=useState<string>()
- const retry=useRef(crypto.randomUUID()),[params]=useSearchParams()
+ const retry=useRef(crypto.randomUUID()),[params,setParams]=useSearchParams()
  async function load(){const r=await http.get('/billing',{params:{include_archived:archived}});setData(r.data);return r.data}
  useEffect(()=>{void load()},[archived])
  useEffect(()=>{if(!selected){const waiting=data?.orders.find((o:any)=>o.awaiting_payment_time);if(waiting)setSelected(waiting)}},[data,selected])
@@ -22,9 +26,10 @@ export default function Subscription(){
    return()=>{active=false;clearInterval(timer)}
  },[selected?.order_no,selected?.state,selected?.checkout_expired,selected?.awaiting_payment_time])
  async function pay(order:any){setBusy(true);try{const r=await http.post('/billing/orders/'+order.order_no+'/checkout');setSelected(order);setCheckout(r.data)}finally{setBusy(false)}}
- async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token,replacement_for:parent});setParent(undefined);await load();await pay(r.data)}finally{setBusy(false)}}
+ async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token,replacement_for:parent,agreements});setParent(undefined);await load();await pay(r.data)}finally{setBusy(false)}}
  async function restart(o:any){setParent(o.order_no);setPlan(o.plan_code);setProvider(o.provider);retry.current=crypto.randomUUID();const r=await http.post('/billing/quote',{plan_code:o.plan_code});setQuote(r.data);setReplace(false);message.info('已带入当前报价，请核对后创建新订单')}
  function archive(o:any){Modal.confirm({title:o.tenant_hidden?'恢复订单显示？':'隐藏过期订单？',content:'保留到账核对和审计记录；隐藏不会关闭第三方交易，延迟到账仍正常处理。',onOk:async()=>{await http.post('/billing/orders/'+o.order_no+'/archive',{hidden:!o.tenant_hidden});await load()}})}
+ if(params.get('order_detail'))return <SubscriptionOrderDetail number={params.get('order_detail')!} onBack={()=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete('order_detail');return next})}/>
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="当前租户的套餐与支付" description="仅本租户管理员可操作。价格、配额和周期由服务端核定，支付完成后由验签回调或主动查单确认；收银台返回页面、付款截图不能作为已到账依据。"/>
   <Card title="当前订阅" extra={<Button onClick={()=>void load()}>刷新</Button>}><Descriptions column={2}>
@@ -42,14 +47,16 @@ export default function Subscription(){
     {!data?.channels.length && <Alert type="warning" message="尚无已启用且验证通过的支付通道，请联系平台管理员配置支付管理。"/>}
     {quote && <><Descriptions column={1}><Descriptions.Item label="本次应付"><Typography.Text strong>¥{(quote.amount_fen/100).toFixed(2)}（人民币）</Typography.Text></Descriptions.Item><Descriptions.Item label="服务期规则">{quote.policy}</Descriptions.Item></Descriptions>
      {quote.requires_replace_confirmation && <Alert type="warning" showIcon message="本次会替换现有套餐或人工不限期订阅" description={<Checkbox checked={replace} onChange={e=>setReplace(e.target.checked)}>我已核对旧有效期，确认本次从实际付款日起按新周期计费，不折算旧剩余时长，不自动退款。</Checkbox>}/>}</>}
-    <Button type="primary" loading={busy} disabled={!quote || !provider || quote.requires_replace_confirmation && !replace} onClick={()=>void create()}>创建订单并打开收银台</Button>
+    <AgreementConsent value={agreements} onChange={setAgreements}/>
+    <Button type="primary" loading={busy} disabled={Object.keys(agreements).length!==2 || !quote || !provider || quote.requires_replace_confirmation && !replace} onClick={()=>void create()}>创建订单并打开收银台</Button>
    </Space>
   </Card>
+  <SubscriptionRenewal current={data?.current}/>
   {selected?.state==='paid' && <Alert type={selected.fulfillment==='applied'?'success':'warning'} showIcon message={fulfillmentStates[selected.fulfillment]} description={<Space><span>{selected.issue || '付款已验签核对，套餐已按订单快照处理。'}</span>{selected.fulfillment==='applied' && <Button onClick={()=>window.location.assign('/')}>重新载入系统权益</Button>}</Space>}/>}
   <Card title="本租户支付订单" extra={<Space>显示隐藏订单<Switch checked={archived} onChange={setArchived}/></Space>}><Table<any> rowKey="order_no" size="small" dataSource={data?.orders || []} pagination={{pageSize:10}} scroll={{x:800}} columns={[
-    {title:'订单号',dataIndex:'order_no'},{title:'套餐',render:(_,o)=>o.plan_snapshot.name},{title:'应付金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
+    {title:'订单号',render:(_,o)=><Button type="link" onClick={()=>setParams(previous=>{const next=new URLSearchParams(previous);next.set('order_detail',o.order_no);return next})}>{o.order_no}</Button>},{title:'套餐',render:(_,o)=>o.plan_snapshot.name},{title:'应付金额（元）',dataIndex:'amount_fen',render:v=>(v/100).toFixed(2)},
     {title:'支付状态',dataIndex:'state',render:(v,o)=>o.checkout_expired?'收银台已过期，到账待核':paymentStates[v]||v},{title:'套餐处理',dataIndex:'fulfillment',render:v=><Tag color={v==='needs_review'?'orange':v==='applied'?'green':'default'}>{fulfillmentStates[v]||v}</Tag>},
-    {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}{(o.checkout_expired || o.state==='closed') && o.state!=='paid' && <><Button size="small" onClick={()=>void restart(o)}>重新发起</Button><Button size="small" onClick={()=>archive(o)}>{o.tenant_hidden?'恢复显示':'删除／隐藏'}</Button></>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
+    {title:'说明',dataIndex:'issue'},{title:'操作',render:(_,o)=><Space>{o.state==='pending' && !o.checkout_expired && !o.plan_snapshot.automatic_renewal && <Button size="small" loading={busy} onClick={()=>void pay(o)}>继续付款</Button>}{(o.checkout_expired || o.state==='closed') && o.state!=='paid' && <><Button size="small" onClick={()=>void restart(o)}>重新发起</Button><Button size="small" onClick={()=>archive(o)}>{o.tenant_hidden?'恢复显示':'删除／隐藏'}</Button></>}<Button size="small" onClick={async()=>{const r=await http.post('/billing/orders/'+o.order_no+'/refresh',{}, {timeout:15000});setSelected(r.data);await load();message.info('已按官方网关结果核对')}}>核对到账</Button></Space>}
   ]}/></Card>
   <BillingAftercare orders={data?.orders||[]} onChanged={load}/>
   <Modal title="套餐支付收银台" open={!!checkout} onCancel={()=>setCheckout(null)} footer={null}>

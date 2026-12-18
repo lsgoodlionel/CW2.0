@@ -14,7 +14,7 @@ from pathlib import Path
 def pin(path: Path, backend: str, frontend: str) -> None:
     for service, image in (("backend", backend), ("frontend", frontend)):
         if not re.fullmatch(
-            rf"ghcr\.io/lsgoodlionel/cw2-{service}:(?:sha-[0-9a-f]{{7}}|v[0-9]+\.[0-9]+\.[0-9]+)",
+            rf"ghcr\.io/lsgoodlionel/cw2-{service}(?::(?:sha-[0-9a-f]{{7}}|v[0-9]+\.[0-9]+\.[0-9]+)|@sha256:[0-9a-f]{{64}})",
             image,
         ):
             raise ValueError("镜像必须使用本仓库不可变的提交或发布标签")

@@ -1,3 +1,4 @@
+import AgreementConsent from '../components/AgreementConsent'
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Checkbox,Descriptions,Form,Input,Space,message} from 'antd'
 import {useLocation,useNavigate,useSearchParams} from 'react-router-dom'
@@ -35,15 +36,17 @@ export function EmailAccount(){
 }
 
 export function EmailRegistration({onSuccess,onBackToLogin}:{onSuccess:(user:AuthUser)=>void;onBackToLogin?:()=>void}){
+ const [agreements,setAgreements]=useState<Record<string,string>>({})
  const [params,setParams]=useSearchParams(),[pending,setPending]=useState<string|undefined>(params.get('challenge')||undefined),[recipient,setRecipient]=useState('已申请的邮箱'),[busy,setBusy]=useState(false),[form]=Form.useForm()
  return <div style={{maxWidth:520,margin:'8vh auto'}}><Card title="邮箱验证注册企业账套"><Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" message="先验证邮箱，再开通账套；已有邮箱账号使用当前密码，不重复创建身份。平台运营账号须另用独立企业邮箱。"/>
   <Form form={form} layout="vertical" onFinish={async values=>{setBusy(true);try{
-   if(!pending){const r=await http.post('/auth/email/request',{purpose:'register',email:values.email,tenant_name:values.tenant_name,display_name:values.display_name||''});setPending(r.data.challenge_id);setRecipient(r.data.recipient);setParams({challenge:r.data.challenge_id});message.success(r.data.message)}
+   if(!pending){const r=await http.post('/auth/email/request',{purpose:'register',email:values.email,tenant_name:values.tenant_name,display_name:values.display_name||'',agreements});setPending(r.data.challenge_id);setRecipient(r.data.recipient);setParams({challenge:r.data.challenge_id});message.success(r.data.message)}
    else{const r=await http.post('/auth/email/complete',{challenge_id:pending,code:values.code,password:values.password,consent:values.consent});acceptLogin(r.data,onSuccess)}
   }finally{setBusy(false)}}}>
    {!pending?<><Form.Item name="email" label="本人邮箱（唯一账号身份）" rules={[{required:true,type:'email'}]}><Input autoComplete="email"/></Form.Item><Form.Item name="tenant_name" label="企业/账套名称" rules={[{required:true,max:200}]}><Input/></Form.Item><Form.Item name="display_name" label="本人显示名"><Input/></Form.Item></>:<><Alert message={'请核对 '+recipient+' 的验证码；也可重新打开验证邮件中的链接查看本次申请。'}/><Form.Item name="code" label="邮箱验证码" rules={[{required:true}]}><Input autoComplete="one-time-code" maxLength={6}/></Form.Item><Form.Item name="password" label="新账号至少8位；已有邮箱账号填写当前密码" rules={[{required:true,min:1,max:200}]}><Input.Password autoComplete="new-password"/></Form.Item><Form.Item name="consent" valuePropName="checked" rules={[ownershipRule]}><Checkbox>确认使用本人邮箱开通本次账套，并接收必要身份与订阅通知</Checkbox></Form.Item></>}
-   <Space><Button type="primary" htmlType="submit" loading={busy}>{pending?'验证并开通账套':'发送验证邮件'}</Button>{pending&&<Button onClick={()=>{setPending(undefined);setParams({});form.resetFields()}}>重新申请</Button>}<Button onClick={onBackToLogin}>返回登录</Button></Space>
+   {!pending&&<AgreementConsent value={agreements} onChange={setAgreements}/>}
+   <Space><Button type="primary" htmlType="submit" disabled={!pending&&Object.keys(agreements).length!==2} loading={busy}>{pending?'验证并开通账套':'发送验证邮件'}</Button>{pending&&<Button onClick={()=>{setPending(undefined);setParams({});form.resetFields()}}>重新申请</Button>}<Button onClick={onBackToLogin}>返回登录</Button></Space>
   </Form>
  </Space></Card></div>
 }

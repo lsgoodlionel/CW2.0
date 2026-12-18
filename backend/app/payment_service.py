@@ -53,13 +53,16 @@ def quote(db,tenant,plan_code):
         current=snapshot(tenant),requires_replace_confirmation=replace,
         policy='同套餐有效期续费顺延；到期/试用从付款日开始。变更套餐或把人工不限期改为付费周期：立即替换，从付款日计新周期，不折算旧剩余时长、不自动退款，须明确确认。')
 
-def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replace,quote_token=None,replacement_for=None):
+def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replace,quote_token=None,replacement_for=None,accepted_agreements=None):
     lock(db)
     tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==tenant.id).with_for_update().execution_options(populate_existing=True))
     existing=db.scalar(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.idempotency_key==idempotency_key))
     if existing:
         if existing.provider!=provider or existing.plan_code!=plan_code or (existing.replaces_order_no or None)!=(replacement_for or None):raise HTTPException(409,'重复请求标识已用于其他支付订单')
         return existing
+    from .renewal_models import RenewalCycle
+    unsettled=db.scalar(select(RenewalCycle.id).join(PaymentOrder,PaymentOrder.order_no==RenewalCycle.order_no).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.state=='pending',RenewalCycle.state.in_(('submitted','unknown'))).limit(1))
+    if unsettled:raise HTTPException(409,'已有自动续费扣款结果待核，请先核对原订单，不要重复手动付款')
     config,_=current_config(db,provider)
     if replacement_for:
         previous=db.get(PaymentOrder,replacement_for)
@@ -74,7 +77,7 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     buyer_identity={'company_name':company.name.strip()[:200] if company else '',
                     'tenant_name':tenant.name[:200], 'source':'下单时本企业资料快照'}
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
-        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
+        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
         tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key,replaces_order_no=replacement_for)
     db.add(order);db.commit();return order
 
@@ -83,6 +86,7 @@ def order_out(order):
             'awaiting_payment_time':bool(order.state in {'pending','paid'} and not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME)}
 
 def checkout(db,order):
+    if order.checkout_data.get('kind')=='automatic':raise HTTPException(409,'该订单为自动续费扣款原单，只能核对到账，不能另开收银台重复付款')
     if order.state!='pending' or order.expires_at<=now():raise HTTPException(409,'订单已处理或收银台已过期，请核对订单状态后创建新订单')
     tenant=db.get(models.Tenant,order.tenant_id)
     if not tenant or not tenant.is_active or tenant.status=='suspended':raise HTTPException(409,'租户已停用，不再发起付款，请联系平台管理员')

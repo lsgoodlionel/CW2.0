@@ -130,6 +130,15 @@ def amendment_withdraw(voucher_id:int,payload:AmendIn,db:Session=Depends(get_db)
     db.commit();return result
 
 
+@router.post('/api/vouchers/{voucher_id}/correction-draft', status_code=201)
+def correction_draft(voucher_id:int,payload:AmendIn,db:Session=Depends(get_db),user=Depends(writer)):
+    from .voucher_corrections import create
+    voucher=tenant_get(db,models.Voucher,voucher_id)
+    if not voucher:raise HTTPException(404,'凭证不存在')
+    result=create(db,voucher,user,payload.reason,payload.confirmed)
+    db.commit();return dict(voucher_id=result.id)
+
+
 @router.get('/api/company/transaction-connections')
 def connections(db:Session=Depends(get_db),_=Depends(admin)):
     return [dict(provider=p,label=label,implemented=p=='alipay',settings=cfg.public(db,cfg.get(db,p)),defaults=cfg.defaults(db,p)[0]) for p,label in cfg.PROVIDERS.items()]

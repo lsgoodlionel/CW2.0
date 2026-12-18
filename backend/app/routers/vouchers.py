@@ -344,6 +344,11 @@ def update_voucher(
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    from ..voucher_corrections import origin_for
+    if voucher.status=='posted' and db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.target_id==voucher.id,models.VoucherLink.relation_type=='correction')):raise HTTPException(409,'原凭证已有关联更正，不能改写历史；请使用关联调整草稿')
+    if origin_for(db,voucher):
+        if voucher.status=='posted':raise HTTPException(409,'已入账更正凭证不能改写，请另建关联调整草稿')
+        if payload.status=='posted':raise HTTPException(409,'更正草稿须提交指定人员重新核对审批，不能直接保存过账')
     from ..transaction_subscription import protect_source_update
     protect_source_update(db,voucher,payload)
     from ..transaction_review import sources
@@ -395,6 +400,8 @@ def submit_voucher(voucher_id: int, db: Session = Depends(get_db),user=Depends(c
         raise HTTPException(status_code=400, detail="该凭证已提交审批")
     from ..voucher_approval import continue_entry
     continue_entry(db,voucher,user,confirmed_posting=False)
+    from ..voucher_corrections import capture
+    capture(db,voucher,user)
     db.commit()
     return get_voucher(voucher_id, db)
 
@@ -410,6 +417,7 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db), request: Requ
             (models.VoucherLink.source_id == voucher_id) & (voucher.status != "draft"))))
     if system_link:
         raise HTTPException(409,"该凭证涉及系统核销，请先核对关联结算；仅可删除尚未过账的结算草稿释放占用")
+    if db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.relation_type=='correction',or_(models.VoucherLink.source_id==voucher_id,models.VoucherLink.target_id==voucher_id))):raise HTTPException(409,'凭证存在更正审计关联，不能删除原单或更正记录')
     # 红冲凭证与原凭证互为抵消,须成对存在;禁止单独删除任一方,避免账簿失衡
     rev = db.scalar(select(models.VoucherLink).where(
         models.VoucherLink.relation_type == "reversal",
@@ -462,6 +470,7 @@ def add_link(
         raise HTTPException(status_code=400, detail="不能关联自身")
     if tenant_get(db, models.Voucher, payload.target_id) is None:
         raise HTTPException(status_code=400, detail="目标凭证不存在")
+    if payload.relation_type=='correction':raise HTTPException(409,'更正关系须通过原凭证的创建更正草稿入口建立')
     # 去重(无向)
     exists = db.scalar(select(models.VoucherLink).where(or_(
         (models.VoucherLink.source_id == voucher_id)
@@ -484,6 +493,7 @@ def delete_link(link_id: int, db: Session = Depends(get_db)):
     link = tenant_get(db, models.VoucherLink, link_id)
     if link is None:
         raise HTTPException(status_code=404, detail="关联不存在")
+    if link.relation_type=='correction':raise HTTPException(409,'更正关系是审计依据，不能单独删除')
     if link.note in ("智能分次核销", "智能收集整笔核销"):
         raise HTTPException(409,"系统核销关联不能单独删除，未过账请删除结算草稿后重新办理")
     db.delete(link)

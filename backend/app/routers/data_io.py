@@ -34,8 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 47
-# 47：凭证入账审批引用重映射；恢复取消未完入账审批，不能追认来源核对为入账同意。
+EXPORT_VERSION = 48
+# 48：平台自动续费授权/周期归档；恢复一律暂停扣款，企业ZIP不得包含平台订阅授权。
 # 46：指定人员交易来源核对及引用重映射。
 # 45：交易凭证删除/重建归档及引用恢复；旧程序不具备删除后显式重建保护。
 # 44：订阅分月草稿引用重映射与复核清除；旧程序不能解释月度收入过账保护。

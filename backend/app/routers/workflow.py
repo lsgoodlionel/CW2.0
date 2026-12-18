@@ -39,12 +39,37 @@ def list_definitions(biz_type: str | None = None, db: Session = Depends(get_db))
         item = schemas.WorkflowDefOut.model_validate(d)
         for s, so in zip(d.steps, item.steps):
             so.approver_name = names.get(s.approver_employee_id, "") if s.approver_employee_id else ""
+        _definition_context(db, d, item)
         out.append(item)
     return out
 
 
+def _definition_context(db, definition, item):
+    from ..workflow_presets import MARKER
+    from ..voucher_approval import PRESET
+    instances = list(db.scalars(select(models.WorkflowInstance).where(
+        models.WorkflowInstance.definition_id == definition.id,
+        models.WorkflowInstance.tenant_id == definition.tenant_id).order_by(models.WorkflowInstance.id)))
+    item.instance_ids = [i.id for i in instances]
+    item.pending_instances = sum(i.status == 'pending' for i in instances)
+    item.source_label = ('按单来源核对记录' if definition.biz_type == 'transaction_review'
+        else '系统预设' if definition.note in (MARKER, PRESET) else '企业自定义/历史流程')
+    # Only identify an exact system copy, including state/steps/roles; preserve every row and audit reference.
+    if item.source_label == '系统预设':
+        def signature(d):
+            return (d.biz_type, d.note, d.is_active, tuple((s.step_no, s.name, s.approver_type,
+                s.approver_employee_id, s.approver_role) for s in d.steps))
+        for prior in db.scalars(select(models.WorkflowDefinition).where(
+                models.WorkflowDefinition.id < definition.id,
+                models.WorkflowDefinition.biz_type == definition.biz_type).order_by(models.WorkflowDefinition.id)):
+            if signature(prior) == signature(definition):
+                item.redundant_system_of = prior.id
+                break
+
+
 @router.post("/definitions", response_model=schemas.WorkflowDefOut, status_code=201)
 def create_definition(payload: schemas.WorkflowDefIn, db: Session = Depends(get_db)):
+    if payload.biz_type == 'transaction_review': raise HTTPException(409, '来源核对按凭证生成，请从交易核对页申请')
     d = models.WorkflowDefinition(name=payload.name, biz_type=payload.biz_type,
                                   note=payload.note, is_active=payload.is_active)
     for i, s in enumerate(payload.steps, start=1):
@@ -61,6 +86,7 @@ def update_definition(def_id: int, payload: schemas.WorkflowDefIn, db: Session =
     d = tenant_get(db, models.WorkflowDefinition, def_id)
     if d is None:
         raise HTTPException(status_code=404, detail="流程不存在")
+    if payload.biz_type=='transaction_review':raise HTTPException(409,'不能把共享模板改为按单来源核对记录')
     if d.biz_type=='transaction_review':raise HTTPException(409,'来源核对流程按凭证生成并保留轨迹，请在审批中心处理，不编辑为入账审批模板')
     if d.biz_type in {'voucher','voucher_large'} and db.scalar(select(models.WorkflowInstance.id).where(models.WorkflowInstance.definition_id==d.id,models.WorkflowInstance.status=='pending').limit(1)):
         raise HTTPException(409,'凭证流程存在进行中审批，请先结束/撤销，或新建流程版本，不修改在途审核依据')
@@ -93,6 +119,7 @@ def list_one(def_id: int, db: Session) -> schemas.WorkflowDefOut:
     item = schemas.WorkflowDefOut.model_validate(d)
     for s, so in zip(d.steps, item.steps):
         so.approver_name = names.get(s.approver_employee_id, "") if s.approver_employee_id else ""
+    _definition_context(db, d, item)
     return item
 
 
@@ -104,6 +131,14 @@ def _instance_out(db: Session, inst: models.WorkflowInstance) -> schemas.Instanc
     for t, to in zip(inst.tasks, item.tasks):
         to.approver_name = names.get(t.approver_employee_id, "") if t.approver_employee_id else ""
     item.steps = _build_step_chain(db, inst, names)
+    if inst.biz_type=='voucher' and inst.biz_id:
+        from ..voucher_corrections import RELATION,stamp
+        item.correction_origin_id=db.scalar(select(models.VoucherLink.target_id).where(
+            models.VoucherLink.source_id==inst.biz_id,models.VoucherLink.relation_type==RELATION))
+        if item.correction_origin_id and inst.status=='pending':
+            voucher=tenant_get(db,models.Voucher,inst.biz_id)
+            try:item.correction_fingerprint=stamp(db,voucher)
+            except HTTPException as exc:item.correction_review_issue=str(exc.detail)
     return item
 
 
@@ -173,9 +208,16 @@ def submit_instance(payload: schemas.InstanceSubmit, db: Session = Depends(get_d
 def list_instances(
     biz_type: str | None = None, status: str | None = None,
     biz_id: int | None = None, db: Session = Depends(get_db),
+    definition_id: int | None = None,
 ):
     stmt = (select(models.WorkflowInstance).order_by(models.WorkflowInstance.id.desc())
             .options(selectinload(models.WorkflowInstance.tasks)))
+    if definition_id is not None:
+        definition = tenant_get(db, models.WorkflowDefinition, definition_id)
+        if definition is None:
+            raise HTTPException(404, "流程定义不存在")
+        stmt = stmt.where(models.WorkflowInstance.definition_id == definition.id,
+                          models.WorkflowInstance.tenant_id == definition.tenant_id)
     if biz_type:
         stmt = stmt.where(models.WorkflowInstance.biz_type == biz_type)
     if status:
@@ -215,7 +257,7 @@ def my_tasks(employee_id: int = Query(...), pending: bool = True, db: Session = 
 
 @router.post("/tasks/{task_id}/approve", response_model=schemas.InstanceOut)
 def approve_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db),user=Depends(current_user)):
-    return _act(task_id, True, payload.comment, db,user)
+    return _act(task_id, True, payload.comment, db,user,payload.confirmed_correction,payload.correction_fingerprint)
 
 
 @router.post("/tasks/{task_id}/reject", response_model=schemas.InstanceOut)
@@ -223,7 +265,7 @@ def reject_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends
     return _act(task_id, False, payload.comment, db,user)
 
 
-def _act(task_id: int, approve: bool, comment: str, db: Session,user=None) -> schemas.InstanceOut:
+def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confirmed_correction=False,correction_fingerprint="") -> schemas.InstanceOut:
     task = tenant_get(db, models.WorkflowTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="待办不存在")
@@ -248,6 +290,13 @@ def _act(task_id: int, approve: bool, comment: str, db: Session,user=None) -> sc
         step=db.scalar(select(models.WorkflowStep).where(models.WorkflowStep.definition_id==inst.definition_id,models.WorkflowStep.step_no==task.step_no))
         if step and step.approver_type=='finance' and employee.id not in {p['id'] for p in candidates(db)}:raise HTTPException(403,'当前人员已不具备有效财务审核任职')
         if step and step.approver_type=='voucher_authority' and not ({employee.role_type}|{p.role_type for p in employee.positions}) & {'management','shareholder'}:raise HTTPException(403,'当前人员已不具备管理层/股东授权任职')
+    if approve and inst and inst.biz_type=='voucher' and inst.biz_id:
+        from ..voucher_corrections import origin_for,stamp,guard
+        v=tenant_get(db,models.Voucher,inst.biz_id)
+        if v and origin_for(db,v):
+            if not confirmed_correction or len(comment.strip())<8:raise HTTPException(422,'更正审核须明确确认已核原单、差额及归期，并填写至少8字审核依据')
+            if not correction_fingerprint or correction_fingerprint!=stamp(db,v):raise HTTPException(409,'更正核对依据已变化，请刷新并重新核对')
+            guard(db,v)
     workflow_svc.act(db, task, approve, comment)
     inst = tenant_get(db, models.WorkflowInstance, task.instance_id)
     if inst is not None and inst.status == "approved":

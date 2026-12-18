@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.10-billing-evidence-1",
+  "version": "2026.12.18-subscription-privacy-1",
   "documents": [
     {
       "id": "accounting_software",
@@ -1574,7 +1574,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 1418,
+          "line": 1362,
           "kind": "history"
         },
         {
@@ -5604,7 +5604,7 @@
       "locations": [
         {
           "path": "README.md",
-          "line": 1064,
+          "line": 1008,
           "kind": "history"
         },
         {
@@ -6841,6 +6841,84 @@
         "http_status": 200,
         "result": "已留存",
         "seconds": 0.31
+      }
+    },
+    {
+      "id": "platform_price_2025",
+      "url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/jjjzs/art/2025/art_eef66659c9624c5091bd3acd050b1710.html",
+      "title": "互联网平台价格行为规则",
+      "level": "部委",
+      "authority": "国家发展改革委、市场监管总局、国家网信办",
+      "standards": [
+        "common"
+      ],
+      "category": "平台运营与数据保护",
+      "jurisdiction": "全国；按业务主体及适用范围核验",
+      "industry": "通用",
+      "status": "现行条文及本业务适用范围已整理，须运营责任人核验",
+      "verified_on": "2026-12-18",
+      "effective_from": "2026-04-10",
+      "effective_until": "",
+      "locations": [],
+      "source_nature": "法律/部门规范",
+      "verification": "核对官方全文及对应规则；不构成法律专业签收",
+      "archive": {
+        "pdf_url": "/regulations/library/platform_price_2025.pdf",
+        "sha256": "28a165e0f0cc4ca847055b7dbd668c7c1df19123ee46b50361f8aa2474e42315",
+        "pages": 4,
+        "kind": "官网页面文字排印",
+        "description": "官方页面有界获取；排印留存包含页面正文及导航信息，非官方原生PDF。"
+      },
+      "retrieval": {
+        "checked_on": "2026-12-18",
+        "url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/jjjzs/art/2025/art_eef66659c9624c5091bd3acd050b1710.html",
+        "http_status": 200,
+        "result": "已留存"
+      },
+      "source_review": {
+        "state": "verified_mapping",
+        "checked_on": "2026-12-18",
+        "clause": "第二十条、第二十七条",
+        "conclusion": "每次扣款前提示时间、金额、取消方式；基于已确认固定套餐扣款，未知结果只查单，同周期唯一订单。自建网站参照适用。"
+      }
+    },
+    {
+      "id": "personal_information_law",
+      "url": "https://www.cac.gov.cn/2021-08/20/c_1631050028355286.htm",
+      "title": "中华人民共和国个人信息保护法",
+      "level": "国家",
+      "authority": "全国人大常委会",
+      "standards": [
+        "common"
+      ],
+      "category": "平台运营与数据保护",
+      "jurisdiction": "全国；按业务主体及适用范围核验",
+      "industry": "通用",
+      "status": "现行条文及本业务适用范围已整理，须运营责任人核验",
+      "verified_on": "2026-12-18",
+      "effective_from": "2021-11-01",
+      "effective_until": "",
+      "locations": [],
+      "source_nature": "法律/部门规范",
+      "verification": "核对官方全文及对应规则；不构成法律专业签收",
+      "archive": {
+        "pdf_url": "/regulations/library/personal_information_law.pdf",
+        "sha256": "03e0744bfaa0c42cc836b2ab12b716736d3635903d3c982c6c2a9a5fc8edd1be",
+        "pages": 7,
+        "kind": "官网页面文字排印",
+        "description": "官方页面有界获取；排印留存包含页面正文及导航信息，非官方原生PDF。"
+      },
+      "retrieval": {
+        "checked_on": "2026-12-18",
+        "url": "https://www.cac.gov.cn/2021-08/20/c_1631050028355286.htm",
+        "http_status": 200,
+        "result": "已留存"
+      },
+      "source_review": {
+        "state": "verified_mapping",
+        "checked_on": "2026-12-18",
+        "clause": "第十三至十七条、第二十一条、第四十四至五十条",
+        "conclusion": "告知目的、处理范围、联系和权利，逐版本自主确认、可选授权可撤回；平台作为企业数据受托处理方按约定处理，不能用一般勾选替代依法所需单独同意。"
       }
     }
   ],
@@ -9074,11 +9152,12 @@
         "transaction_customer.py",
         "workflow_presets.py",
         "init_db.py",
-        "tenant_provision.py"
+        "tenant_provision.py",
+        "voucher_corrections.py"
       ],
       "clause": "第十二条、第五十至五十一条、第六十至六十一条",
-      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。 未入账撤回修改留存旧审批及修改原因，重新核对；已登记账簿原记录按红字/更正办理。客户字段以本企业唯一客户匹配，缺失经指定人明确确认；这是资料质量与权限控制，不是法规指定的名称算法。 默认账套启动和新租户开通调用同一预设目录，仅补完全缺失的审批业务类型；费用报销预设采用部门负责人及财务审核岗位，已有及停用自定义流程不改写。",
-      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。 系统审批预设仅为工程控制，不是法定固定八类流程，既有停用/自定义保留。 初始化入口统一和缺项存在性判断属于软件一致性控制，不是条文明定的固定审批步骤；旧版流程保留不等于已认定其具体企业适用性。",
+      "method": "原件和记账凭证应审核，登记账簿应依据审核无误的凭证。系统分别留存来源核对与入账授权；同一预设财务审核人需明确同意入账且原件/分录指纹仍有效才复用核对，不重复处理相同事项；大额管理授权和企业自定义步骤不跳过。显式出纳任职不能兼本流程稽核。 未入账撤回修改留存旧审批及修改原因，重新核对；已登记账簿原记录按红字/更正办理。客户字段以本企业唯一客户匹配，缺失经指定人明确确认；这是资料质量与权限控制，不是法规指定的名称算法。 默认账套启动和新租户开通调用同一预设目录，仅补完全缺失的审批业务类型；费用报销预设采用部门负责人及财务审核岗位，已有及停用自定义流程不改写。 已入账更正通过原单关联的差额草稿重新指派审核，核对指纹、原单附件和所属期间并明确同意；不复制原流水资金，红字冲销独立办理。流程列表仅分组展示按单历史和完全相同的系统规则副本，保留全部记录与自定义启停。",
+      "boundary": "不把同人审核复用或金额阈值说成法规强制算法。阈值、审核链和同意范围属于企业控制及产品设计；不追认历史只核对不入账的操作。不根据付款动作推定出纳岗位；行业及企业要求独立人员时应配置自定义流程，不由系统替代专业签收。 系统审批预设仅为工程控制，不是法定固定八类流程，既有停用/自定义保留。 初始化入口统一和缺项存在性判断属于软件一致性控制，不是条文明定的固定审批步骤；旧版流程保留不等于已认定其具体企业适用性。 更正草稿不等于已完成会计差错专业处理；所属期间、重大性及采用调整或冲红由财务核实，不能改写已入账原单或据旧余额继续自动退款/分月。",
       "kind": "法规原则与工程守卫对应",
       "page": 7,
       "article_anchor": {
@@ -9101,6 +9180,46 @@
           "init_db.py",
           "tenant_provision.py"
         ]
+      }
+    },
+    {
+      "source_url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/jjjzs/art/2025/art_eef66659c9624c5091bd3acd050b1710.html",
+      "title": "互联网平台价格行为规则与平台规则",
+      "paths": [
+        "subscription_renewal.py",
+        "payment_router.py",
+        "email_router.py"
+      ],
+      "clause": "第二十条、第二十七条",
+      "method": "每次扣款前提示时间、金额、取消方式；基于已确认固定套餐扣款，未知结果只查单，同周期唯一订单。自建网站参照适用。",
+      "boundary": "默认提前至少5天提醒为平台服务策略，不声称现行法规规定固定五天；邮件发送记录不是收件人实际阅读证明。版本摘要、原单查单、加锁与停扣为工程实现，须结合支付合约及实际业务核验。",
+      "kind": "法规原则与工程守卫对应",
+      "reviewed_on": "2026-12-18",
+      "page": 4,
+      "article_anchor": {
+        "label": "第二十条",
+        "page": 4,
+        "snippet": "第二十条  平台经营者、平台内经营者销售商品或者提供服务时，应当严格依照法律法规和合同约定向消费者收取相关费用。平台经营者、平台内经营者提供以下商品或者服务，应当以显著方式向消费者展示相关选项，并提供便捷的取消途径：（一）提供免密支付服务；（二）搭售保险、交通服务、其他合作平台服务、退票服务、延误补偿等额外服务或者商品；（三）设置自动续期、自动扣款。平台经营者、平台内经营者采取自动续期"
+      }
+    },
+    {
+      "source_url": "https://www.cac.gov.cn/2021-08/20/c_1631050028355286.htm",
+      "title": "中华人民共和国个人信息保护法与平台规则",
+      "paths": [
+        "platform_agreements.py",
+        "payment_router.py",
+        "email_router.py"
+      ],
+      "clause": "第十三至十七条、第二十一条、第四十四至五十条",
+      "method": "告知目的、处理范围、联系和权利，逐版本自主确认、可选授权可撤回；平台作为企业数据受托处理方按约定处理，不能用一般勾选替代依法所需单独同意。",
+      "boundary": "默认提前至少5天提醒为平台服务策略，不声称现行法规规定固定五天；邮件发送记录不是收件人实际阅读证明。版本摘要、原单查单、加锁与停扣为工程实现，须结合支付合约及实际业务核验。",
+      "kind": "法规原则与工程守卫对应",
+      "reviewed_on": "2026-12-18",
+      "page": 2,
+      "article_anchor": {
+        "label": "第十七条",
+        "page": 2,
+        "snippet": "第十七条 个人信息处理者在处理个人信息前，应当以显著方式、清晰易懂的语言真实、准确、完整地向个人告知下列事项：（一）个人信息处理者的名称或者姓名和联系方式；（二）个人信息的处理目的、处理方式，处理的个人信息种类、保存期限；（三）个人行使本法规定权利的方式和程序；（四）法律、行政法规规定应当告知的其他事项。前款规定事项发生变更的，应当将变更部分告知个人。个人信息处理者通过制定个人信息处"
       }
     }
   ],
@@ -9733,7 +9852,7 @@
     },
     {
       "path": "backend/app/billing_notifications.py",
-      "sha256": "09d75d67503cedd8fbb41cff3728ded426302f845707fc079e48d053f4bf7d1f",
+      "sha256": "f5f5d88412f94bd7b9b1062133ffd2c14f9c8f7f2b7558dd87f000bd6f22bf08",
       "symbols": [
         {
           "name": "admins",
@@ -9777,7 +9896,7 @@
         },
         {
           "name": "start",
-          "line": 181
+          "line": 183
         }
       ],
       "usage_indices": [],
@@ -10409,6 +10528,125 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/email_router.py",
+      "sha256": "c8cf011895f6804a6fa1c48b6ea601dbb8e71b88ff051da39f0d49aaa6d648e7",
+      "symbols": [
+        {
+          "name": "Strict",
+          "line": 15
+        },
+        {
+          "name": "RequestIn",
+          "line": 16
+        },
+        {
+          "name": "CompleteIn",
+          "line": 22
+        },
+        {
+          "name": "BindIn",
+          "line": 28
+        },
+        {
+          "name": "InviteIn",
+          "line": 31
+        },
+        {
+          "name": "EmailIn",
+          "line": 36
+        },
+        {
+          "name": "authenticated",
+          "line": 38
+        },
+        {
+          "name": "tenant_admin",
+          "line": 41
+        },
+        {
+          "name": "ip",
+          "line": 44
+        },
+        {
+          "name": "request_verification",
+          "line": 47
+        },
+        {
+          "name": "challenge_state",
+          "line": 60
+        },
+        {
+          "name": "complete",
+          "line": 68
+        },
+        {
+          "name": "profile",
+          "line": 86
+        },
+        {
+          "name": "request_bind",
+          "line": 91
+        },
+        {
+          "name": "complete_bind",
+          "line": 95
+        },
+        {
+          "name": "company_notifications",
+          "line": 102
+        },
+        {
+          "name": "set_contact",
+          "line": 112
+        },
+        {
+          "name": "confirm_contact",
+          "line": 119
+        },
+        {
+          "name": "invite_member",
+          "line": 125
+        },
+        {
+          "name": "invite_owner",
+          "line": 131
+        },
+        {
+          "name": "operator_invite",
+          "line": 135
+        },
+        {
+          "name": "notification_settings",
+          "line": 142
+        },
+        {
+          "name": "save_notifications",
+          "line": 145
+        },
+        {
+          "name": "test_notifications",
+          "line": 154
+        },
+        {
+          "name": "test_message",
+          "line": 160
+        },
+        {
+          "name": "outbox",
+          "line": 168
+        },
+        {
+          "name": "retry",
+          "line": 173
+        }
+      ],
+      "usage_indices": [
+        125,
+        126
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/enterprise_reports.py",
       "sha256": "5bbbe1d7ca0e573aaea86d78c6c3511f5b1aa46fb95e27bd7292efd2f664e794",
       "symbols": [
@@ -10716,71 +10954,71 @@
     },
     {
       "path": "backend/app/init_db.py",
-      "sha256": "4ebac49f1c2fba6d93cbecb09f16cd4bdbc7fe6240d265475182649204ea91d4",
+      "sha256": "13da4b6a9f1d4e20611d3f0c4251a472c6f7c8bedbde86691701ce0376444b10",
       "symbols": [
         {
           "name": "init_db",
-          "line": 24
+          "line": 25
         },
         {
           "name": "_seed_tenant",
-          "line": 58
+          "line": 59
         },
         {
           "name": "_seed_membership",
-          "line": 80
+          "line": 81
         },
         {
           "name": "_migrate",
-          "line": 211
+          "line": 212
         },
         {
           "name": "_migrate_tenant_id",
-          "line": 231
+          "line": 232
         },
         {
           "name": "_migrate_unique_constraints",
-          "line": 251
+          "line": 252
         },
         {
           "name": "_relax_attachment_voucher",
-          "line": 289
+          "line": 290
         },
         {
           "name": "_seed_accounts",
-          "line": 303
+          "line": 304
         },
         {
           "name": "_seed_company",
-          "line": 321
+          "line": 322
         },
         {
           "name": "_seed_super_admin",
-          "line": 327
+          "line": 328
         },
         {
           "name": "_seed_roles",
-          "line": 351
+          "line": 352
         },
         {
           "name": "_seed_subaccounts",
-          "line": 383
+          "line": 384
         },
         {
           "name": "_backfill_approval_perms",
-          "line": 410
+          "line": 411
         },
         {
           "name": "_seed_workflow",
-          "line": 436
+          "line": 437
         },
         {
           "name": "_backfill_employee_positions",
-          "line": 443
+          "line": 444
         },
         {
           "name": "_backfill_entry_sub_account_id",
-          "line": 463
+          "line": 464
         }
       ],
       "usage_indices": [
@@ -11430,7 +11668,7 @@
     },
     {
       "path": "backend/app/intake_guard.py",
-      "sha256": "5220249c5f26b391ec5f7c11a133345a83b18096495a20f2f10e29a8600bdac5",
+      "sha256": "188be627473dcc49068643c044f66c72fe0683f16272ba61a7b8d4c0f09a80c7",
       "symbols": [
         {
           "name": "IntakePostingReview",
@@ -12719,6 +12957,109 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/payment_router.py",
+      "sha256": "61e001e7402839b0263e69993286dbf34ba427cb27a668b9911d4b03346609da",
+      "symbols": [
+        {
+          "name": "bounded_body",
+          "line": 26
+        },
+        {
+          "name": "tenant_admin",
+          "line": 34
+        },
+        {
+          "name": "order_for",
+          "line": 46
+        },
+        {
+          "name": "settings_list",
+          "line": 52
+        },
+        {
+          "name": "settings_save",
+          "line": 56
+        },
+        {
+          "name": "material_upload",
+          "line": 75
+        },
+        {
+          "name": "connection_test",
+          "line": 88
+        },
+        {
+          "name": "platform_orders",
+          "line": 106
+        },
+        {
+          "name": "platform_refresh",
+          "line": 110
+        },
+        {
+          "name": "platform_order_detail",
+          "line": 117
+        },
+        {
+          "name": "ManualResolution",
+          "line": 128
+        },
+        {
+          "name": "manual_resolution",
+          "line": 134
+        },
+        {
+          "name": "billing",
+          "line": 151
+        },
+        {
+          "name": "QuoteIn",
+          "line": 161
+        },
+        {
+          "name": "OrderIn",
+          "line": 164
+        },
+        {
+          "name": "price_quote",
+          "line": 173
+        },
+        {
+          "name": "order_create",
+          "line": 177
+        },
+        {
+          "name": "order_read",
+          "line": 185
+        },
+        {
+          "name": "ArchiveIn",
+          "line": 195
+        },
+        {
+          "name": "archive_order",
+          "line": 200
+        },
+        {
+          "name": "order_checkout",
+          "line": 207
+        },
+        {
+          "name": "order_refresh",
+          "line": 212
+        },
+        {
+          "name": "notify",
+          "line": 217
+        }
+      ],
+      "usage_indices": [
+        125,
+        126
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/personal_income_tax.py",
       "sha256": "3aa1c99d8e2e7c96afa2faac99a3785183b6b344166d85efe2accc430f8f49e3",
       "symbols": [
@@ -12799,6 +13140,52 @@
         51,
         52,
         53
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/platform_agreements.py",
+      "sha256": "d02dcc55df13a480533b8072f6160103ad58d4ef5b97a17693ee4cc0d661599d",
+      "symbols": [
+        {
+          "name": "stamp",
+          "line": 44
+        },
+        {
+          "name": "digest",
+          "line": 45
+        },
+        {
+          "name": "row_for",
+          "line": 48
+        },
+        {
+          "name": "public",
+          "line": 49
+        },
+        {
+          "name": "require_acceptance",
+          "line": 57
+        },
+        {
+          "name": "PublishIn",
+          "line": 64
+        },
+        {
+          "name": "agreement_public",
+          "line": 73
+        },
+        {
+          "name": "agreement_admin",
+          "line": 76
+        },
+        {
+          "name": "save",
+          "line": 80
+        }
+      ],
+      "usage_indices": [
+        126
       ],
       "status": "有整理映射，仍须核适用性"
     },
@@ -14010,6 +14397,128 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/subscription_renewal.py",
+      "sha256": "1d445daa68aec57e6e3b5432cbac23ec331364b04f4d917585d4476bcad36b82",
+      "symbols": [
+        {
+          "name": "serial",
+          "line": 28
+        },
+        {
+          "name": "options",
+          "line": 41
+        },
+        {
+          "name": "out",
+          "line": 45
+        },
+        {
+          "name": "owned",
+          "line": 48
+        },
+        {
+          "name": "config_for",
+          "line": 53
+        },
+        {
+          "name": "call",
+          "line": 61
+        },
+        {
+          "name": "agreement_biz",
+          "line": 65
+        },
+        {
+          "name": "inspect_agreement",
+          "line": 69
+        },
+        {
+          "name": "probe_fingerprint",
+          "line": 86
+        },
+        {
+          "name": "ProbeIn",
+          "line": 92
+        },
+        {
+          "name": "test_interface",
+          "line": 97
+        },
+        {
+          "name": "ConfigIn",
+          "line": 128
+        },
+        {
+          "name": "admin_read",
+          "line": 140
+        },
+        {
+          "name": "admin_save",
+          "line": 146
+        },
+        {
+          "name": "read",
+          "line": 159
+        },
+        {
+          "name": "StartIn",
+          "line": 162
+        },
+        {
+          "name": "begin",
+          "line": 170
+        },
+        {
+          "name": "sign_url",
+          "line": 190
+        },
+        {
+          "name": "continue_sign",
+          "line": 198
+        },
+        {
+          "name": "refresh",
+          "line": 205
+        },
+        {
+          "name": "_refresh",
+          "line": 208
+        },
+        {
+          "name": "cancel",
+          "line": 217
+        },
+        {
+          "name": "_cancel",
+          "line": 220
+        },
+        {
+          "name": "process",
+          "line": 232
+        },
+        {
+          "name": "_process",
+          "line": 237
+        },
+        {
+          "name": "finish_cycle",
+          "line": 292
+        },
+        {
+          "name": "tick",
+          "line": 302
+        },
+        {
+          "name": "start",
+          "line": 308
+        }
+      ],
+      "usage_indices": [
+        125
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
       "path": "backend/app/tax_payment_evidence.py",
       "sha256": "59f1bcfa3fe785532b1c1e8428fe316a836d2027221deabd402cce99d8221f67",
       "symbols": [
@@ -14389,7 +14898,7 @@
     },
     {
       "path": "backend/app/transaction_amend.py",
-      "sha256": "4c53416bee5ff4ec8b4b85db967163712ab27b17973ecfebb9f0725a87a33c4b",
+      "sha256": "cb806f3410d22c8f5969b25a86c4f087aa79c68c135d2b3b974e15e7a5560e2b",
       "symbols": [
         {
           "name": "state",
@@ -14397,7 +14906,7 @@
         },
         {
           "name": "withdraw",
-          "line": 20
+          "line": 22
         }
       ],
       "usage_indices": [
@@ -14854,7 +15363,7 @@
     },
     {
       "path": "backend/app/transaction_refunds.py",
-      "sha256": "da3ec21e0f9f911868774ae0be152834737308585b4335aa807f5f14fc5de5f6",
+      "sha256": "704a78f35da82b604402e108356a6e5e94f15e348df2aa5518873d4d65f4d92f",
       "symbols": [
         {
           "name": "original_number",
@@ -14923,7 +15432,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "953feb7b513eaf6fb785998090b695b007ee1ff6166b564c005bd4281b0ce667",
+      "sha256": "a5eb33a7aef598a639befd1570a0ead8baaea87f92275656a060de044ce45339",
       "symbols": [
         {
           "name": "ReviewRequestIn",
@@ -14982,144 +15491,148 @@
           "line": 125
         },
         {
-          "name": "connections",
+          "name": "correction_draft",
           "line": 134
         },
         {
+          "name": "connections",
+          "line": 143
+        },
+        {
           "name": "save_connection",
-          "line": 138
+          "line": 147
         },
         {
           "name": "upload_material",
-          "line": 148
-        },
-        {
-          "name": "RetireLegacyIn",
           "line": 157
         },
         {
+          "name": "RetireLegacyIn",
+          "line": 166
+        },
+        {
           "name": "retire_legacy",
-          "line": 163
-        },
-        {
-          "name": "DayIn",
-          "line": 167
-        },
-        {
-          "name": "test_connection",
           "line": 172
         },
         {
+          "name": "DayIn",
+          "line": 176
+        },
+        {
+          "name": "test_connection",
+          "line": 181
+        },
+        {
           "name": "synchronize",
-          "line": 177
+          "line": 186
         },
         {
           "name": "run_out",
-          "line": 189
+          "line": 198
         },
         {
           "name": "scenarios",
-          "line": 192
+          "line": 201
         },
         {
           "name": "rule_library",
-          "line": 197
+          "line": 206
         },
         {
           "name": "feed",
-          "line": 202
+          "line": 211
         },
         {
           "name": "preview",
-          "line": 229
+          "line": 238
         },
         {
           "name": "GenerateIn",
-          "line": 237
+          "line": 246
         },
         {
           "name": "supplement_platform_evidence",
-          "line": 243
+          "line": 252
         },
         {
           "name": "generate",
-          "line": 258
+          "line": 267
         },
         {
           "name": "RegenerateIn",
-          "line": 262
+          "line": 271
         },
         {
           "name": "regenerate",
-          "line": 270
+          "line": 279
         },
         {
           "name": "TransactionReviewIn",
-          "line": 278
+          "line": 287
         },
         {
           "name": "review",
-          "line": 285
+          "line": 294
         },
         {
           "name": "download",
-          "line": 291
+          "line": 300
         },
         {
           "name": "import_statement",
-          "line": 299
+          "line": 308
         },
         {
           "name": "ConfirmIn",
-          "line": 311
+          "line": 320
         },
         {
           "name": "confirm_source",
-          "line": 317
+          "line": 326
         },
         {
           "name": "notify",
-          "line": 327
+          "line": 336
         },
         {
           "name": "documents_for_transaction",
-          "line": 357
+          "line": 366
         },
         {
           "name": "queue_transaction_documents",
-          "line": 370
+          "line": 379
         },
         {
           "name": "transaction_document_download",
-          "line": 387
-        },
-        {
-          "name": "RedInvoiceRequest",
           "line": 396
         },
         {
+          "name": "RedInvoiceRequest",
+          "line": 405
+        },
+        {
           "name": "request_red",
-          "line": 401
+          "line": 410
         },
         {
           "name": "subscription_plan",
-          "line": 411
+          "line": 420
         },
         {
           "name": "subscription_generate",
-          "line": 419
+          "line": 428
         },
         {
           "name": "subscription_review",
-          "line": 429
-        },
-        {
-          "name": "SubscriptionTaxIn",
           "line": 438
         },
         {
+          "name": "SubscriptionTaxIn",
+          "line": 447
+        },
+        {
           "name": "subscription_tax_confirm",
-          "line": 445
+          "line": 454
         }
       ],
       "usage_indices": [],
@@ -15288,7 +15801,7 @@
     },
     {
       "path": "backend/app/transaction_subscription.py",
-      "sha256": "4f163fca765ef00d96dcf94e1fb99552de3a1be15edd277c08533cb9c816b13e",
+      "sha256": "c2434eb36b1e1511b07735f7cbd55faaa99e043e3134fe61791fca9bcbd8c4f0",
       "symbols": [
         {
           "name": "periods",
@@ -15304,47 +15817,47 @@
         },
         {
           "name": "tax_fact",
-          "line": 95
+          "line": 97
         },
         {
           "name": "confirm_unbilled",
-          "line": 107
+          "line": 109
         },
         {
           "name": "plan",
-          "line": 142
+          "line": 144
         },
         {
           "name": "generate",
-          "line": 237
+          "line": 239
         },
         {
           "name": "evidence_document",
-          "line": 274
+          "line": 276
         },
         {
           "name": "checked",
-          "line": 279
+          "line": 281
         },
         {
           "name": "review",
-          "line": 315
+          "line": 317
         },
         {
           "name": "ensure_postable",
-          "line": 336
+          "line": 338
         },
         {
           "name": "on_delete",
-          "line": 345
+          "line": 347
         },
         {
           "name": "scan",
-          "line": 358
+          "line": 360
         },
         {
           "name": "protect_source_update",
-          "line": 380
+          "line": 382
         }
       ],
       "usage_indices": [],
@@ -15352,7 +15865,7 @@
     },
     {
       "path": "backend/app/transaction_worker.py",
-      "sha256": "182ea1751c2e90ab275aa5ba369317d55566ced0a1cb13149d8c5b36e90877de",
+      "sha256": "396048c10474b8e6a175e7fa97367cca0ffafd08e11948fa7afc5958d2e1d544",
       "symbols": [
         {
           "name": "tick",
@@ -15360,11 +15873,11 @@
         },
         {
           "name": "start",
-          "line": 79
+          "line": 81
         },
         {
           "name": "queue_owned_account",
-          "line": 88
+          "line": 90
         }
       ],
       "usage_indices": [],
@@ -15612,6 +16125,40 @@
       ],
       "usage_indices": [
         1
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/voucher_corrections.py",
+      "sha256": "851f6cc5c040e587cf5d72ab2e6bb50a4a4f83d8da1dfb8303a4f3d0a6704bcb",
+      "symbols": [
+        {
+          "name": "origin_for",
+          "line": 16
+        },
+        {
+          "name": "has_adjustment",
+          "line": 25
+        },
+        {
+          "name": "create",
+          "line": 30
+        },
+        {
+          "name": "stamp",
+          "line": 53
+        },
+        {
+          "name": "capture",
+          "line": 72
+        },
+        {
+          "name": "guard",
+          "line": 79
+        }
+      ],
+      "usage_indices": [
+        124
       ],
       "status": "有整理映射，仍须核适用性"
     },

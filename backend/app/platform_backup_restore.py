@@ -66,6 +66,8 @@ def restore(engine, source, private_pem, upload_root):
                                 values[key]=str(root/relative)
                         if table.name=='users' and 'auth_version' in values:values['auth_version']+=1
                         if table.name=='email_challenges' and values.get('used_at') is None:values['used_at']=datetime.now()
+                        if table.name=='subscription_renewals':values.update(state='restored',message='恢复副本已暂停自动扣款；不得复用原授权发起扣款，请在独立环境核验')
+                        if table.name=='platform_business_config' and values.get('key')=='alipay_renewal':values['value']={**values['value'],'enabled':False}
                         if table.name=='platform_backup_settings':values['config']={**values['config'],'enabled':False,'verification':{}}
                         if table.name=='platform_backup_jobs':values.update(state='archived',local_path='',message='恢复前备份任务历史；未恢复旧备份文件，不会重试或外发')
                         # 恢复默认暂停一切外发；原配置值只在原加密归档中保留。

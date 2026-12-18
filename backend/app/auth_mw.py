@@ -15,6 +15,7 @@ import re
 # 无需登录即可访问
 _OPEN = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/register-open",
          "/api/auth/setup", "/api/auth/setup-state", "/api/payments/alipay/notify", "/api/payments/wechat/notify", "/api/payments/stripe/notify", "/api/payments/alipay/messages"}
+_OPEN.add('/api/public/agreements')
 _OPEN.update({'/api/auth/email/request','/api/auth/email/state','/api/auth/email/complete'})
 _OPEN.add('/api/alipay/merchant-authorization/callback')
 _OPEN.add('/api/alipay/merchant-authorization/messages')

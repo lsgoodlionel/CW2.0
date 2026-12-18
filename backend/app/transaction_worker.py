@@ -9,6 +9,8 @@ from .transaction_models import TransactionConnection,TransactionRun
 from . import transaction_service as svc
 
 def tick():
+    from .upgrade_guard import active
+    if active():return
     set_current_tenant(None)
     with SessionLocal() as db:
         from .alipay_merchant_models import MerchantAttempt

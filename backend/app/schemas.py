@@ -322,6 +322,10 @@ class WorkflowDefOut(BaseModel):
     note: str
     is_active: bool
     steps: list[StepOut] = []
+    source_label: str = "企业自定义/历史流程"
+    instance_ids: list[int] = []
+    pending_instances: int = 0
+    redundant_system_of: int | None = None
 
 
 class InstanceSubmit(BaseModel):
@@ -334,6 +338,8 @@ class InstanceSubmit(BaseModel):
 
 class TaskAction(BaseModel):
     comment: str = ""
+    confirmed_correction: bool = Field(default=False, strict=True)
+    correction_fingerprint: str = Field(default="", max_length=64)
 
 
 class TaskReassign(BaseModel):
@@ -381,6 +387,9 @@ class InstanceOut(BaseModel):
     created_at: datetime
     tasks: list[TaskOut] = []
     steps: list[InstanceStepOut] = []
+    correction_origin_id: int | None = None
+    correction_fingerprint: str = ""
+    correction_review_issue: str = ""
 
 
 # ---------- 费用报销 ----------

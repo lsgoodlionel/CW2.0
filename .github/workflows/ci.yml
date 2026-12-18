@@ -77,7 +77,7 @@ jobs:
           DATABASE_URL: "sqlite:///:memory:"
           UPLOAD_DIR: ${{ runner.temp }}/uploads
           AUTH_SECRET: ci-cw2-test-secret
-        run: python -m pytest -q tests ../scripts/test_rehearse_migration.py ../scripts/test_pin_compose_images.py ../scripts/test_replay_new_business.py
+        run: python -m pytest -q tests ../scripts/test_rehearse_migration.py ../scripts/test_pin_compose_images.py ../scripts/test_replay_new_business.py ../scripts/test_upgrade_workflow.py
 
   api-smoke:
     name: API 冒烟(PostgreSQL)
@@ -120,14 +120,14 @@ jobs:
           python -m uvicorn app.main:app --port 8000 > "$RUNNER_TEMP/server.log" 2>&1 &
           python ../scripts/smoke-api.py http://127.0.0.1:8000 admin "$ADMIN_PASSWORD"
 
-      - name: PostgreSQL 交易删除留痕与并发重建保护
+      - name: PostgreSQL 交易留痕、更正审核及订阅协议
         working-directory: backend
         env:
           CW_PAYMENT_TEST_DATABASE_URL: postgresql+psycopg://finance:finance@127.0.0.1:5432/cw_payment_test
           UPLOAD_DIR: ${{ runner.temp }}/lifecycle-uploads
         run: |
           python -c "import psycopg; c=psycopg.connect('postgresql://finance:finance@127.0.0.1:5432/finance',autocommit=True); c.execute('CREATE DATABASE cw_payment_test'); c.close()"
-          python -m pytest -q tests/test_transaction_lifecycle.py
+          python -m pytest -q tests/test_transaction_lifecycle.py tests/test_voucher_corrections.py tests/test_subscription_renewal_agreements.py tests/test_backup_multitarget.py
 
       - name: 后端日志(失败时)
         if: failure()
