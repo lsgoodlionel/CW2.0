@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import zipfile
-from .core import Halt,Runner,atomic,sha,lock,release,download,fetch_json,DIGEST,bounded_read
+from .core import Halt,Runner,atomic,sha,lock,release,download,fetch_json,DIGEST,bounded_read,registry_reference
 
 WORKERS={'cw-transaction-sync','cw-mail-outbox','cw-alipay-from-messages','platform-backup','subscription-renewal'}
 
@@ -157,8 +157,8 @@ class Workflow:
             if local.returncode==0:
                 self.verify_image(image);continue
             # Bounded registry measurement compares the same immutable manifest. Mirrors are local opt-in only.
-            sources=[image['ref']];official_repo=image['ref'].split('@')[0]
-            for base in self.profile.get('registry_mirrors',[]):sources.append(base.rstrip('/')+'/'+official_repo.removeprefix('ghcr.io/')+'@'+image['digest'])
+            sources=[image['ref']]
+            for base in self.profile.get('registry_mirrors',[]):sources.append(registry_reference(base,image['ref']))
             scored=[]
             for ref in sources:
                 start=time.monotonic();p=self.run(['docker','manifest','inspect',ref],'registry_probe',timeout=20,check=False)

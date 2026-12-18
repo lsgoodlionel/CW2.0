@@ -121,3 +121,11 @@ def test_same_stage_cannot_enter_a_third_failed_attempt(tmp_path):
         with pytest.raises(Halt):workflow.stage('dump',lambda:(_ for _ in ()).throw(Halt('injected')))
     with pytest.raises(Halt,match='failed_twice'):workflow.stage('dump',lambda:None)
     assert workflow.state['stages']['dump']['attempts']==2
+
+
+def test_https_mirror_registration_is_normalized_to_fixed_docker_reference():
+    from upgrade_ops.core import registry_reference
+    official='ghcr.io/lsgoodlionel/cw2-backend@sha256:'+'a'*64
+    assert registry_reference('https://mirror.example:5443/cache',official)=='mirror.example:5443/cache/lsgoodlionel/cw2-backend@sha256:'+'a'*64
+    with pytest.raises(Halt):registry_reference('http://mirror.example',official)
+    with pytest.raises(Halt):registry_reference('https://user:secret@mirror.example',official)

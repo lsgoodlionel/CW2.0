@@ -83,6 +83,17 @@ class Runner:
         except (ValueError,TypeError):raise Halt('invalid_command_json') from None
 
 
+def registry_reference(base,official_ref):
+    from urllib.parse import urlsplit
+    parsed=urlsplit(base)
+    if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise Halt('https_registry_mirror_required')
+    if not official_ref.startswith('ghcr.io/lsgoodlionel/cw2-') or '@sha256:' not in official_ref:
+        raise Halt('official_fixed_digest_required')
+    # Docker references carry host/path, not the HTTPS URL used by registration and source measurement.
+    return parsed.netloc+parsed.path.rstrip('/')+'/'+official_ref.removeprefix('ghcr.io/')
+
+
 def bounded_read(response,limit=8*1024*1024,seconds=20):
     start=time.monotonic();chunks=[];size=0
     while True:
