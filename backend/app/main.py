@@ -37,8 +37,11 @@ async def lifespan(app: FastAPI):
     message_stop,message_thread=start_messages()
     from .platform_backups import start as start_backup
     backup_stop,backup_thread=start_backup()
+    from .subscription_renewal import start as start_renewal
+    renewal_stop,renewal_thread=start_renewal()
     try:yield
     finally:
+        renewal_stop.set();renewal_thread.join(timeout=2)
         backup_stop.set();backup_thread.join(timeout=2);stop.set();mail_stop.set();message_stop.set();worker.join(timeout=2);mail_thread.join(timeout=2);message_thread.join(timeout=2)
 
 
@@ -71,7 +74,13 @@ app.add_middleware(OperationLogMiddleware)
 app.add_middleware(AuthMiddleware)
 from . import platform_ops
 app.add_middleware(platform_ops.MetricsMiddleware)
+from .upgrade_guard import middleware as upgrade_maintenance
+app.middleware('http')(upgrade_maintenance)
 app.include_router(platform_ops.router)
+from . import subscription_renewal
+app.include_router(subscription_renewal.router)
+from . import platform_agreements
+app.include_router(platform_agreements.router)
 from . import platform_backups
 app.include_router(platform_backups.router)
 from . import platform_account_recovery

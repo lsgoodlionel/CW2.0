@@ -162,6 +162,7 @@ class QuoteIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     plan_code:str=Field(max_length=20)
 class OrderIn(QuoteIn):
+    agreements:dict[str,str]=Field(default_factory=dict)
     replacement_for:str|None=Field(default=None,max_length=64)
     provider:Literal['alipay','wechat','stripe']
     idempotency_key:str=Field(min_length=8,max_length=64,pattern=r'^[A-Za-z0-9_-]+$')
@@ -174,13 +175,22 @@ def price_quote(payload:QuoteIn,db:Session=Depends(get_db),tenant=Depends(tenant
 
 @router.post('/api/billing/orders',status_code=201)
 def order_create(payload:OrderIn,db:Session=Depends(get_db),tenant=Depends(tenant_admin),user=Depends(current_user)):
-    try:return service.order_out(service.create_order(db,tenant,user,payload.provider,payload.plan_code,payload.idempotency_key,payload.accept_replace_period,payload.quote_token,payload.replacement_for))
+    from .platform_agreements import require_acceptance
+    accepted=require_acceptance(db,payload.agreements,{'service','privacy'})
+    try:return service.order_out(service.create_order(db,tenant,user,payload.provider,payload.plan_code,payload.idempotency_key,payload.accept_replace_period,payload.quote_token,payload.replacement_for,accepted))
     except IntegrityError:
         db.rollback();raise HTTPException(409,'订单创建存在并发请求，请刷新现有订单，使用原请求标识重试') from None
 
 @router.get('/api/billing/orders/{number}')
 def order_read(number:str,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
-    return service.order_out(order_for(db,number,tenant))
+    order=order_for(db,number,tenant)
+    from .billing_models import PaymentRefund,SubscriptionInvoice
+    from .billing_aftercare import refund_out,invoice_out
+    grant=db.get(SubscriptionGrant,number)
+    return dict(order=service.order_out(order),service_period=dict(before=grant.before,after=grant.after) if grant else None,
+        refunds=[refund_out(r) for r in db.scalars(select(PaymentRefund).where(PaymentRefund.order_no==number,PaymentRefund.tenant_id==tenant.id))],
+        invoices=[invoice_out(r) for r in db.scalars(select(SubscriptionInvoice).where(SubscriptionInvoice.order_no==number,SubscriptionInvoice.tenant_id==tenant.id))],
+        agreements=order.plan_snapshot.get('agreements',{}))
 
 class ArchiveIn(BaseModel):
     model_config=ConfigDict(extra='forbid')

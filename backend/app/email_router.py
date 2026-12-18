@@ -18,6 +18,7 @@ class RequestIn(Strict):
  purpose:str
  tenant_name:str=''
  display_name:str=''
+ agreements:dict[str,str]=Field(default_factory=dict)
 class CompleteIn(Strict):
  challenge_id:str=Field(min_length=32,max_length=32)
  code:str|None=Field(default=None,max_length=10)
@@ -44,7 +45,14 @@ def ip(request):return request.client.host if request.client else 'unknown'
 
 @router.post('/api/auth/email/request')
 def request_verification(payload:RequestIn,request:Request,db=Depends(get_db)):
- if payload.purpose=='register':return identity.begin_registration(db,payload.email,payload.tenant_name,payload.display_name,ip(request))
+ if payload.purpose=='register':
+  from .platform_agreements import require_acceptance
+  accepted=require_acceptance(db,payload.agreements,{'service','privacy'})
+  result=identity.begin_registration(db,payload.email,payload.tenant_name,payload.display_name,ip(request))
+  from .identity_models import EmailChallenge
+  proof=db.get(EmailChallenge,result['challenge_id'])
+  if proof:proof.context={**proof.context,'agreements':accepted};db.commit()
+  return result
  if payload.purpose=='reset':return identity.begin_reset(db,payload.email,ip(request))
  raise HTTPException(422,'公开入口仅支持注册或重设申请')
 
@@ -60,8 +68,15 @@ def challenge_state(payload:CompleteIn,db=Depends(get_db)):
 def complete(payload:CompleteIn,db=Depends(get_db)):
  if not payload.consent:raise HTTPException(422,'请确认本人邮箱及本次目标身份/操作')
  proof=identity.checked(db,payload.challenge_id,payload.code,payload.token,{'register','reset','invite','owner_invite','platform_invite'})
+ if proof.purpose=='register':
+  from .platform_agreements import require_acceptance
+  require_acceptance(db,{k:v['digest'] for k,v in proof.context.get('agreements',{}).items()},{'service','privacy'})
  proof.context={**proof.context,'accepted_at':mail.now().isoformat(),'notice_version':'identity-2026-12'};db.flush()
  user,tenant=identity.complete_public(db,payload.challenge_id,payload.code,payload.token,payload.password)
+ if user and proof.purpose=='register':
+  from .renewal_models import RegistrationAgreement
+  if not db.get(RegistrationAgreement,proof.id):db.add(RegistrationAgreement(id=proof.id,user_id=user.id,tenant_id=tenant.id,documents=proof.context['agreements']))
+  db.commit()
  if not user:return {'success':True,'message':'如该邮箱对应有效账号，密码已更新，请重新登录'}
  from .routers.auth import _issue
  membership=db.scalar(select(models.TenantMembership.is_tenant_admin).where(models.TenantMembership.user_id==user.id,models.TenantMembership.tenant_id==tenant.id)) if tenant else False

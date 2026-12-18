@@ -3,9 +3,10 @@ from datetime import datetime
 from sqlalchemy import select,delete
 from .payment_models import PaymentConfig,PaymentChannel,PaymentOrder,PaymentEvent,SubscriptionGrant
 from . import models,payment_crypto as crypto,payment_config as configs
+from .renewal_models import SubscriptionRenewal,RenewalCycle
 from .billing_models import PlatformBusinessConfig,PaymentRefund,SubscriptionInvoice,ProviderMessage,UserNotice
 
-TABLES={'configs':PaymentConfig,'channels':PaymentChannel,'orders':PaymentOrder,'events':PaymentEvent,'grants':SubscriptionGrant,'business':PlatformBusinessConfig,'refunds':PaymentRefund,'invoices':SubscriptionInvoice,'provider_messages':ProviderMessage,'notices':UserNotice}
+TABLES={'configs':PaymentConfig,'channels':PaymentChannel,'orders':PaymentOrder,'events':PaymentEvent,'grants':SubscriptionGrant,'business':PlatformBusinessConfig,'refunds':PaymentRefund,'invoices':SubscriptionInvoice,'provider_messages':ProviderMessage,'notices':UserNotice,'renewals':SubscriptionRenewal,'renewal_cycles':RenewalCycle}
 
 def export(db):
     result={}
@@ -16,7 +17,7 @@ def export(db):
             row={c.name:getattr(item,c.name) for c in cls.__table__.columns}
             for name,value in row.items():
                 if isinstance(value,datetime):row[name]=value.isoformat()
-            if key=='orders':row['creator_username']=names.get(row.pop('creator_id'), '')
+            if key in ('orders','renewals'):row['creator_username']=names.get(row.pop('creator_id'), '')
             if key=='notices':row['username']=names.get(row.pop('user_id'),'')
             if key=='refunds':
                 row['creator_username']=names.get(row.pop('creator_id'),'');row['operator_username']=names.get(row.pop('operator_id'),'')
@@ -37,10 +38,10 @@ def prepare_restore(db,payload,scope):
         raise ValueError('平台支付备份结构不完整')
     value={key:value.get(key,[]) for key in TABLES}
     for key,cls in TABLES.items():
-        allowed=set(cls.__table__.columns.keys())|({'creator_username'} if key=='orders' else {'username'} if key=='notices' else {'creator_username','operator_username'} if key=='refunds' else set())
+        allowed=set(cls.__table__.columns.keys())|({'creator_username'} if key in ('orders','renewals') else {'username'} if key=='notices' else {'creator_username','operator_username'} if key=='refunds' else set())
         for row in value[key]:
             if not isinstance(row,dict) or set(row)-allowed:raise ValueError('平台支付备份字段无效')
-    for cls in (UserNotice,ProviderMessage,SubscriptionInvoice,PaymentRefund,SubscriptionGrant,PaymentEvent,PaymentOrder,PaymentChannel,PaymentConfig,PlatformBusinessConfig):db.execute(delete(cls))
+    for cls in (RenewalCycle,SubscriptionRenewal,UserNotice,ProviderMessage,SubscriptionInvoice,PaymentRefund,SubscriptionGrant,PaymentEvent,PaymentOrder,PaymentChannel,PaymentConfig,PlatformBusinessConfig):db.execute(delete(cls))
     return value
 
 def restore(db,value):
@@ -57,6 +58,10 @@ def restore(db,value):
             if key=='notices':
                 row['user_id']=names.get(row.pop('username',''))
                 if not row['user_id']:raise ValueError('站内通知引用的账号不存在')
+            if key=='renewals':
+                row['creator_id']=names.get(row.pop('creator_username',''))
+                if row['creator_id'] is None or row.get('tenant_id') not in tids:raise ValueError('自动续费记录的企业或操作人不存在')
+                row.update(state='restored',message='备份恢复后自动续费已暂停，请重新确认授权')
             if key=='orders':
                 row['creator_id']=names.get(row.pop('creator_username',''))
                 if row.get('tenant_id') not in tids:raise ValueError('支付订单引用不存在的租户')
@@ -72,6 +77,7 @@ def restore(db,value):
             if key=='provider_messages':
                 item.lease_until=None
                 if item.state=='received':item.state='needs_review';item.result='备份恢复后暂停待处理消息，请运营方核验原业务，不自动续办'
+            if key=='business' and item.key=='alipay_renewal':item.value={**item.value,'enabled':False}
             if key=='business' and item.key.startswith('invoice_'):
                 item.value={**item.value,'enabled':False,'verification':{}}
             db.add(item);restored[key].append(item)
@@ -90,3 +96,9 @@ def restore(db,value):
         for item in restored[key]:
             order=by_number.get(item.order_no)
             if not order or item.tenant_id!=order.tenant_id or type(item.amount_fen) is not int or item.amount_fen!=order.amount_fen:raise ValueError('售后记录订单、企业或金额不一致')
+
+    renewal_ids={r.id:r for r in restored['renewals']}
+    if any(r.config_id not in config_ids for r in renewal_ids.values()):raise ValueError('续费授权配置引用缺失')
+    for cycle in restored['renewal_cycles']:
+        row=renewal_ids.get(cycle.renewal_id);order=by_number.get(cycle.order_no)
+        if not row or not order or order.tenant_id!=row.tenant_id:raise ValueError('续费周期记录跨企业或订单引用缺失')

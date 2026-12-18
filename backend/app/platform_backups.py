@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
@@ -50,7 +50,13 @@ def public(db):
         scope='整个平台所有租户、账号、财务数据、平台业务配置、附件及加密配置恢复材料；不展示备份内租户数据，不能用企业ZIP代替')
 
 
-def destination(config):return archive.digest(archive.canonical({k:config.get(k) for k in ('remote','local_directory','keep_local')}))
+def targets(config):
+    values=config.get('remotes')
+    if values is None:values=[config.get('remote',{'mode':'none'})]
+    return [value for value in values if value.get('mode')!='none']
+
+
+def destination(config):return archive.digest(archive.canonical(dict(remotes=targets(config),local_directory=config.get('local_directory'),keep_local=config.get('keep_local'))))
 
 
 class RemoteSettings(BaseModel):
@@ -81,13 +87,15 @@ class BackupSettingsIn(BaseModel):
     public_key_pem:str=Field(default='',max_length=20000)
     recovery_key_confirmed:bool=Field(default=False,strict=True)
     remote:RemoteSettings=Field(default_factory=RemoteSettings)
+    remotes:list[RemoteSettings]|None=Field(default=None,max_length=3)
+    credentials_by_mode:dict[str,dict[str,str]]=Field(default_factory=dict)
     credentials:dict[str,str]=Field(default_factory=dict)
     clear_credentials:bool=Field(default=False,strict=True)
 
 
 class BackupActionIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    expected_revision:int=Field(ge=1)
+    expected_revision:int=Field(ge=0)
 
 
 def audit(db,user,action,reason):
@@ -103,18 +111,35 @@ def recovery_authorized(config):
 
 def checked(db,revision):
     row=db.scalar(select(PlatformBackupSettings).where(PlatformBackupSettings.id==1).with_for_update())
-    if not row or row.revision!=revision:raise HTTPException(409,'备份设置已变化，请刷新并核对后操作')
+    if not row:raise HTTPException(409,'请先保存备份设置，再测试存储或建立备份任务')
+    if row.revision!=revision:raise HTTPException(409,'备份设置已变化，请刷新并核对后操作')
     return row
 
 
-def credentials(row):
-    try:return crypto.unseal(row.encrypted_credentials).get(row.config['remote']['mode'],{})
+def credentials(row,mode=None):
+    try:return crypto.unseal(row.encrypted_credentials).get(mode or row.config['remote']['mode'],{})
     except HTTPException:raise ValueError('备份凭据无法解密，请重新维护配置') from None
 
 
 @router.get('')
 def settings_view(db=Depends(get_db),_=Depends(require_super_admin)):return public(db)
 
+
+
+@router.post('/public-key')
+async def parse_public_key(file:UploadFile=File(...),_=Depends(require_super_admin)):
+    raw=await file.read(20001)
+    try:
+        if len(raw)>20000:raise ValueError()
+        text=raw.decode('utf-8-sig')
+        if 'PRIVATE KEY' in text or 'CERTIFICATE' in text:raise ValueError()
+        found=re.findall(r'-----BEGIN (?:RSA )?PUBLIC KEY-----[\s\S]*?-----END (?:RSA )?PUBLIC KEY-----',text)
+        if len(found)!=1:raise ValueError()
+        key,fingerprint=archive.public_key(found[0])
+        from cryptography.hazmat.primitives import serialization
+        pem=key.public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+        return dict(public_key_pem=pem,fingerprint=fingerprint,message='已识别RSA恢复公钥；执行时仍核对部署负责人指纹')
+    except (ValueError,UnicodeError,TypeError):raise HTTPException(422,'未识别唯一有效RSA 3072位以上公钥；请上传仅含公钥的TXT、PEM或PUB文件，不能上传私钥或支付证书') from None
 
 @router.put('')
 def save(payload:BackupSettingsIn,db=Depends(get_db),user=Depends(require_super_admin)):
@@ -124,21 +149,30 @@ def save(payload:BackupSettingsIn,db=Depends(get_db),user=Depends(require_super_
         ZoneInfo(payload.timezone)
         if any(day not in range(7) for day in payload.weekdays):raise ValueError('星期选择无效')
         if payload.remote.mode not in ('none','s3','webdav','sftp'):raise ValueError('未知备份存储方式')
-        if payload.remote.mode=='none' and not payload.keep_local:raise ValueError('本地与远程备份不能同时关闭')
-        config=payload.model_dump(exclude={'expected_revision','credentials','clear_credentials'})
+        if payload.remotes is None and payload.remote.mode=='none' and not payload.keep_local:raise ValueError('本地与远程备份不能同时关闭')
+        config=payload.model_dump(exclude={'expected_revision','credentials','credentials_by_mode','clear_credentials'},exclude_none=True)
+        selected=targets(config);modes=[value['mode'] for value in selected]
+        if len(set(modes))!=len(modes) or any(mode not in ('s3','webdav','sftp') for mode in modes):raise ValueError('每种远程存储只能配置一个目标，允许同时选择S3、WebDAV和SFTP')
+        if not selected and not payload.keep_local:raise ValueError('本地与远程备份不能同时关闭')
         directory(config)
         if payload.public_key_pem:archive.public_key(payload.public_key_pem)
         if payload.enabled:recovery_authorized(config)
-        if payload.enabled and payload.remote.mode!='none' and not remote.capabilities().get(payload.remote.mode):raise ValueError('当前远程组件尚未就绪，先完成组件及实际连接验证')
+        if payload.enabled and any(not remote.capabilities().get(value['mode']) for value in selected):raise ValueError('当前远程组件尚未就绪，先完成组件及实际连接验证')
         if payload.enabled and (not payload.public_key_pem or not payload.recovery_key_confirmed):raise ValueError('启用自动备份前请维护恢复公钥并确认已独立保管恢复私钥')
         allowed={'username','password','private_key','key_passphrase','access_key_id','secret_access_key'}
         if set(payload.credentials)-allowed or any(len(v)>40000 for v in payload.credentials.values()):raise ValueError('备份认证字段或长度无效')
         previous=crypto.unseal(row.encrypted_credentials) if row and row.encrypted_credentials else {}
-        current={} if payload.clear_credentials else previous.get(payload.remote.mode,{})
-        current={**current,**{k:v for k,v in payload.credentials.items() if v}}
-        previous[payload.remote.mode]=current
+        updates=dict(payload.credentials_by_mode)
+        if payload.credentials:updates[payload.remote.mode]=payload.credentials
+        if set(updates)-{'none','s3','webdav','sftp'}:raise ValueError('未知备份认证方式')
+        if payload.clear_credentials:
+            for mode in {payload.remote.mode,*modes}:previous[mode]={}
+        for mode,values in updates.items():
+            if set(values)-allowed or any(len(v)>40000 for v in values.values()):raise ValueError('备份认证字段或长度无效')
+            current={} if payload.clear_credentials else previous.get(mode,{})
+            previous[mode]={**current,**{k:v for k,v in values.items() if v}}
         cipher=crypto.seal(previous) if any(previous.values()) else ''
-        if row and destination(row.config)==destination(config) and not any(payload.credentials.values()) and not payload.clear_credentials:config['verification']=row.config.get('verification',{})
+        if row and destination(row.config)==destination(config) and not any(v for values in updates.values() for v in values.values()) and not payload.clear_credentials:config['verification']=row.config.get('verification',{})
         if payload.enabled and not config.get('verification',{}).get('ok'):raise ValueError('启用自动备份前请先保存并完成当前存储位置的写入读回校验')
     except (ValueError,KeyError) as exc:raise HTTPException(422,str(exc)) from None
     if not row:row=PlatformBackupSettings(id=1,revision=0);db.add(row)
@@ -153,21 +187,26 @@ def test_saved(payload:BackupActionIn,db=Depends(get_db),user=Depends(require_su
     try:
         folder=directory(config);probe=folder/('cw-probe-'+uuid.uuid4().hex+'.bin');probe.write_bytes(os.urandom(128));probe.chmod(0o600)
         sha=archive.file_digest(probe)
-        if config['remote']['mode']!='none':
-            if not remote.capabilities().get(config['remote']['mode']):raise ValueError('当前运行环境缺少该远程备份组件，须完成部署组件校验后再测试')
-            key=remote.prefix(config['remote'])+'/'+probe.name
-            with remote.storage(config['remote'],credentials(row)) as storage:
-                try:
-                    storage.upload(probe,key)
-                    if storage.sha256(key)!=sha:raise ValueError('远程写入与读回摘要不一致')
-                finally:
-                    storage.delete(key)
+        results=[]
+        for selected in targets(config):
+            mode=selected['mode']
+            try:
+                if not remote.capabilities().get(mode):raise ValueError('当前运行环境缺少该远程备份组件')
+                key=remote.prefix(selected)+'/'+probe.name
+                with remote.storage(selected,credentials(row,mode)) as storage:
+                    try:
+                        storage.upload(probe,key)
+                        if storage.sha256(key)!=sha:raise ValueError('远程写入与读回摘要不一致')
+                    finally:storage.delete(key)
+                results.append(dict(mode=mode,ok=True,message='写入、读回和探针清理通过'))
+            except Exception as exc:results.append(dict(mode=mode,ok=False,message='校验未完成，请核对地址、认证和权限（'+type(exc).__name__+'）'))
+        if any(not result['ok'] for result in results):raise ValueError('部分远程目标未通过，请查看各目标校验结果；自动备份尚不可启用')
         ok=True;message='备份位置写入、读回与清理探针成功；不含任何租户或认证资料'
     except ValueError as exc:message=str(exc)
     except Exception as exc:message='存储校验未完成（'+type(exc).__name__+'），请核目标地址、证书/主机指纹、认证和读写权限；未输出上游正文'
     finally:
         if probe:probe.unlink(missing_ok=True)
-    row.config={**config,'verification':{'ok':ok,'at':now().isoformat(),'destination':destination(config),'message':message}}
+    row.config={**config,'verification':{'ok':ok,'at':now().isoformat(),'destination':destination(config),'message':message,'targets':locals().get('results',[])}}
     audit(db,user,'校验平台备份存储',message);db.commit()
     return dict(ok=ok,message=message,settings=public(db))
 
@@ -175,7 +214,7 @@ def test_saved(payload:BackupActionIn,db=Depends(get_db),user=Depends(require_su
 def enqueue(db,row,actor='系统定时任务',schedule_key=None):
     config=row.config;verification=config.get('verification',{})
     recovery_authorized(config)
-    if config['remote']['mode']!='none' and not remote.capabilities().get(config['remote']['mode']):raise ValueError('当前远程备份组件未就绪，不能将未验证配置用于真实备份')
+    if any(not remote.capabilities().get(value['mode']) for value in targets(config)):raise ValueError('当前远程备份组件未就绪，不能将未验证配置用于真实备份')
     if not config.get('public_key_pem') or not config.get('recovery_key_confirmed'):raise ValueError('请先保存恢复公钥并确认私钥已独立保管')
     if not verification.get('ok') or verification.get('destination')!=destination(config):raise ValueError('请先完成当前存储位置的写入读回校验')
     active=db.scalar(select(PlatformBackupJob).where(PlatformBackupJob.state.in_(('queued','running'))).limit(1))
@@ -231,25 +270,34 @@ def execute(db,job):
             target=folder/name;os.replace(candidate,target)
             job.filename=name;job.local_path=str(target);job.sha256=archive.file_digest(target);job.bytes=target.stat().st_size
             job.summary=summary;job.destination_stamp=destination(config);local_verified=True;db.commit()
-        if config['remote']['mode']!='none':
-            job.phase='remote';db.commit()
-            key=remote.prefix(config['remote'])+'/'+job.filename
-            with remote.storage(config['remote'],credentials(row)) as storage:
-                storage.upload(target,key)
-                if storage.sha256(key)!=job.sha256:raise ValueError('远程备份读回摘要不一致，未认定成功')
-            job.remote_key=key;db.commit()
-        job.state='completed';job.phase='verified';job.finished_at=now();job.message='整平台数据及附件已加密、写后核验通过'+('，远程读回摘要一致' if job.remote_key else '')
+        remote_results=[]
+        for selected in targets(config):
+            mode=selected['mode'];key=remote.prefix(selected)+'/'+job.filename
+            try:
+                job.phase='remote';db.commit()
+                with remote.storage(selected,credentials(row,mode)) as storage:
+                    storage.upload(target,key)
+                    if storage.sha256(key)!=job.sha256:raise ValueError('远程备份读回摘要不一致')
+                remote_results.append(dict(mode=mode,key=key,ok=True))
+            except Exception as exc:remote_results.append(dict(mode=mode,key=key,ok=False,error=type(exc).__name__))
+            job.summary={**job.summary,'remote_results':remote_results};db.commit()
+        if any(not result['ok'] for result in remote_results):raise ValueError('部分远程目标未核验，不轮换任何旧备份')
+        if len(remote_results)==1:job.remote_key=remote_results[0]['key']
+        job.state='completed';job.phase='verified';job.finished_at=now();job.message='整平台数据及附件已加密、写后核验通过'+('，全部远程目标读回摘要一致' if remote_results else '')
         db.commit()
         # 当前成功后才轮换同一目标已验证任务；失败备份不替换任何回退点。
         old=list(db.scalars(select(PlatformBackupJob).where(PlatformBackupJob.state=='completed',PlatformBackupJob.destination_stamp==job.destination_stamp).order_by(PlatformBackupJob.finished_at.desc(),PlatformBackupJob.created_at.desc(),PlatformBackupJob.id.desc())))[config['retention']:]
         for previous in old:
-            if previous.remote_key:
-                with remote.storage(config['remote'],credentials(row)) as storage:storage.delete(previous.remote_key)
+            saved=previous.summary.get('remote_results') or ([dict(mode=config['remote']['mode'],key=previous.remote_key)] if previous.remote_key else [])
+            for result in saved:
+                selected=next((value for value in targets(config) if value['mode']==result['mode']),None)
+                if selected is None:raise ValueError('历史目标与当前配置不一致，保留备份等待核对')
+                with remote.storage(selected,credentials(row,selected['mode'])) as storage:storage.delete(result['key'])
             if previous.local_path:
                 path=Path(previous.local_path).resolve()
                 if root() in path.parents and path.name==previous.filename:path.unlink(missing_ok=True)
             previous.state='retained_history';previous.local_path='';previous.message='超过本目标保留份数，保留任务和摘要，不保留备份文件'
-        if not config['keep_local'] and job.remote_key:target.unlink(missing_ok=True);job.local_path=''
+        if not config['keep_local'] and remote_results:target.unlink(missing_ok=True);job.local_path=''
         db.commit()
     except Exception as exc:
         db.rollback();job=db.get(PlatformBackupJob,job.id)
@@ -259,6 +307,8 @@ def execute(db,job):
 
 
 def tick(db,at=None):
+    from .upgrade_guard import active
+    if active():return
     at=at or datetime.now(timezone.utc)
     stale=now()-timedelta(minutes=60)
     db.execute(update(PlatformBackupJob).where(PlatformBackupJob.state=='running',PlatformBackupJob.started_at<stale).values(state='failed',message='运行中断或超时，旧备份保持，请人工核对后重试',finished_at=now()));db.commit()

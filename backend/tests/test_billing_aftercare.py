@@ -115,7 +115,9 @@ def test_stripe_http_checkout_webhook_exactly_once(ledger,monkeypatch):
     monkeypatch.setattr(stripe,'call',fake_call)
     client=http_app(ledger,monkeypatch);h={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
     q=client.post('/api/billing/quote',headers=h,json={'plan_code':'standard'}).json()
-    result=client.post('/api/billing/orders',headers=h,json=dict(plan_code='standard',provider='stripe',idempotency_key='stripe-http-synthetic',quote_token=q['quote_token']))
+    from tests.test_payments import published_terms
+    accepted=published_terms(db,u)
+    result=client.post('/api/billing/orders',headers=h,json=dict(plan_code='standard',provider='stripe',idempotency_key='stripe-http-synthetic',quote_token=q['quote_token'],agreements=accepted))
     assert result.status_code==201,result.text
     number=result.json()['order_no']
     assert client.post('/api/billing/orders/'+number+'/checkout',headers=h).status_code==200

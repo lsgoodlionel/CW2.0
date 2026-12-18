@@ -120,7 +120,7 @@ def test_private_backup_preserves_email_but_revokes_sessions_and_sends_nothing(c
  proof=identity.issue(db,'restore@example.com','reset','synthetic');db.commit();old_token=auth_svc.make_token(u.id,t.id);proof_id=proof.id
  blob=data_io.build_backup_zip(db)
  with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-  payload=json.loads(archive.read('data.json'));assert payload['version']==47
+  payload=json.loads(archive.read('data.json'));assert payload['version']==48
   assert payload['platform_identity'] and any(row['email']=='operator@example.com' for row in payload['users'])
   data_io._restore(db,archive,payload)
  user=db.scalar(select(models.User).where(models.User.email=='operator@example.com'))
@@ -167,7 +167,8 @@ def test_http_verified_signup_cannot_bypass_proof_consent_or_create_super(config
  from app.platform_ops import router as ops_router
  client.app.include_router(ops_router)
  assert client.post('/api/auth/register',json={'tenant_name':'unverified','username':'attacker','password':'testing-pass'}).status_code in {403,409}
- response=client.post('/api/auth/email/request',json={'email':'http@example.com','purpose':'register','tenant_name':'合成HTTP企业'})
+ from tests.test_payments import published_terms
+ response=client.post('/api/auth/email/request',json={'email':'http@example.com','purpose':'register','tenant_name':'合成HTTP企业','agreements':published_terms(db,ledger[2])})
  assert response.status_code==200,response.text
  number=response.json()['challenge_id'];proof=db.get(EmailChallenge,number)
  assert 'http@example.com' not in response.text
@@ -175,6 +176,9 @@ def test_http_verified_signup_cannot_bypass_proof_consent_or_create_super(config
  assert client.post('/api/auth/email/complete',json=body).status_code==422
  result=client.post('/api/auth/email/complete',json={**body,'consent':True})
  assert result.status_code==200,result.text
+ from app.renewal_models import RegistrationAgreement
+ receipt=db.get(RegistrationAgreement,number)
+ assert receipt and receipt.documents['service']['digest'] and receipt.documents['privacy']['digest']
  data=result.json();assert data['user']['email_verified'] and not data['user']['is_super_admin'] and data['user']['is_tenant_admin']
  assert client.post('/api/auth/email/complete',json={**body,'consent':True}).status_code==409
  assert client.get('/api/platform/overview',headers={'Authorization':'Bearer '+data['token']}).status_code==403

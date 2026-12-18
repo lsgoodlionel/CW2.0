@@ -13,6 +13,7 @@ import BillingAftercare from './BillingAftercare'
 import PlatformOverview from './PlatformOverview'
 import PlatformNotifications from './PlatformNotifications'
 import PlatformBackups from './PlatformBackups'
+import PlatformAgreements from './PlatformAgreements'
 import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
@@ -91,7 +92,7 @@ interface TenantEditFormValues {
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
   const [query,setQuery]=useSearchParams()
-  const activeTab=['overview','business','tenants','members','super-admins','plans','payments','orders','notifications','backups'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
+  const activeTab=['overview','business','tenants','members','super-admins','plans','payments','orders','notifications','backups','agreements'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
   const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
   const [billingRevision,setBillingRevision]=useState(0)
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
@@ -124,6 +125,7 @@ export default function PlatformAdmin() {
           {key:'overview',label:'运营总览',children:<PlatformOverview/>},
           {key:'business',label:'运营方信息',children:<PlatformBusiness/>},
           {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
+          {key:'agreements',label:'平台协议',children:<PlatformAgreements/>},
           {key:'backups',label:'平台备份',children:<PlatformBackups active={activeTab==='backups'}/>},
           { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },
           { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
