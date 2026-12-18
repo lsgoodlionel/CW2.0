@@ -48,7 +48,8 @@ def _definition_context(db, definition, item):
     from ..workflow_presets import MARKER
     from ..voucher_approval import PRESET
     instances = list(db.scalars(select(models.WorkflowInstance).where(
-        models.WorkflowInstance.definition_id == definition.id).order_by(models.WorkflowInstance.id)))
+        models.WorkflowInstance.definition_id == definition.id,
+        models.WorkflowInstance.tenant_id == definition.tenant_id).order_by(models.WorkflowInstance.id)))
     item.instance_ids = [i.id for i in instances]
     item.pending_instances = sum(i.status == 'pending' for i in instances)
     item.source_label = ('按单来源核对记录' if definition.biz_type == 'transaction_review'
@@ -207,9 +208,16 @@ def submit_instance(payload: schemas.InstanceSubmit, db: Session = Depends(get_d
 def list_instances(
     biz_type: str | None = None, status: str | None = None,
     biz_id: int | None = None, db: Session = Depends(get_db),
+    definition_id: int | None = None,
 ):
     stmt = (select(models.WorkflowInstance).order_by(models.WorkflowInstance.id.desc())
             .options(selectinload(models.WorkflowInstance.tasks)))
+    if definition_id is not None:
+        definition = tenant_get(db, models.WorkflowDefinition, definition_id)
+        if definition is None:
+            raise HTTPException(404, "流程定义不存在")
+        stmt = stmt.where(models.WorkflowInstance.definition_id == definition.id,
+                          models.WorkflowInstance.tenant_id == definition.tenant_id)
     if biz_type:
         stmt = stmt.where(models.WorkflowInstance.biz_type == biz_type)
     if status:

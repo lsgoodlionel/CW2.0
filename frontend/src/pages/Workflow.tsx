@@ -64,6 +64,11 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<WorkflowDef | null>(null)
   const [form] = Form.useForm()
+  const [references,setReferences]=useState<{definition:WorkflowDef;items:any[]}|null>(null)
+  const inspectReferences=async(d:WorkflowDef)=>{
+    const response=await http.get("/workflow/instances",{params:{definition_id:d.id}})
+    setReferences({definition:d,items:response.data})
+  }
 
   const openEdit = (d: WorkflowDef | null) => {
     setEditing(d); form.resetFields()
@@ -88,7 +93,7 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
         onClick={() => openEdit(null)}>新建流程</Button>
       <Table rowKey="id" size="small" dataSource={defs.filter(d=>d.biz_type!=='transaction_review' && !d.redundant_system_of)} pagination={false}
         columns={[
-          { title: '流程名称', render: (_:unknown,r:WorkflowDef)=><>{r.name}<div><Tag>{r.source_label}</Tag><small>编号 {r.id} · 历史 {r.instance_ids?.length||0} · 进行中 {r.pending_instances||0}</small></div></> },
+          { title: '流程名称', render: (_:unknown,r:WorkflowDef)=><>{r.name}<div><Tag>{r.source_label}</Tag><small>编号 {r.id} · 历史 {r.instance_ids?.length||0} · 进行中 {r.pending_instances||0}</small><Button type="link" size="small" onClick={()=>inspectReferences(r)}>查看精确引用</Button></div></> },
           { title: '业务类型', dataIndex: 'biz_type', width: 110, render: (v: string) => BIZ_TYPE_LABEL[v] || '自定义审批事项' },
           {
             title: '审批步骤', dataIndex: 'steps',
@@ -119,8 +124,17 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
         {title:'记录',render:(_:unknown,r:WorkflowDef)=><>{r.name} · 编号 {r.id}<div>{r.source_label}{r.redundant_system_of?` · 与系统流程 ${r.redundant_system_of} 规则及状态相同`:''}</div></>},
         {title:'步骤与指定人员',render:(_:unknown,r:WorkflowDef)=>r.steps.map(s=>`${s.name} · ${s.approver_name||APPROVER_TYPE_LABEL[s.approver_type]}`).join(' → ')},
         {title:'引用与状态',render:(_:unknown,r:WorkflowDef)=><>{r.instance_ids?.length||0} 个历史实例 · {r.pending_instances||0} 个进行中 · {r.is_active?'启用':'停用'}<div>按单记录的启停不代表共享模板启停</div></>},
-        {title:'办理',render:()=> <a href="/approvals">到审批中心查看对应业务与历史</a>},
+        {title:'办理',render:(_:unknown,r:WorkflowDef)=> <Button type="link" onClick={()=>inspectReferences(r)}>查看精确引用</Button>},
       ]}/>}]} />
+      <Modal title={`流程定义 #${references?.definition.id} 的精确引用`} open={!!references} onCancel={()=>setReferences(null)} footer={null} width={780}>
+        <Alert type="info" message="按实例实际引用的流程定义编号查询，与实例编号是否相同无关；停用流程仍保留历史引用。" />
+        <Table rowKey="id" size="small" dataSource={references?.items||[]} columns={[
+          {title:'实例编号',dataIndex:'id'},{title:'引用定义编号',dataIndex:'definition_id'},
+          {title:'业务类型',dataIndex:'biz_type',render:(v:string)=>BIZ_TYPE_LABEL[v]||'自定义审批事项'},
+          {title:'业务编号',dataIndex:'biz_id'},
+          {title:'状态',dataIndex:'status',render:(v:string)=>({pending:'审批中',approved:'已通过',rejected:'已驳回',cancelled:'已撤销'}[v]||'待核对')},
+        ]}/><a href="/approvals">到审批中心办理业务</a>
+      </Modal>
       <Modal title={editing ? '编辑流程' : '新建流程'} open={open} onOk={save}
         onCancel={() => setOpen(false)} okText="保存" width={680}>
         <Form form={form} layout="vertical">

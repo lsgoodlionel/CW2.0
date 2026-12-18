@@ -39,3 +39,25 @@ def test_definition_groups_keep_history_disabled_custom_and_exact_system_copies(
     assert result[record.id].source_label=='按单来源核对记录' and result[record.id].instance_ids==[instance.id]
     for _ in range(2):assert presets.ensure_defaults(db)==0
     assert not custom.is_active and record.is_active and instance.status=='approved'
+
+
+def test_exact_definition_references_use_fk_not_equal_instance_numbers(ledger):
+    from app.routers.workflow import list_definitions,list_instances
+    from fastapi import HTTPException
+    import pytest
+    db,t,u,e=ledger;set_current_tenant(t.id)
+    first=models.WorkflowDefinition(name='同名核对',biz_type='transaction_review',is_active=False)
+    second=models.WorkflowDefinition(name='同名核对',biz_type='transaction_review',is_active=True)
+    db.add_all([first,second]);db.flush()
+    one=models.WorkflowInstance(definition_id=second.id,biz_type='transaction_review',biz_id=321,status='approved',title='合成')
+    two=models.WorkflowInstance(definition_id=first.id,biz_type='transaction_review',biz_id=654,status='pending',title='合成')
+    db.add_all([one,two]);db.commit()
+    rows={r.id:r for r in list_definitions(None,db)}
+    assert rows[first.id].instance_ids==[two.id] and rows[second.id].instance_ids==[one.id]
+    assert rows[first.id].pending_instances==1
+    exact=list_instances(db=db,definition_id=first.id)
+    assert [(i.id,i.definition_id,i.biz_id) for i in exact]==[(two.id,first.id,654)]
+    other=models.Tenant(name='另一合成企业',code='fk-other');db.add(other);db.commit()
+    set_current_tenant(other.id)
+    with pytest.raises(HTTPException):list_instances(db=db,definition_id=first.id)
+    set_current_tenant(t.id)
