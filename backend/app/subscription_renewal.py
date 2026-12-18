@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 from contextlib import contextmanager
 import threading
+import hashlib,json,re,time
 import uuid
 from datetime import date,datetime,timedelta,timezone
 from urllib.parse import urlencode
@@ -82,6 +83,48 @@ def inspect_agreement(db,row):
  else:raise gateway.PaymentError('协议尚未生效，未开启自动续费')
  return result
 
+def probe_fingerprint(db,value):
+ config=pay.configs.get_current(db,'alipay')
+ core={k:value.get(k) for k in ('sign_scene','product_code','personal_product_code','channel')}
+ core['config_id']=config.id if config else None
+ return hashlib.sha256(json.dumps(core,sort_keys=True).encode()).hexdigest()
+
+class ProbeIn(BaseModel):
+ model_config=ConfigDict(extra='forbid')
+ expected_revision:int=Field(ge=0)
+
+@router.post('/api/platform/payments/alipay/renewal/test')
+def test_interface(payload:ProbeIn,db=Depends(get_db),actor=Depends(require_super_admin)):
+ row=db.get(PlatformBusinessConfig,'alipay_renewal')
+ if not row:raise HTTPException(409,'请先保存自动续费设置，再执行只读接口校验')
+ if row.revision!=payload.expected_revision:raise HTTPException(409,'设置已变化，请刷新后校验')
+ value=options(db)
+ if not value.get('sign_scene') or '|' not in value['sign_scene']:raise HTTPException(409,'请先保存支付宝合同确认的签约场景码')
+ started=time.monotonic();diagnostic_id=uuid.uuid4().hex[:12]
+ result=dict(ok=False,diagnostic_id=diagnostic_id,at=pay.now().isoformat(),fingerprint=probe_fingerprint(db,value))
+ try:
+  config,material=pay.current_config(db,'alipay',enabled=False)
+  plain=SimpleNamespace(**{c.name:getattr(config,c.name) for c in config.__table__.columns});plain.encryption_mode='none'
+  answer=gateway.alipay_call(plain,material,'alipay.user.agreement.query',dict(external_agreement_no=uuid.uuid4().hex,personal_product_code=value['personal_product_code'],sign_scene=value['sign_scene']))
+  def code(key):
+   raw=answer.get(key,'')
+   return raw if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',raw) else ''
+  result.update(code=code('code'),sub_code=code('sub_code'))
+  if result['code']=='40004' and result['sub_code'] in {'USER_AGREEMENT_NOT_EXIST','USER_AGREEMENT_NOT_EXSIT','AGREEMENT_NOT_EXIST','AGREEMENT_NOT_EXSIT'}:
+   result.update(ok=True,message='协议查询响应验签通过，随机测试协议不存在（预期）；未签约、未扣款。产品合同、签约入口及本人授权仍须分别核实')
+  elif result['code']=='40006' or 'PERMISSION' in result['sub_code'].upper():result['message']='响应已验签，但当前应用协议查询权限不足；请核对商家扣款产品与应用授权，不要重复付款'
+  else:result['message']='响应已验签，但结果非预期；请按返回代码核对产品、场景码与应用主体。未开启签约或扣款'
+ except (gateway.PaymentError,HTTPException):result['message']='未取得可验证的协议查询结果，请检查已保存收款材料、证书有效期及网络；未签约或扣款'
+ result['elapsed_ms']=int((time.monotonic()-started)*1000)
+ # 探针不改变启用、合同确认或版本；不留上游正文、个人资料或协议编号。
+ from .identity_models import PlatformAudit
+ row=db.scalar(select(PlatformBusinessConfig).where(PlatformBusinessConfig.key=='alipay_renewal').with_for_update().execution_options(populate_existing=True))
+ if not row or row.revision!=payload.expected_revision or probe_fingerprint(db,{**DEFAULTS,**row.value})!=result['fingerprint']:
+  db.rollback();raise HTTPException(409,'校验期间配置已变化，结果未保存；请刷新后重新校验')
+ row.value={**row.value,'read_only_test':result}
+ db.add(PlatformAudit(actor_id=actor.id,actor=actor.username,action='自动续费只读接口校验',reason=result['message']+'；诊断'+diagnostic_id,method='POST',path='/api/platform/payments/alipay/renewal/test',status_code=200))
+ db.commit();return result
+
 class ConfigIn(BaseModel):
  model_config=ConfigDict(extra='forbid')
  expected_revision:int=Field(ge=0)
@@ -96,7 +139,8 @@ class ConfigIn(BaseModel):
 @router.get('/api/platform/payments/alipay/renewal')
 def admin_read(db=Depends(get_db),_=Depends(require_super_admin)):
  row=db.get(PlatformBusinessConfig,'alipay_renewal')
- return dict(config=options(db),revision=row.revision if row else 0,help='另行开通支付宝商家扣款并核对网页签约场景；普通网页支付成功不证明具备扣款权限。微信、Stripe自动续费暂未接入。')
+ value=options(db);check=value.get('read_only_test',{});value['read_only_test']={**check,'current':bool(check and check.get('fingerprint')==probe_fingerprint(db,value))}
+ return dict(config=value,revision=row.revision if row else 0,help='另行开通支付宝商家扣款并核对网页签约场景；普通网页支付成功不证明具备扣款权限。微信、Stripe自动续费暂未接入。')
 
 @router.put('/api/platform/payments/alipay/renewal')
 def admin_save(payload:ConfigIn,db=Depends(get_db),_=Depends(require_super_admin)):
@@ -106,7 +150,10 @@ def admin_save(payload:ConfigIn,db=Depends(get_db),_=Depends(require_super_admin
   config,_=pay.current_config(db,'alipay')
   if config.environment!='production' or not payload.contract_confirmed or '|' not in payload.sign_scene:raise HTTPException(422,'请先确认正式商家扣款产品已开通，并填写支付宝合同确认的签约场景码')
  if not row:row=PlatformBusinessConfig(key='alipay_renewal',revision=0);db.add(row)
- row.value=payload.model_dump(exclude={'expected_revision'});row.revision+=1;db.commit();return admin_read(db)
+ value=payload.model_dump(exclude={'expected_revision'})
+ previous=(row.value or {}).get('read_only_test',{})
+ if previous.get('fingerprint')==probe_fingerprint(db,value):value['read_only_test']=previous
+ row.value=value;row.revision+=1;db.commit();return admin_read(db)
 
 @router.get('/api/billing/renewals')
 def read(db=Depends(get_db),tenant=Depends(tenant_admin)):

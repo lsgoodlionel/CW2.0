@@ -146,3 +146,48 @@ def test_registration_receipt_restore_maps_identity_and_never_reuses_challenge(l
  identity_backup.restore(db,exported,None);db.commit();db.expire_all()
  receipt=db.get(RegistrationAgreement,'a'*32)
  assert receipt.user_id==u.id and receipt.documents['service']['digest']==terms['service']
+
+
+def test_readonly_probe_never_signs_charges_or_changes_enablement(ledger,monkeypatch):
+ db,t,u,e=ledger
+ renew.admin_save(renew.ConfigIn(expected_revision=0,sign_scene='INDUSTRY|SYNTHETIC'),db,u)
+ calls=[]
+ def query(config,material,method,biz):
+  calls.append(method)
+  assert method=='alipay.user.agreement.query' and len(biz['external_agreement_no'])==32
+  assert config.encryption_mode=='none'
+  return dict(code='40004',sub_code='USER_AGREEMENT_NOT_EXIST',sub_msg='DO_NOT_STORE_UPSTREAM')
+ monkeypatch.setattr(renew.gateway,'alipay_call',query)
+ result=renew.test_interface(renew.ProbeIn(expected_revision=1),db,u)
+ assert result['ok'] and calls==['alipay.user.agreement.query']
+ assert renew.admin_read(db,u)['config']['read_only_test']['current']
+ assert not renew.options(db)['enabled'] and not renew.options(db)['contract_confirmed']
+ for model in (SubscriptionRenewal,RenewalCycle,PaymentOrder,SubscriptionGrant):assert db.scalar(select(func.count()).select_from(model))==0
+ assert 'DO_NOT_STORE_UPSTREAM' not in str(renew.options(db))
+ assert cfg.get_current(db,'alipay').encryption_mode=='AES'
+ renew.admin_save(renew.ConfigIn(expected_revision=1,sign_scene='INDUSTRY|OTHER'),db,u)
+ assert not renew.admin_read(db,u)['config']['read_only_test']['current']
+
+
+@pytest.mark.parametrize('answer',[dict(code='40006',sub_code='isv.insufficient-isv-permissions'),dict(code='10000'),None])
+def test_probe_permission_unexpected_or_bad_signature_cannot_pass(ledger,monkeypatch,answer):
+ db,t,u,e=ledger
+ renew.admin_save(renew.ConfigIn(expected_revision=0,sign_scene='INDUSTRY|SYNTHETIC'),db,u)
+ def query(*args):
+  if answer is None:raise renew.gateway.PaymentError('DO_NOT_STORE_SECRET')
+  return answer
+ monkeypatch.setattr(renew.gateway,'alipay_call',query)
+ result=renew.test_interface(renew.ProbeIn(expected_revision=1),db,u)
+ assert not result['ok'] and 'DO_NOT_STORE_SECRET' not in str(result)
+ assert not renew.options(db)['enabled']
+
+
+def test_probe_stale_result_does_not_overwrite_saved_settings(ledger,monkeypatch):
+ db,t,u,e=ledger
+ renew.admin_save(renew.ConfigIn(expected_revision=0,sign_scene='INDUSTRY|SYNTHETIC'),db,u)
+ def changed(*args):
+  row=db.get(PlatformBusinessConfig,'alipay_renewal');row.value={**row.value,'sign_scene':'INDUSTRY|CHANGED'};row.revision+=1;db.commit()
+  return dict(code='40004',sub_code='USER_AGREEMENT_NOT_EXIST')
+ monkeypatch.setattr(renew.gateway,'alipay_call',changed)
+ with pytest.raises(HTTPException,match='校验期间配置已变化'):renew.test_interface(renew.ProbeIn(expected_revision=1),db,u)
+ assert renew.options(db)['sign_scene']=='INDUSTRY|CHANGED' and 'read_only_test' not in renew.options(db)
