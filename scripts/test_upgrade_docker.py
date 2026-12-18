@@ -108,6 +108,10 @@ def test_docker_failure_injections_restore_service_and_block_cutover(isolated_st
     from upgrade_ops.workflow import Workflow
     from upgrade_ops.core import Halt,atomic
     directory,prefix,base,python,probe,names=isolated_stack
+    # Earlier worker tests leave the clone API connected. This scenario owns a
+    # separate writer and must stop that clone before checking PG exclusivity.
+    if prefix+'_api' in names:
+        command(['docker','stop',prefix+'_api'])
     # This test also works alone; use a synthetic sleeping service as the original writer process.
     source=prefix+'_writer'
     command(base()+['true'])
