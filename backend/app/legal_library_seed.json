@@ -14398,107 +14398,119 @@
     },
     {
       "path": "backend/app/subscription_renewal.py",
-      "sha256": "ac184c62f9047f88b4a084323a30ae11c505a922bb1e61912b5eadca28d4e22f",
+      "sha256": "1d445daa68aec57e6e3b5432cbac23ec331364b04f4d917585d4476bcad36b82",
       "symbols": [
         {
           "name": "serial",
-          "line": 27
+          "line": 28
         },
         {
           "name": "options",
-          "line": 40
+          "line": 41
         },
         {
           "name": "out",
-          "line": 44
+          "line": 45
         },
         {
           "name": "owned",
-          "line": 47
+          "line": 48
         },
         {
           "name": "config_for",
-          "line": 52
+          "line": 53
         },
         {
           "name": "call",
-          "line": 60
+          "line": 61
         },
         {
           "name": "agreement_biz",
-          "line": 64
+          "line": 65
         },
         {
           "name": "inspect_agreement",
-          "line": 68
+          "line": 69
         },
         {
-          "name": "ConfigIn",
-          "line": 85
+          "name": "probe_fingerprint",
+          "line": 86
         },
         {
-          "name": "admin_read",
+          "name": "ProbeIn",
+          "line": 92
+        },
+        {
+          "name": "test_interface",
           "line": 97
         },
         {
+          "name": "ConfigIn",
+          "line": 128
+        },
+        {
+          "name": "admin_read",
+          "line": 140
+        },
+        {
           "name": "admin_save",
-          "line": 102
+          "line": 146
         },
         {
           "name": "read",
-          "line": 112
+          "line": 159
         },
         {
           "name": "StartIn",
-          "line": 115
+          "line": 162
         },
         {
           "name": "begin",
-          "line": 123
-        },
-        {
-          "name": "sign_url",
-          "line": 143
-        },
-        {
-          "name": "continue_sign",
-          "line": 151
-        },
-        {
-          "name": "refresh",
-          "line": 158
-        },
-        {
-          "name": "_refresh",
-          "line": 161
-        },
-        {
-          "name": "cancel",
           "line": 170
         },
         {
-          "name": "_cancel",
-          "line": 173
-        },
-        {
-          "name": "process",
-          "line": 185
-        },
-        {
-          "name": "_process",
+          "name": "sign_url",
           "line": 190
         },
         {
+          "name": "continue_sign",
+          "line": 198
+        },
+        {
+          "name": "refresh",
+          "line": 205
+        },
+        {
+          "name": "_refresh",
+          "line": 208
+        },
+        {
+          "name": "cancel",
+          "line": 217
+        },
+        {
+          "name": "_cancel",
+          "line": 220
+        },
+        {
+          "name": "process",
+          "line": 232
+        },
+        {
+          "name": "_process",
+          "line": 237
+        },
+        {
           "name": "finish_cycle",
-          "line": 245
+          "line": 292
         },
         {
           "name": "tick",
-          "line": 255
+          "line": 302
         },
         {
           "name": "start",
-          "line": 261
+          "line": 308
         }
       ],
       "usage_indices": [
