@@ -10,7 +10,9 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
 if [ -n "$DIR" ] && [ -f "$DIR/install.sh" ]; then
+  if [ "$#" -gt 0 ]; then cd "$DIR"; exec python3 scripts/safe-upgrade.py "$@"; fi
   exec bash "$DIR/install.sh" "$@"
 fi
 # 通过管道执行(无本地文件)时,拉取最新 install.sh 运行
-curl -fsSL "https://raw.githubusercontent.com/lsgoodlionel/CW2.0/main/install.sh" | bash
+echo "升级须先下载固定发布源码并执行 ./upgrade.sh --release vX.Y.Z --check；禁止通过移动main管道直接升级。" >&2
+exit 1

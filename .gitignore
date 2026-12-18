@@ -30,3 +30,10 @@ WX/
 /build/
 .buildvenv/
 packaging/_selftest.sh
+
+# 本机升级登记与互斥/后台任务状态（含私有路径，不提交）
+.cw2-upgrade.json
+.cw2-upgrade.lock
+.cw2-launch.lock
+.cw2-active-job
+.upgrade-completed.json

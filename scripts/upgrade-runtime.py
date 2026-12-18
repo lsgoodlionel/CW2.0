@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""独占容器内的升级证据工具；只输出摘要和结构，不输出行正文或凭据。"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+
+sys.path.insert(0, os.environ.get('CW_UPGRADE_APP_ROOT','/app'))
+
+
+def digest(value):
+    def encode(v):
+        if isinstance(v,(date,datetime)):return v.isoformat()
+        if isinstance(v,Decimal):return str(v)
+        if isinstance(v,bytes):return v.hex()
+        raise TypeError()
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,default=encode,separators=(',',':')).encode()).hexdigest()
+
+
+def files():
+    root=Path(os.environ['UPLOAD_DIR']);out={}
+    for path in sorted(root.rglob('*')):
+        if path.is_symlink():raise ValueError('symlink')
+        if path.is_file() and path.name!='.cw2-maintenance':
+            h=hashlib.sha256()
+            with path.open('rb') as f:
+                for data in iter(lambda:f.read(1024*1024),b''):h.update(data)
+            # filenames can contain private business data; only their hashes leave this probe.
+            out[hashlib.sha256(path.relative_to(root).as_posix().encode()).hexdigest()]=[path.stat().st_size,h.hexdigest()]
+    return out
+
+
+def snapshot(engine):
+    from sqlalchemy import MetaData, Table, inspect, select
+    tables={}
+    with engine.connect() as c:
+        if engine.dialect.name=='postgresql':c.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        inspector=inspect(c)
+        for name in sorted(inspector.get_table_names()):
+            table=Table(name,MetaData(),autoload_with=c);pk=[x.name for x in table.primary_key]
+            if not pk:raise ValueError('missing primary key')
+            rows={}
+            for row in c.execute(select(table)).mappings():
+                key=digest([row[x] for x in pk]);rows[key]=digest(dict(row))
+            tables[name]={'columns':{x.name:str(x.type) for x in table.columns},'pk':pk,'rows':rows}
+        # Restrict facts to IDs and template types. Used to compute the exact missing type set before startup.
+        facts={}
+        for name,columns in [('tenants',['id']),('workflow_definitions',['id','tenant_id','biz_type'])]:
+            if name in tables:
+                table=Table(name,MetaData(),autoload_with=c)
+                facts[name]=[dict(r) for r in c.execute(select(*(table.c[x] for x in columns))).mappings()]
+    return {'tables':tables,'facts':facts}
+
+
+def isolated(engine):
+    if os.environ.get('CW_UPGRADE_ISOLATED')!='1' or not engine.url.database.startswith('cw_upgrade_'):
+        raise ValueError('not isolated')
+
+
+def guard(engine):
+    from sqlalchemy import inspect, text
+    isolated(engine);ins=inspect(engine);names=ins.get_table_names();counts={}
+    with engine.begin() as c:
+        for name,fields in {'platform_mail_config':['enabled'],'transaction_connections':['enabled','auto_sync','auto_draft'],
+                'platform_backup_settings':['enabled']}.items():
+            if name not in names:continue
+            cols={x['name'] for x in ins.get_columns(name)}
+            for field in fields:
+                if field in cols:
+                    counts[name+'.'+field]=c.execute(text(f'UPDATE "{name}" SET "{field}"=false WHERE "{field}"=true')).rowcount
+        for name in ('platform_backup_jobs','provider_messages'):
+            if name in names:
+                counts[name]=c.execute(text(f"UPDATE {name} SET state='upgrade_isolated' WHERE state IN ('queued','running','received')")).rowcount
+        if 'platform_business_config' in names:
+            # JSON value contains public renewal parameters plus enabled flag. Preserve all other parameters.
+            from app.billing_models import PlatformBusinessConfig
+            table=PlatformBusinessConfig.__table__
+            rows=c.execute(table.select()).mappings().all()
+            for row in rows:
+                for col in table.columns:
+                    value=row[col.name]
+                    if isinstance(value,dict) and ('enabled' in value) and ('renewal' in str(row.get('key',''))):
+                        c.execute(table.update().where(table.c.key==row['key']).values({col.name:{**value,'enabled':False}}))
+        if 'users' in names:
+            counts['sessions']=c.execute(text('UPDATE users SET auth_version=COALESCE(auth_version,0)+1')).rowcount
+        if 'subscription_renewals' in names:
+            counts['renewals']=c.execute(text("UPDATE subscription_renewals SET state='paused' WHERE state IN ('active','pending')")).rowcount
+    return counts
+
+
+def expected(before,after,engine):
+    """精确校验旧行/ID保持，仅允许空新模型及缺失的系统审批定义/步骤。"""
+    from sqlalchemy import inspect, MetaData, Table, select
+    from app.workflow_presets import CATALOG, MARKER
+    from app.voucher_approval import PRESET
+    tables=after['tables'];old=before['tables'];changes={}
+    allowed={'subscription_renewals','renewal_cycles','registration_agreements'}
+    if set(old)-set(tables):raise ValueError('table removed')
+    for name in set(tables)-set(old):
+        if name not in allowed or tables[name]['rows']:raise ValueError('unexpected new table')
+        from app.database import Base
+        model=Base.metadata.tables[name]
+        if set(tables[name]['columns'])!={x.name for x in model.columns}:raise ValueError('new table columns')
+        changes[name]=0
+    for name,table in old.items():
+        current=tables[name]
+        if table['columns']!=current['columns'] or table['pk']!=current['pk']:raise ValueError('schema changed')
+        if any(current['rows'].get(key)!=value for key,value in table['rows'].items()):raise ValueError('old row changed')
+        added=set(current['rows'])-set(table['rows'])
+        if added:
+            if name not in ('workflow_definitions','workflow_steps'):raise ValueError('unexpected additions')
+            changes[name]=len(added)
+    # Calculate missing definitions from ANY old definition, including disabled/custom/empty.
+    tenants=[r['id'] for r in before['facts'].get('tenants',[])]
+    present={(r['tenant_id'],r['biz_type']) for r in before['facts'].get('workflow_definitions',[])}
+    wanted={(tid,kind):(title,steps) for tid in tenants for kind,title,steps,_ in CATALOG
+        if kind!='transaction_review' and (tid,kind) not in present}
+    if changes.get('workflow_definitions',0)!=len(wanted):raise ValueError('definition count')
+    wanted_steps=0
+    with engine.connect() as c:
+        defs=Table('workflow_definitions',MetaData(),autoload_with=c);steps=Table('workflow_steps',MetaData(),autoload_with=c)
+        old_ids={r['id'] for r in before['facts'].get('workflow_definitions',[])}
+        for row in c.execute(select(defs)).mappings():
+            if row['id'] in old_ids:continue
+            key=(row['tenant_id'],row['biz_type']);title,chain=wanted.pop(key)
+            marker=PRESET if row['biz_type'] in ('voucher','voucher_large') else MARKER
+            if row['name']!=title+'（系统预设）' or row['note']!=marker or not row['is_active']:raise ValueError('seed definition')
+            actual=c.execute(select(steps).where(steps.c.definition_id==row['id']).order_by(steps.c.step_no)).mappings().all()
+            if [(x['step_no'],x['name'],x['approver_type'],x['approver_employee_id'],x['approver_role']) for x in actual]!=[(i,n,r,None,None) for i,(n,r) in enumerate(chain,1)]:raise ValueError('seed steps')
+            wanted_steps+=len(chain)
+    if wanted or changes.get('workflow_steps',0)!=wanted_steps:raise ValueError('unmatched seeds')
+    return changes
+
+
+def session_sample(engine,action):
+    isolated(engine)
+    from sqlalchemy.orm import Session
+    from app import models,auth_svc
+    from datetime import timezone
+    import secrets
+    if action=='seed-session':
+        password=secrets.token_urlsafe(24)
+        with Session(engine) as db:
+            user=models.User(username='cw_upgrade_sample',email='cw-upgrade@example.invalid',email_verified_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                password_hash=auth_svc.hash_password(password),is_super_admin=True,is_active=True)
+            db.add(user);db.flush()
+            # Prevent legacy empty-membership bootstrap from changing the sample baseline at startup.
+            db.add(models.TenantMembership(user_id=user.id,tenant_id=1,is_active=False,is_tenant_admin=False))
+            db.commit();token=auth_svc.make_token(user.id,None)
+        Path('/data/uploads/.sample-session.json').write_text(json.dumps({'token':token,'password':password}))
+        os.chmod('/data/uploads/.sample-session.json',0o600)
+        return {'synthetic_only':True}
+    import urllib.request, urllib.error
+    source=json.loads(Path('/data/uploads/.sample-session.json').read_text())
+    def request(path,token='',body=None):
+        req=urllib.request.Request('http://'+os.environ['CW_CLONE_API']+':8000'+path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
+        try:
+            with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
+        except urllib.error.HTTPError as exc:return exc.code,{}
+    status,_=request('/api/auth/me',source['token'])
+    if status!=401:raise ValueError('old session accepted')
+    status,new=request('/api/auth/login',body={'username':'cw-upgrade@example.invalid','password':source['password']})
+    if status!=200:raise ValueError('fresh login failed')
+    status,_=request('/api/auth/me',new['token'])
+    if status!=200:raise ValueError('fresh session failed')
+    Path('/data/uploads/.sample-session.json').unlink()
+    return {'synthetic_only':True,'old_session':401,'login':200,'new_session':200}
+
+
+def main():
+    action=sys.argv[1]
+    if action=='files':return files()
+    if action=='marker':
+        path=Path(os.environ['UPLOAD_DIR'])/'.cw2-maintenance';owner=sys.argv[3]
+        if action=='marker' and sys.argv[2]=='set':
+            if path.exists() and path.read_text()!=owner:raise ValueError('foreign marker')
+            path.write_text(owner);path.chmod(0o600)
+        else:
+            if not path.is_file() or path.read_text()!=owner:raise ValueError('foreign marker')
+            path.unlink()
+        return {'maintenance':sys.argv[2]=='set'}
+    from app import main as registered
+    from app.database import engine
+    if action=='capacity':
+        import shutil
+        from sqlalchemy import text
+        with engine.connect() as c:size=c.scalar(text('SELECT pg_database_size(current_database())'))
+        return {'database_bytes':size,'upload_bytes':sum(v[0] for v in files().values()),'upload_free_bytes':shutil.disk_usage(os.environ['UPLOAD_DIR']).free}
+    if action=='snapshot':return snapshot(engine)
+    if action=='guard':return guard(engine)
+    if action in ('seed-session','session-test'):return session_sample(engine,action)
+    if action=='compare':
+        before=json.loads(Path(sys.argv[2]).read_text());after=snapshot(engine)
+        return expected(before,after,engine)
+    if action=='serve':
+        isolated(engine)
+        import threading,uvicorn
+        @registered.app.get('/__upgrade_workers')
+        def workers():
+            from app.version import about
+            return {'threads':sorted(t.name for t in threading.enumerate() if t.is_alive()),'build':about()}
+        uvicorn.run(registered.app,host='0.0.0.0',port=8000,access_log=False)
+        return None
+    raise ValueError('unknown action')
+
+
+if __name__=='__main__':
+    try:
+        result=main()
+        if result is not None:print(json.dumps(result,sort_keys=True))
+    except Exception:
+        print('{"error":"upgrade_probe_failed"}',file=sys.stderr);sys.exit(1)

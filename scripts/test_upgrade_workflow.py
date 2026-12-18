@@ -1,0 +1,123 @@
+"""升级失败门槛、续办及下载边界。所有场景使用临时目录/合成值。"""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import hashlib
+import pytest
+
+sys.path.insert(0,str(Path(__file__).parent))
+from upgrade_ops.core import Halt,Runner,atomic,lock,download,sha
+from upgrade_ops.workflow import Workflow
+
+
+def test_atomic_checkpoint_is_private_and_refuses_links(tmp_path):
+    path=tmp_path/'state.json';atomic(path,{'stage':'backup','exit':0})
+    assert json.loads(path.read_text())['exit']==0 and path.stat().st_mode&0o777==0o600
+    link=tmp_path/'link';link.symlink_to(path)
+    with pytest.raises(Halt):atomic(link,'no')
+    assert json.loads(path.read_text())['exit']==0
+
+
+def test_single_host_exclusion(tmp_path):
+    with lock(tmp_path/'lock'):
+        with pytest.raises(Halt):
+            with lock(tmp_path/'lock'):pass
+
+
+def test_dual_stream_logs_never_emit_sensitive_output(tmp_path):
+    runner=Runner(tmp_path,tmp_path/'logs')
+    p=runner.run([sys.executable,'-c',"import sys;print('synthetic-secret');print('sql-sensitive',file=sys.stderr)"],op='fixture')
+    assert p.returncode==0
+    out=(tmp_path/'logs/stdout.jsonl').read_text();err=(tmp_path/'logs/stderr.jsonl').read_text()
+    assert 'synthetic-secret' not in out and 'sql-sensitive' not in err
+    assert json.loads(out)['bytes']>0 and json.loads(err)['bytes']>0
+    assert json.loads(err)['exit']==0
+
+
+def test_bounded_command_timeout_leaves_failure_evidence(tmp_path):
+    runner=Runner(tmp_path,tmp_path/'logs')
+    with pytest.raises(Halt,match='timeout'):runner.run([sys.executable,'-c','import time;time.sleep(3)'],op='timeout_fixture',timeout=.05)
+    assert json.loads((tmp_path/'logs/stderr.jsonl').read_text())['exit']==124
+
+
+@pytest.fixture
+def ranged(tmp_path):
+    body=b'cw2-official-content'*5000
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*_):pass
+        def do_GET(self):
+            value=self.headers.get('Range');start=int(value.split('=')[1].split('-')[0]) if value else 0
+            end=int(value.split('-')[1]) if value and value.split('-')[1] else len(body)-1
+            self.send_response(206 if value else 200)
+            self.send_header('Content-Range',f'bytes {start}-{min(end,len(body)-1)}/{len(body)}');self.end_headers();self.wfile.write(body[start:end+1])
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    yield {'name':'fixture.tar.gz','size':len(body),'digest':'sha256:'+hashlib.sha256(body).hexdigest(),'browser_download_url':f'http://127.0.0.1:{server.server_port}/fixture'},body
+    server.shutdown();thread.join()
+
+
+def test_resume_ranges_and_official_checksum(tmp_path,ranged):
+    asset,body=ranged;partial=tmp_path/'fixture.tar.gz.partial';partial.write_bytes(body[:1024])
+    runner=Runner(tmp_path,tmp_path/'logs');target=download(asset,tmp_path,[],runner)
+    assert target.read_bytes()==body and not partial.exists()
+    assert download(asset,tmp_path,[],runner)==target
+    assert json.loads((tmp_path/'fixture.tar.gz.sources.json').read_text())['official_sample_sha256']==hashlib.sha256(body[:65536]).hexdigest()
+
+
+def test_full_length_bad_partial_never_becomes_official(tmp_path,ranged):
+    asset,body=ranged;(tmp_path/'fixture.tar.gz.partial').write_bytes(b'x'*len(body))
+    with pytest.raises(Halt,match='digest'):download(asset,tmp_path,[],Runner(tmp_path,tmp_path/'logs'))
+    assert not (tmp_path/'fixture.tar.gz').exists()
+
+
+def wf(tmp_path):
+    return Workflow(tmp_path,{'project':'synthetic','backup_root':str(tmp_path/'jobs'),'engine_id':'synthetic'},tmp_path/'jobs/upgrade-fixture')
+
+
+def test_failed_backup_restores_service_and_never_completes(tmp_path,monkeypatch):
+    workflow=wf(tmp_path);workflow.state['minimum_bytes']=1
+    events=[]
+    monkeypatch.setattr(workflow,'probe',lambda *a,**kw: {'database_bytes':1,'upload_bytes':1,'upload_free_bytes':10**10} if a[0]==['capacity'] else (_ for _ in ()).throw(Halt('injected_dump_failure')))
+    monkeypatch.setattr(workflow,'stop_old',lambda:events.append('stop'))
+    monkeypatch.setattr(workflow,'restart_old',lambda:events.append('restore'))
+    with pytest.raises(Halt):workflow.backup()
+    assert events==['stop','restore'] and not (workflow.job/'backup/complete.json').exists()
+
+
+def test_open_intent_never_automatically_overwrites_new_business(tmp_path):
+    workflow=wf(tmp_path);workflow.state['opened_intent']=True
+    with pytest.raises(Halt,match='manual_recovery'):workflow.recover()
+
+
+def test_checkpoint_does_not_claim_running_stage_passed(tmp_path):
+    workflow=wf(tmp_path)
+    with pytest.raises(Halt):workflow.stage('clone',lambda:(_ for _ in ()).throw(Halt('fault')))
+    value=json.loads(workflow.state_path.read_text())
+    assert value['stages']['clone']['status']=='failed' and not (workflow.job/'completed.json').exists()
+
+
+def test_retain_only_three_restored_points_and_preserve_failed_diagnostics(tmp_path):
+    workflow=wf(tmp_path);workflow.job.mkdir(parents=True,exist_ok=True)
+    dirs=[]
+    for n in range(5):
+        d=workflow.job.parent/f'upgrade-{n}';b=d/'backup';b.mkdir(parents=True);(b/'file').write_text('synthetic')
+        atomic(b/'complete.json',{'owner':'synthetic:synthetic','restore_verified':True,'checksums':{'file':sha(b/'file')}})
+        atomic(d/'checkpoint.json',{'status':'completed'})
+        (d/'log.json').write_text('{}');dirs.append(d)
+    b=workflow.job/'backup';b.mkdir();(b/'file').write_text('current')
+    atomic(b/'complete.json',{'owner':'synthetic:synthetic','restore_verified':True,'checksums':{'file':sha(b/'file')}})
+    failed=workflow.job.parent/'upgrade-failed';failed.mkdir();(failed/'evidence').write_text('preserve')
+    workflow.retain()
+    assert sum((d/'backup').exists() for d in [*dirs,workflow.job])==3
+    assert all((d/'log.json').exists() for d in dirs) and (failed/'evidence').exists()
+
+
+def test_same_stage_cannot_enter_a_third_failed_attempt(tmp_path):
+    workflow=wf(tmp_path)
+    for _ in range(2):
+        with pytest.raises(Halt):workflow.stage('dump',lambda:(_ for _ in ()).throw(Halt('injected')))
+    with pytest.raises(Halt,match='failed_twice'):workflow.stage('dump',lambda:None)
+    assert workflow.state['stages']['dump']['attempts']==2

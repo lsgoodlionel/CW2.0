@@ -55,6 +55,28 @@ else
   info "已存在 .env,沿用现有配置。"
 fi
 
+# 已有部署统一由持久安全状态机处理；禁止绕过原生备份/隔离恢复门槛。
+if [ -f .deployed_sha ]; then
+  err "已有部署请使用 ./upgrade.sh --release vX.Y.Z --check / --start。"
+  exit 1
+fi
+VERIFIED_INSTALL=0
+if [ -n "${CW_VERIFIED_INSTALL_PLAN:-}" ]; then
+  python3 - "$CW_VERIFIED_INSTALL_PLAN" <<'PYINSTALL'
+import json,os,subprocess,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+if p.is_symlink() or p.stat().st_mode&0o077:raise SystemExit('首次安装计划须为受限普通文件')
+d=json.loads(p.read_text());head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+if not d.get('isolated_five_workers_restart') or d.get('commit')!=head:raise SystemExit('首次安装固定身份/隔离门槛不符')
+for component,image in d['images'].items():
+ v=json.loads(subprocess.check_output(['docker','image','inspect',image['config']]))[0]
+ if v['Id']!=image['config'] or v['Config'].get('Labels',{}).get('org.opencontainers.image.revision')!=head:raise SystemExit('首次安装缓存镜像身份不符')
+PYINSTALL
+  VERIFIED_INSTALL=1
+fi
+[ "$VERIFIED_INSTALL" = "1" ] || { err "首次安装请使用固定RELEASE的install.sh，先完成隔离验证。"; exit 1; }
+
 # 优先使用当前提交的不可混淆镜像标签。正式 Release 使用 vX.Y.Z，
 # 其他提交使用 CI 的 sha-XXXXXXX。已固定的旧镜像不得冒充本次源码部署。
 HEAD_SHA="$(git -c "safe.directory=$(pwd)" rev-parse HEAD 2>/dev/null || true)"
@@ -85,13 +107,16 @@ if [ -n "$HEAD_SHA" ]; then
   for service in BACKEND FRONTEND; do
     variable="${service}_IMAGE"
     expected="ghcr.io/lsgoodlionel/cw2-${service,,}:${IMAGE_TAG}"
+    if [ "$VERIFIED_INSTALL" = "1" ]; then
+      expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"][sys.argv[2]]["ref"])' "$CW_VERIFIED_INSTALL_PLAN" "${service,,}")"
+    fi
     explicit="${!variable:-}"
     pinned="$(grep -E "^${variable}=" .env | tail -1 | cut -d= -f2- || true)"
     if [ -n "$explicit" ] && [ "$explicit" != "$expected" ]; then
       err "${variable} 环境变量与当前提交不符，请移除该覆盖后重试。"
       exit 1
     fi
-    if [ -n "$pinned" ] && [[ ! "$pinned" =~ ^ghcr\.io/lsgoodlionel/cw2-${service,,}:(sha-[0-9a-f]{7}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+    if [ "$VERIFIED_INSTALL" != "1" ] && [ -n "$pinned" ] && [[ ! "$pinned" =~ ^ghcr\.io/lsgoodlionel/cw2-${service,,}:(sha-[0-9a-f]{7}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
       err "${variable} 为非本仓库管理的镜像，已停止自动升级。"
       exit 1
     fi
@@ -135,32 +160,8 @@ rollback() {
   err "旧版服务未恢复健康,请检查备份与后端日志。"
 }
 
-# 3. 启动:优先拉取预构建镜像(GHCR,免服务器本地 pip/npm 构建);失败回退本地构建
-if [ "${FORCE_BUILD:-0}" = "1" ]; then
-  info "FORCE_BUILD=1,本地构建并启动..."
-  $DC "${UP_ARGS[@]}" --build backend frontend || { rollback; exit 1; }
-elif [ "${CW_USE_VERIFIED_LOCAL_IMAGES:-0}" = "1" ]; then
-  info "使用已核验的本地发布镜像，不访问镜像仓库..."
-  for component in backend frontend; do
-    ref="ghcr.io/lsgoodlionel/cw2-${component}:sha-${HEAD_SHA:0:7}"
-    if [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null)" != "$HEAD_SHA" ]; then
-      err "本地 ${component} 镜像缺失或构建提交不匹配，未切换容器。"
-      exit 1
-    fi
-  done
-  $DC "${UP_ARGS[@]}" --no-build --pull never backend frontend || { rollback; exit 1; }
-elif timeout 180 $DC pull backend frontend >/dev/null 2>&1; then
-  info "已拉取预构建镜像(GHCR),直接启动(免本地构建)..."
-  $DC "${UP_ARGS[@]}" --no-build backend frontend || { rollback; exit 1; }
-else
-  if [ -n "$OLD_BACKEND_ID" ] && [ -n "$OLD_FRONTEND_ID" ]; then
-    err "预构建镜像拉取失败或超时;现有服务保持运行。若确需本地构建,请显式设置 FORCE_BUILD=1。"
-    exit 1
-  fi
-  warn "首次安装无法拉取预构建镜像,回退本地构建..."
-  diagnose_docker_hub_ipv6
-  $DC "${UP_ARGS[@]}" --build backend frontend || { rollback; exit 1; }
-fi
+# 3. 仅使用已由固定发布元数据和隔离运行核验的本地镜像，禁止隐式构建。
+$DC up -d --no-build --pull never backend frontend || { rollback; exit 1; }
 
 # 4. 健康检查
 info "等待服务就绪..."

@@ -162,6 +162,8 @@ def route(db,row):
 
 
 def tick():
+    from .upgrade_guard import active
+    if active():return
     set_current_tenant(None)
     with SessionLocal() as db:
         payments.lock(db)
