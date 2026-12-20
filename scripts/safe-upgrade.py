@@ -24,8 +24,11 @@ def main():
     for flag in ('init','check','dry-run','start','status','resume','run-job','prepare-install'):modes.add_argument('--'+flag,action='store_true')
     p.add_argument('--project');p.add_argument('--expect-host');p.add_argument('--public-url');p.add_argument('--backup-root',type=Path)
     p.add_argument('--registry-mirror',action='append',default=[]);p.add_argument('--download-mirror',action='append',default=[])
+    p.add_argument('--clone-subnet',help='本任务独占私有IPv4 CIDR；创建前核全部Docker网络及宿主路由')
     p.add_argument('--job',type=Path)
     a=p.parse_args();root=a.app_dir.absolute()
+    if a.clone_subnet and not (a.init or a.prepare_install or a.start or a.check or a.dry_run):
+        raise Halt('clone_subnet_requires_new_job')
     if root.resolve()!=root:raise Halt('real_repository_path_required')
     if a.prepare_install:
         from upgrade_ops.core import release
@@ -33,7 +36,7 @@ def main():
         if (root/'.deployed_sha').exists():raise Halt('existing_deployment_requires_upgrade_workflow')
         if not a.release:raise Halt('fixed_release_required')
         job=root/'backups/upgrades'/('install-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+secrets.token_hex(4))
-        workflow=Workflow(root,{'project':a.project or 'cw2','registry_mirrors':a.registry_mirror,'download_mirrors':a.download_mirror},job)
+        workflow=Workflow(root,{'project':a.project or 'cw2','registry_mirrors':a.registry_mirror,'download_mirrors':a.download_mirror,'clone_subnet':a.clone_subnet},job)
         with lock(root/'.cw2-upgrade.lock'):
             identity=release(a.release,a.allow_prerelease)
             if workflow.run(['git','status','--porcelain'],'fresh_git_status').stdout.strip():raise Halt('fresh_checkout_not_clean')
@@ -66,7 +69,8 @@ def main():
         profile={'format':1,'hostname':a.expect_host,'project':a.project,'public_url':a.public_url.rstrip('/'),'backup_root':str(backups),
             'engine_id':runner.json(['docker','info','--format','{{json .}}'],op='register_engine')['ID'],
             'uploads_volume':volume(container('backend'),'/data/uploads'),'db_volume':volume(container('db'),'/var/lib/postgresql/data'),
-            'registry_mirrors':a.registry_mirror,'download_mirrors':a.download_mirror}
+            'registry_mirrors':a.registry_mirror,'download_mirrors':a.download_mirror,'clone_subnet':a.clone_subnet}
+        if a.clone_subnet is None:profile.pop('clone_subnet')
         if profile_path.exists() and json.loads(profile_path.read_text())!=profile:raise Halt('existing_registration_differs')
         atomic(profile_path,profile);print('已登记目标主机、Compose项目及数据卷；未部署。');return
     if profile_path.is_symlink() or not profile_path.is_file() or profile_path.stat().st_mode&0o077:raise Halt('private_registration_required')
@@ -77,7 +81,10 @@ def main():
         else:jobs=sorted(base.glob('upgrade-*'),reverse=True)[:1]
         if not jobs:print('尚无升级任务');return
         state=json.loads((jobs[0]/'checkpoint.json').read_text())
-        print(json.dumps({k:state.get(k) for k in ('id','status','phase','failure','completed_at')},ensure_ascii=False,indent=2));return
+        summary={k:state.get(k) for k in ('id','status','phase','failure','completed_at')}
+        stage=state.get('stages',{}).get(state.get('phase'),{})
+        if stage.get('diagnostic'):summary['diagnostic']=stage['diagnostic']
+        print(json.dumps(summary,ensure_ascii=False,indent=2));return
     if a.resume or a.run_job:
         if not a.job or a.job.parent.resolve()!=base or a.job.is_symlink():raise Halt('registered_job_required')
         workflow=Workflow(root,profile,a.job)
@@ -96,6 +103,7 @@ def main():
         stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         job=base/('upgrade-'+stamp+'-'+secrets.token_hex(4));job.mkdir(parents=True,mode=0o700)
         workflow=Workflow(root,profile,job)
+        if a.clone_subnet:workflow.state['requested_clone_subnet']=a.clone_subnet
         with lock(root/'.cw2-upgrade.lock'):plan=workflow.preflight(a.release,a.allow_prerelease)
         if a.check or a.dry_run:
             workflow.state['status']='checked_no_deployment_changes';workflow.save();print(json.dumps(plan,ensure_ascii=False,indent=2));return

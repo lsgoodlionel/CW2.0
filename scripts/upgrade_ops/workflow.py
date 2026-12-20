@@ -1,5 +1,6 @@
 """固定制品到本机Compose的有界状态机；从不自动调用业务网关。"""
 import copy
+import ipaddress
 from datetime import datetime,timezone
 import io
 import json
@@ -134,8 +135,10 @@ class Workflow:
         self.state['phase']=name;self.state['stages'][name]={'status':'running','started_at':time.time(),'attempts':attempts};self.save()
         begin=time.monotonic()
         try:
-            result=fn();self.state['stages'][name].update(status='passed',seconds=round(time.monotonic()-begin,3));self.save();return result
-        except BaseException:
+            result=fn();self.state['stages'][name].update(status='passed',seconds=round(time.monotonic()-begin,3));self.state.pop('failure',None);self.save();return result
+        except BaseException as exc:
+            if isinstance(exc,Halt) and hasattr(exc,'diagnostic'):
+                self.state['stages'][name]['diagnostic']=exc.diagnostic
             self.state['stages'][name].update(status='failed',seconds=round(time.monotonic()-begin,3));self.save();raise
     def acquire(self):
         identity=self.state['release'];commit=identity['commit'];tag=identity['tag']
@@ -171,8 +174,15 @@ class Workflow:
             ranked=sorted(scored)
             candidates=[ranked[0][1]] if ranked else []
             if image['ref'] not in candidates:candidates.append(image['ref'])
+            attempts=self.state.setdefault('pull_attempts',{}).setdefault(component,[])
             for ref in candidates:
+                if len(attempts)>=2 or any(entry['ref']==ref for entry in attempts):continue
+                entry={'ref':ref,'status':'started'}
+                attempts.append(entry)
+                self.save()
                 p=self.run(['docker','pull','--platform','linux/amd64',ref],'fixed_child_pull',timeout=180,check=False)
+                entry.update(status='finished',exit=p.returncode)
+                self.save()
                 if p.returncode==0:break
             else:
                 for ext in ('.json','.tar.gz'):
@@ -182,25 +192,65 @@ class Workflow:
                     '--version',tag,'--commit',commit,'--component',component],'official_offline_load',timeout=300)
             self.verify_image(image)
         self.save()
+    def wait_postgres(self,dbname,op,seconds=60):
+        deadline=time.monotonic()+seconds;stable=0
+        # Official entrypoint's temporary server only listens on a Unix socket.
+        # Explicit TCP and a query against the intended DB reject that server.
+        while time.monotonic()<deadline:
+            p=self.run(['docker','exec',self.prefix+'_db','sh','-c',
+                'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=2; exec psql -h 127.0.0.1 -U cw_upgrade -d "$1" -XAt -v ON_ERROR_STOP=1 -c "SELECT 1"','cw-readiness',dbname],op,timeout=min(5,max(.1,deadline-time.monotonic())),check=False)
+            stable=stable+1 if p.returncode==0 and p.stdout.strip()==b'1' else 0
+            if stable>=3:return
+            time.sleep(min(1,max(0,deadline-time.monotonic())))
+        raise Halt('postgres_tcp_query_timeout')
+
+    def restore_postgres(self,dbname,archive):
+        self.run(['docker','exec','-i',self.prefix+'_db','sh','-c',
+                  'export PGPASSWORD="$POSTGRES_PASSWORD"; exec pg_restore -h 127.0.0.1 -U cw_upgrade -d "$1" --exit-on-error --no-owner --no-privileges',
+                  'cw-restore',dbname],'native_restore',stdin=archive,timeout=180)
+
+    def create_clone_network(self):
+        ids=self.run(['docker','network','ls','-q'],'network_inventory').stdout.decode().split()
+        nets=self.js(['docker','network','inspect',*ids],'network_subnets') if ids else []
+        routes=self.js(['ip','-j','-4','route','show','table','all'],'host_routes')
+        occupied=[]
+        try:
+            for net in nets:
+                for cfg in net.get('IPAM',{}).get('Config') or []:
+                    if cfg.get('Subnet'):occupied.append(ipaddress.ip_network(cfg['Subnet'],strict=False))
+            for route in routes:
+                dest=route.get('dst')
+                if dest and dest not in ('default','0.0.0.0/0'):occupied.append(ipaddress.ip_network(dest,strict=False))
+            explicit=self.state.get('requested_clone_subnet',self.profile.get('clone_subnet'))
+            candidates=[ipaddress.ip_network(explicit,strict=True)] if explicit else ipaddress.ip_network('172.30.0.0/16').subnets(new_prefix=28)
+            chosen=None
+            for candidate in candidates:
+                if candidate.version!=4 or candidate.prefixlen<16 or candidate.prefixlen>28 or not any(candidate.subnet_of(block) for block in (ipaddress.ip_network('10.0.0.0/8'),ipaddress.ip_network('172.16.0.0/12'),ipaddress.ip_network('192.168.0.0/16'))):
+                    raise Halt('invalid_clone_subnet')
+                if not any(candidate.overlaps(other) for other in occupied if other.version==4):chosen=candidate;break
+        except ValueError:raise Halt('invalid_clone_subnet') from None
+        if chosen is None:raise Halt('clone_subnet_conflict' if explicit else 'clone_subnet_exhausted')
+        self.state['clone_subnet']=str(chosen);self.save()
+        self.run(['docker','network','create','--internal','--subnet',str(chosen),'--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_net'],'internal_network')
+
     def fresh_rehearsal(self):
         """首次安装无历史库：新独占PG/附件卷，完整五worker启动/重启和会话守卫。"""
         self.clone_cleanup()
         pg=self.js(['docker','image','inspect','postgres:16-alpine'],'cached_postgres')[0]
         if pg['Os']!='linux' or pg['Architecture']!='amd64':raise Halt('cached_postgres_amd64_required')
-        self.run(['docker','network','create','--internal','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_net'],'fresh_internal_network')
+        self.create_clone_network()
         for name in ('pg','uploads'):self.run(['docker','volume','create','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_'+name],'fresh_isolated_volume')
         pw=secrets.token_hex(24);dbname='cw_upgrade_'+self.state['id']
         self.envfile(self.job/'clone-db.env',{'POSTGRES_USER':'cw_upgrade','POSTGRES_PASSWORD':pw,'POSTGRES_DB':dbname})
         config=self.js(self.dc('config','--format','json'),'fresh_compose')
         values={k:str(v) for k,v in config['services']['backend']['environment'].items()}
         values.update(DATABASE_URL=f'postgresql+psycopg://cw_upgrade:{pw}@db:5432/{dbname}',CW_UPGRADE_ISOLATED='1',CW_CLONE_API=self.prefix+'_api',ERROR_REPORT_ENABLED='false',ADMIN_PASSWORD='')
+        values.pop('CW_BUILD_COMMIT',None)
+        values['AUTH_SECRET']=secrets.token_urlsafe(48)
         self.envfile(self.job/'clone.env',values)
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_db','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--network-alias','db','--env-file',str(self.job/'clone-db.env'),'-v',self.prefix+'_pg:/var/lib/postgresql/data',pg['Id']],'fresh_postgres')
-        for _ in range(30):
-            if self.run(['docker','exec',self.prefix+'_db','pg_isready','-U','cw_upgrade'],'fresh_pg_ready',timeout=5,check=False).returncode==0:break
-            time.sleep(1)
-        else:raise Halt('fresh_pg_timeout')
+        self.wait_postgres(dbname,'fresh_pg_ready')
         args=['docker','run','--rm','--pull','never','--network',self.prefix+'_net','--env-file',str(self.job/'clone.env'),'-v',self.prefix+'_uploads:/data/uploads',self.state['images']['backend']['config']]
         self.run(args+['python','-c','from app import main;from app.init_db import init_db;init_db()'],'fresh_schema')
         self.state['old']={'backend':{'Image':self.state['images']['backend']['config']}}
@@ -215,6 +265,7 @@ class Workflow:
             self.run(['docker','restart',self.prefix+'_api'],'fresh_restart');self.wait_clone();time.sleep(35)
             if self.clone_probe(['snapshot'])!=baseline:raise Halt('fresh_restart_not_idempotent')
             self.state['session']=self.clone_probe(['session-test'],rw=True)
+            self.state['tenant_matrix']=self.clone_probe(['tenant-matrix'],rw=True)
         finally:self.clone_cleanup()
         self.state['fresh_rehearsal_verified']=True;self.save()
 
@@ -280,21 +331,20 @@ class Workflow:
                 self.run(args,'cleanup_owned_clone',timeout=60)
     def clone(self):
         self.verify_backup();self.clone_cleanup()
-        self.run(['docker','network','create','--internal','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_net'],'internal_network')
+        self.create_clone_network()
         for name in ('pg','uploads'):self.run(['docker','volume','create','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_'+name],'isolated_volume')
         pw=secrets.token_hex(24);dbname='cw_upgrade_'+self.state['id']
         self.envfile(self.job/'clone-db.env',{'POSTGRES_USER':'cw_upgrade','POSTGRES_PASSWORD':pw,'POSTGRES_DB':dbname})
         values=dict(line.split('=',1) for line in (self.job/'probe.env').read_text().splitlines())
         values.update(DATABASE_URL=f'postgresql+psycopg://cw_upgrade:{pw}@db:5432/{dbname}',CW_UPGRADE_ISOLATED='1',CW_CLONE_API=self.prefix+'_api')
+        values.pop('CW_BUILD_COMMIT',None)
+        values['AUTH_SECRET']=secrets.token_urlsafe(48)
         self.envfile(self.job/'clone.env',values)
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_db','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--network-alias','db','--env-file',str(self.job/'clone-db.env'),'-v',self.prefix+'_pg:/var/lib/postgresql/data',self.state['old']['db']['Image']],'clone_postgres')
-        for _ in range(30):
-            if self.run(['docker','exec',self.prefix+'_db','pg_isready','-U','cw_upgrade'],'clone_pg_ready',timeout=5,check=False).returncode==0:break
-            time.sleep(1)
-        else:raise Halt('clone_postgres_timeout')
+        self.wait_postgres(dbname,'clone_pg_ready')
         backup=self.job/'backup'
-        self.run(['docker','exec','-i',self.prefix+'_db','pg_restore','-U','cw_upgrade','-d',dbname,'--exit-on-error','--no-owner','--no-privileges'],'native_restore',stdin=backup/'database.dump',timeout=180)
+        self.restore_postgres(dbname,backup/'database.dump')
         with tarfile.open(backup/'uploads.tar') as tar:
             if any(not (m.isfile() or m.isdir()) or m.name.startswith('/') or '..' in Path(m.name).parts for m in tar):raise Halt('unsafe_backup_tar')
         self.run(['docker','run','--rm','--pull','never','--network','none','-v',self.prefix+'_uploads:/dst','-v',str(backup)+':/backup:ro',self.state['old']['backend']['Image'],
@@ -306,16 +356,19 @@ class Workflow:
         self.state['clone_guards']=self.clone_probe(['guard'],rw=True);self.save()
         self.clone_probe(['snapshot'],output=self.job/'guarded-before.json')
         self.clone_probe(['files'],output=self.job/'guarded-files.json')
-        self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_api','--label','cw2.upgrade.job='+self.state['id'],
+        target_api=['docker','run','-d','--pull','never','--name',self.prefix+'_api','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--env-file',str(self.job/'clone.env'),'-v',self.prefix+'_uploads:/data/uploads',
-            '-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['images']['backend']['config'],'python','/upgrade-runtime.py','serve'],'clone_full_lifespan')
+            '-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['images']['backend']['config'],'python','/upgrade-runtime.py','serve']
+        self.run(target_api,'clone_full_lifespan')
         self.wait_clone();self.state['migration']=self.clone_probe(['compare'],reference='guarded-before.json')
-        time.sleep(35)
         baseline=self.clone_probe(['snapshot'])
+        time.sleep(35)
+        if self.clone_probe(['snapshot'])!=baseline:raise Halt('clone_worker_changed_database')
         if self.clone_probe(['files'])!=json.loads((self.job/'guarded-files.json').read_text()):raise Halt('clone_worker_changed_files')
         self.run(['docker','restart',self.prefix+'_api'],'restart_full_lifespan')
         self.wait_clone();time.sleep(35)
         if self.clone_probe(['snapshot'])!=baseline:raise Halt('restart_not_idempotent')
+        if self.clone_probe(['files'])!=json.loads((self.job/'guarded-files.json').read_text()):raise Halt('restart_changed_uploads')
         # Both streams are checked, since Uvicorn emits startup completion on stderr.
         log=self.run(['docker','logs',self.prefix+'_api'],'clone_startup_logs')
         if b'Application startup complete' not in log.stdout+log.stderr:raise Halt('startup_completion_not_observed')
@@ -327,6 +380,10 @@ class Workflow:
             '-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['old']['backend']['Image'],'python','/upgrade-runtime.py','serve'],'old_runtime_on_migrated_copy')
         self.wait_clone(old=True);time.sleep(35)
         if self.clone_probe(['snapshot'])!=prior:raise Halt('old_runtime_changes_migrated_data')
+        self.run(['docker','rm','-f',self.prefix+'_api'],'replace_old_clone')
+        self.run(target_api,'target_matrix_lifespan')
+        self.wait_clone()
+        self.state['tenant_matrix']=self.clone_probe(['tenant-matrix'],rw=True)
         self.state['old_on_migrated_verified']=True
         self.state['clone_runtime']={'workers':sorted(WORKERS),'restart':True,'raw_restore_verified':True,'before_first_http_guard':True,'host_ports':False,'internal_network':True}
         self.save()
@@ -477,6 +534,11 @@ class Workflow:
             if resume and self.state.get('cut_intent'):
                 self.recover();raise Halt('interrupted_switch_recovered_review_before_new_job')
             if resume and self.state.get('source_stopped'):self.restart_old()
+            if self.state.get('failure'):
+                self.state.setdefault('failure_history',[]).append({'phase':self.state.get('phase'),'failure':self.state.pop('failure'),'at':time.time()})
+            if (self.job/'exit.json').exists():
+                atomic(self.job/'previous-exit.json',json.loads((self.job/'exit.json').read_text()))
+                (self.job/'exit.json').unlink()
             self.state['status']='running';self.state['pid']=os.getpid();self.save()
             try:
                 for name,fn in [('acquire',self.acquire),('backup',self.backup),('clone',self.clone),('switch',self.switch),('retention',self.retain)]:

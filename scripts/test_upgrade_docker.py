@@ -27,9 +27,10 @@ def isolated_stack(tmp_path_factory):
         command(['docker','network' if kind=='net' else 'volume','create',*(['--internal'] if kind=='net' else []),prefix+'_'+kind])
     try:
         command(['docker','run','-d','--pull','never','--name',prefix+'_db','--network',prefix+'_net','--network-alias','db','--env-file',str(env),'-v',prefix+'_pg:/var/lib/postgresql/data','postgres:16-alpine']);names.append(prefix+'_db')
-        for _ in range(30):
-            if command(['docker','exec',prefix+'_db','pg_isready','-U','cw_upgrade'],check=False).returncode==0:break
-            time.sleep(1)
+        from upgrade_ops.workflow import Workflow
+        readiness=Workflow(ROOT,{'project':'synthetic'},directory/'readiness')
+        readiness.prefix=prefix
+        readiness.wait_postgres('cw_upgrade_acceptance','entrypoint_ready')
         values=['DATABASE_URL=postgresql+psycopg://cw_upgrade:synthetic-only@db:5432/cw_upgrade_acceptance','UPLOAD_DIR=/data/uploads','CW_UPGRADE_ISOLATED=1','CW_UPGRADE_APP_ROOT=/workspace/backend',
             'PYTHONPATH=/workspace/backend','DEPLOY_MODE=saas','AUTH_SECRET=synthetic-upgrade-only','ADMIN_PASSWORD=','ERROR_REPORT_ENABLED=false','ALLOW_SELF_REGISTRATION=false','CW_CLONE_API='+prefix+'_api']
         def base(detach=False):
@@ -64,7 +65,10 @@ def test_raw_pg_restore_exactly_preserves_old_ids_and_files(isolated_stack):
 
 def test_guards_precede_first_http_and_revoke_copied_session(isolated_stack):
     directory,prefix,base,python,probe,names=isolated_stack
+    python("from app.database import SessionLocal;from app.platform_backup_models import PlatformBackupSettings as B;db=SessionLocal();db.merge(B(id=1,config={'enabled':True,'fixture':'preserve'}));db.commit()")
     probe(['seed-session']);counts=probe(['guard'])
+    assert counts['backup_schedules']==1
+    python("from app.database import SessionLocal;from app.platform_backup_models import PlatformBackupSettings as B;assert SessionLocal().get(B,1).config=={'enabled':False,'fixture':'preserve'}")
     assert counts['sessions']>=1
     before=probe(['snapshot']);(directory/'guarded.json').write_text(json.dumps(before))
     command(base(True)+['python','/workspace/scripts/upgrade-runtime.py','serve']);names.append(prefix+'_api')
@@ -88,6 +92,7 @@ def test_guards_precede_first_http_and_revoke_copied_session(isolated_stack):
         if workers():break
         time.sleep(1)
     time.sleep(35);assert probe(['snapshot'])==baseline
+    assert probe(['tenant-matrix'])=={'mode':'saas','verified_tenants':2,'cross_tenant_status':403}
 
 
 def test_maintenance_blocks_api_and_all_five_tick_writers(isolated_stack):
