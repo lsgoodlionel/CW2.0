@@ -24,6 +24,7 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
   form.setFieldsValue({public_key_pem:publicPem,recovery_key_confirmed:false});message.info('恢复私钥只在当前浏览器生成并下载，未上传服务器；请独立妥善保存')
  }
  async function action(path:string){if(!state?.revision){message.info('请先保存备份设置，再测试存储或建立备份任务');return}setBusy(true);try{const {data}=await http.post('/platform/backups/'+path,{expected_revision:state.revision});if(path==='test'){setState(data.settings);data.ok?message.success(data.message):message.warning(data.message)}else{message.success('已建立备份任务，不离开页面也可查看进度');await loadJobs()}}finally{setBusy(false)}}
+ if(!state)return <Alert type="info" showIcon message="正在读取平台备份设置" description="读取完成前暂不提供恢复密钥、保存或备份操作。"/>
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="全平台加密备份，不是单租户导出" description={state?.scope+'。归档必须用独立恢复私钥解密；平台页面只显示任务、数量和摘要，不展示备份内企业凭证。恢复在新空环境中由运维验证后执行，不能覆盖运行中的SaaS。'}/>
   <Card size="small" title="一键备份与存储校验" extra={<Button onClick={()=>void loadJobs()}>刷新任务</Button>}>
@@ -37,7 +38,7 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
    {modes.map(mode=><Card size="small" key={mode} title={MODES.find(v=>v.value===mode)?.label} style={{marginBottom:12}}>
 
     {state?.capabilities?.[mode]===false&&<Alert type="warning" message="当前环境尚未具备该存储组件，配置可预留，须完成组件与实际连接验证后使用"/>}
-    {mode!=='sftp'?<Form.Item name={['destinations',mode,'endpoint']} label="HTTPS服务地址"><Input placeholder={mode==='s3'?'https://对象存储服务':'https://NAS地址/授权WebDAV目录'}/></Form.Item>:<Space wrap><Form.Item name={['destinations',mode,'host']} label="SFTP主机"><Input/></Form.Item><Form.Item name={['destinations',mode,'port']} label="端口"><InputNumber min={1} max={65535}/></Form.Item><Form.Item name={['destinations',mode,'host_key_sha256']} label="服务器主机公钥指纹"><Input placeholder="SHA256:..." style={{width:330}}/></Form.Item></Space>}
+    {mode!=='sftp'?<Form.Item name={['destinations',mode,'endpoint']} label="HTTPS服务地址"><Input placeholder={mode==='s3'?'https://对象存储服务':'https://NAS地址/授权WebDAV目录'}/></Form.Item>:<Space wrap><Form.Item name={['destinations',mode,'host']} label="SFTP主机"><Input/></Form.Item><Form.Item name={['destinations',mode,'port']} label="SFTP端口" initialValue={22}><InputNumber min={1} max={65535}/></Form.Item><Form.Item name={['destinations',mode,'host_key_sha256']} label="服务器主机公钥指纹"><Input placeholder="SHA256:..." style={{width:330}}/></Form.Item></Space>}
     {mode==='s3'&&<Space wrap><Form.Item name={['destinations',mode,'bucket']} label="存储桶"><Input/></Form.Item><Form.Item name={['destinations',mode,'region']} label="Region"><Input/></Form.Item><Form.Item name={['credentials_by_mode',mode,'access_key_id']} label="Access Key ID"><Input.Password placeholder="留空保留已保存值"/></Form.Item><Form.Item name={['credentials_by_mode',mode,'secret_access_key']} label="Secret Access Key"><Input.Password placeholder="留空保留已保存值"/></Form.Item></Space>}
     <Form.Item name={['destinations',mode,'directory']} label={mode==='sftp'?'已存在的SFTP目录':'本应用备份目录 / 对象前缀'}><Input/></Form.Item>
     {mode!=='s3'&&<Space wrap><Form.Item name={['credentials_by_mode',mode,'username']} label="连接账号"><Input placeholder="留空保留已保存值"/></Form.Item><Form.Item name={['credentials_by_mode',mode,'password']} label="连接密码"><Input.Password placeholder="留空保留已保存值"/></Form.Item></Space>}
