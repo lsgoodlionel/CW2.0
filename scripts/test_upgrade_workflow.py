@@ -129,3 +129,77 @@ def test_https_mirror_registration_is_normalized_to_fixed_docker_reference():
     assert registry_reference('https://mirror.example:5443/cache',official)=='mirror.example:5443/cache/lsgoodlionel/cw2-backend@sha256:'+'a'*64
     with pytest.raises(Halt):registry_reference('http://mirror.example',official)
     with pytest.raises(Halt):registry_reference('https://user:secret@mirror.example',official)
+
+
+def test_unchecked_timeout_returns_124_for_fallback(tmp_path):
+    runner=Runner(tmp_path,tmp_path/'logs')
+    p=runner.run([sys.executable,'-c','import time;time.sleep(2)'],op='pull',timeout=.05,check=False)
+    assert p.returncode==124
+
+
+def test_allowlisted_diagnostics_do_not_store_upstream(tmp_path):
+    runner=Runner(tmp_path,tmp_path/'logs')
+    runner.event('native_restore',1,b'',b'FATAL: password authentication failed for user secret-user postgresql://secret',.1)
+    record=json.loads((tmp_path/'logs/stderr.jsonl').read_text())
+    assert record['diagnosis']==['authentication_failed']
+    detail=tmp_path/'logs/diagnostics'/(record['diagnostic_id']+'.json')
+    assert detail.stat().st_mode&0o777==0o600
+    assert json.loads(detail.read_text())['lines'][0]['categories']==['authentication_failed']
+    assert 'secret' not in detail.read_text() and 'secret' not in json.dumps(record)
+
+
+@pytest.mark.parametrize('subnet,occupied,error',[
+    ('172.30.137.0/28','172.30.0.0/16','clone_subnet_conflict'),
+    ('127.0.0.0/28',None,'invalid_clone_subnet'),
+    ('fd00::/64',None,'invalid_clone_subnet'),
+    ('172.30.137.1/28',None,'invalid_clone_subnet'),
+    (None,'172.30.0.0/16','clone_subnet_exhausted'),
+])
+def test_clone_network_rejects_conflicts_before_creation(tmp_path,subnet,occupied,error):
+    w=Workflow(tmp_path,{'project':'synthetic','clone_subnet':subnet},tmp_path/'job')
+    calls=[]
+    def run(args,op,**kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args,0,b'network-id\n',b'')
+    w.run=run
+    w.js=lambda args,op: ([{'IPAM':{'Config':[{'Subnet':occupied}] if occupied else []}}] if op=='network_subnets' else [])
+    with pytest.raises(Halt,match=error):w.create_clone_network()
+    assert not any('create' in args for args in calls)
+
+
+def test_clone_network_checks_routes_and_scopes_explicit_subnet(tmp_path):
+    w=Workflow(tmp_path,{'project':'synthetic','clone_subnet':'172.30.137.0/28'},tmp_path/'job')
+    calls=[]
+    w.run=lambda args,op,**kw: (calls.append(args) or subprocess.CompletedProcess(args,0,b'id',b''))
+    w.js=lambda args,op: [] if op=='network_subnets' else [{'dst':'172.30.137.0/28'}]
+    with pytest.raises(Halt,match='conflict'):w.create_clone_network()
+    w.js=lambda args,op: []
+    w.create_clone_network()
+    assert calls[-1]==['docker','network','create','--internal','--subnet','172.30.137.0/28','--label','cw2.upgrade.job='+w.state['id'],w.prefix+'_net']
+
+
+def test_registry_timeout_uses_official_offline_and_resume_skips_same_pull(tmp_path,monkeypatch):
+    import tarfile
+    workflow=wf(tmp_path)
+    commit='1'*40;tag='v2.0.99';ref='ghcr.io/lsgoodlionel/cw2-backend@sha256:'+'2'*64
+    names=[f'CW2-backend-{tag}-linux-amd64'+ext for ext in ('.json','.tar.gz')]
+    workflow.state.update(release={'commit':commit,'tag':tag,'assets':{n:{'name':n} for n in names}},
+                          images={'backend':{'config':'sha256:'+'3'*64,'ref':ref}})
+    operations=[];assets=[]
+    script=tmp_path/'runtime.py';script.write_text('# fixture')
+    def run(args,op,**kw):
+        operations.append(op)
+        if op=='target_source':
+            with tarfile.open(kw['output'],'w') as tar:tar.add(script,arcname='scripts/upgrade-runtime.py')
+        if op=='fixed_child_pull':
+            return workflow.runner.run([sys.executable,'-c','import time;time.sleep(1)'],op=op,timeout=.05,check=False)
+        return subprocess.CompletedProcess(args,int(op in ('cache_lookup','registry_probe')),
+                                          commit.encode() if op=='tag_sha' else b'',b'')
+    monkeypatch.setattr(workflow,'run',run)
+    monkeypatch.setattr(workflow,'verify_image',lambda image:operations.append('verify'))
+    monkeypatch.setattr('upgrade_ops.workflow.download',lambda asset,*args:assets.append(asset['name']))
+    workflow.acquire()
+    assert operations[-2:]==['official_offline_load','verify'] and assets==names
+    assert json.loads(workflow.state_path.read_text())['pull_attempts']['backend'][0]['exit']==124
+    workflow.acquire()
+    assert operations.count('fixed_child_pull')==1 and operations.count('official_offline_load')==2

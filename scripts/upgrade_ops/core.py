@@ -11,6 +11,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
+import secrets
 
 REPO='lsgoodlionel/CW2.0'
 DIGEST=re.compile(r'sha256:[0-9a-f]{64}')
@@ -62,22 +63,38 @@ class Runner:
         try:
             p=subprocess.run(args,cwd=self.root,stdin=source if source else subprocess.DEVNULL,
                 stdout=out,stderr=subprocess.PIPE,timeout=timeout,env=env)
-        except subprocess.TimeoutExpired:
-            self.event(op,124,b'',b'',time.monotonic()-begin);raise Halt('bounded_command_timeout') from None
+        except subprocess.TimeoutExpired as exc:
+            p=subprocess.CompletedProcess(args,124,exc.stdout or b'',exc.stderr or b'')
+            if check:
+                failure=Halt('bounded_command_timeout')
+                failure.diagnostic=self.event(op,124,p.stdout,p.stderr,time.monotonic()-begin)
+                raise failure from None
         finally:
             if source:source.close()
             if output:out.close();Path(output).chmod(0o600)
         stdout=p.stdout or b'';stderr=p.stderr or b''
-        self.event(op,p.returncode,stdout,stderr,time.monotonic()-begin)
-        if check and p.returncode:raise Halt('command_failed_'+op)
+        diagnostic=self.event(op,p.returncode,stdout,stderr,time.monotonic()-begin)
+        if check and p.returncode:
+            failure=Halt('command_failed_'+op)
+            failure.diagnostic=diagnostic
+            raise failure
         return p
     def event(self,op,code,out,err,elapsed):
+        diagnostic_id=secrets.token_hex(8)
+        if code and op in ('native_restore','clone_pg_ready','fresh_pg_ready','internal_network','fixed_child_pull','official_offline_load'):
+            # Keep line order and causes, without credentials, object names, SQL or upstream text.
+            lines=err.splitlines()[:32]
+            detail={'id':diagnostic_id,'operation':op,'exit':code,'seconds':round(elapsed,3),
+                    'stderr_bytes':len(err),'lines':[{'number':i,'bytes':len(line),'categories':diagnosis(line,code)}
+                    for i,line in enumerate(lines,1)]}
+            atomic(self.logs/'diagnostics'/(diagnostic_id+'.json'),detail)
         for stream,data in [('stdout',out),('stderr',err)]:
             path=self.logs/(stream+'.jsonl')
             fd=os.open(path,os.O_CREAT|os.O_APPEND|os.O_WRONLY,0o600)
             with os.fdopen(fd,'a') as f:
-                f.write(json.dumps({'at':time.time(),'operation':op,'exit':code,'seconds':round(elapsed,3),'bytes':len(data),
-                    'sha256':hashlib.sha256(data).hexdigest(),'content':'suppressed_sensitive_output'})+'\n');f.flush();os.fsync(f.fileno())
+                f.write(json.dumps({'at':time.time(),'diagnostic_id':diagnostic_id,'operation':op,'exit':code,'seconds':round(elapsed,3),'bytes':len(data),
+                    'sha256':hashlib.sha256(data).hexdigest(),'diagnosis':diagnosis(data,code),'content':'suppressed_sensitive_output'})+'\n');f.flush();os.fsync(f.fileno())
+        return {'id':diagnostic_id,'operation':op,'exit':code,'seconds':round(elapsed,3),'categories':diagnosis(err,code)}
     def json(self,args,**kw):
         try:return json.loads(self.run(args,**kw).stdout)
         except (ValueError,TypeError):raise Halt('invalid_command_json') from None
@@ -167,7 +184,7 @@ def download(asset,directory,mirrors,runner):
     if not samples:raise Halt('no_verified_download_source')
     atomic(directory/(asset['name']+'.sources.json'),{'official_sample_sha256':reference,'candidates':[{'seconds':round(s,3),'sample_bytes':min(65536,size),'bytes_per_second':round(min(65536,size)/max(s,.001)),'official':u==official} for s,u in sorted(samples)]})
     ranked=sorted(samples)
-    attempts=[ranked[0][1],official]
+    attempts=list(dict.fromkeys([ranked[0][1],official]))
     for url in attempts:
         for attempt in range(1):
             offset=partial.stat().st_size if partial.exists() else 0
@@ -191,4 +208,17 @@ def download(asset,directory,mirrors,runner):
                 if partial.stat().st_size==size and sha(partial)==expected:os.replace(partial,target);return target
             except Exception:
                 runner.event('asset_resume',1,b'',b'',time.monotonic()-begin)
-    raise Halt('download_failed_twice')
+    raise Halt('verified_download_sources_exhausted')
+
+
+def diagnosis(data,code):
+    # Allowlisted categories only: never persist upstream lines, SQL, names or URIs.
+    text=data[:65536].lower()
+    patterns=[('authentication_failed',b'password authentication failed'),
+        ('object_missing',b'does not exist'),('connection_refused',b'connection refused'),
+        ('server_starting',b'the database system is starting up'),
+        ('server_shutdown',b'the database system is shutting down'),
+        ('archive_invalid',b'valid archive'),('archive_truncated',b'end of file'),('unsupported_archive',b'unsupported version'),('duplicate_object',b'already exists'),('connection_lost',b'closed the connection'),('constraint_violation',b'violates'),('no_subnets',b'address pools'),('network_overlap',b'overlap'),
+        ('disk_full',b'no space left on device'),('permission_denied',b'permission denied'),
+        ('dns_failure',b'no such host'),('tls_failure',b'certificate')]
+    return [name for name,pattern in patterns if pattern in text] or [('timeout' if code==124 else 'unclassified_failure' if code else 'success')]

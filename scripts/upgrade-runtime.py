@@ -64,13 +64,22 @@ def guard(engine):
     from sqlalchemy import inspect, text
     isolated(engine);ins=inspect(engine);names=ins.get_table_names();counts={}
     with engine.begin() as c:
-        for name,fields in {'platform_mail_config':['enabled'],'transaction_connections':['enabled','auto_sync','auto_draft'],
-                'platform_backup_settings':['enabled']}.items():
+        for name,fields in {'platform_mail_config':['enabled'],'transaction_connections':['enabled','auto_sync','auto_draft']}.items():
             if name not in names:continue
             cols={x['name'] for x in ins.get_columns(name)}
             for field in fields:
                 if field in cols:
                     counts[name+'.'+field]=c.execute(text(f'UPDATE "{name}" SET "{field}"=false WHERE "{field}"=true')).rowcount
+        if 'platform_backup_settings' in names:
+            from app.platform_backup_models import PlatformBackupSettings
+            table=PlatformBackupSettings.__table__
+            for row in c.execute(table.select()).mappings():
+                config=row['config'] or {}
+                if config.get('enabled'):
+                    c.execute(table.update().where(table.c.id==row['id']).values(config={**config,'enabled':False}))
+                    counts['backup_schedules']=counts.get('backup_schedules',0)+1
+        if 'mail_outbox' in names:
+            counts['mail_outbox']=c.execute(text("UPDATE mail_outbox SET state='cancelled' WHERE state IN ('queued','sending','pending','retry')")).rowcount
         for name in ('platform_backup_jobs','provider_messages'):
             if name in names:
                 counts[name]=c.execute(text(f"UPDATE {name} SET state='upgrade_isolated' WHERE state IN ('queued','running','received')")).rowcount
@@ -135,6 +144,16 @@ def expected(before,after,engine):
     return changes
 
 
+def clone_request(path,token='',body=None):
+    import urllib.request, urllib.error
+    req=urllib.request.Request('http://'+os.environ['CW_CLONE_API']+':8000'+path,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
+    try:
+        with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
+    except urllib.error.HTTPError as exc:return exc.code,{}
+
+
 def session_sample(engine,action):
     isolated(engine)
     from sqlalchemy.orm import Session
@@ -153,23 +172,49 @@ def session_sample(engine,action):
         Path('/data/uploads/.sample-session.json').write_text(json.dumps({'token':token,'password':password}))
         os.chmod('/data/uploads/.sample-session.json',0o600)
         return {'synthetic_only':True}
-    import urllib.request, urllib.error
     source=json.loads(Path('/data/uploads/.sample-session.json').read_text())
-    def request(path,token='',body=None):
-        req=urllib.request.Request('http://'+os.environ['CW_CLONE_API']+':8000'+path,
-            data=json.dumps(body).encode() if body is not None else None,
-            headers={'Content-Type':'application/json',**({'Authorization':'Bearer '+token} if token else {})})
-        try:
-            with urllib.request.urlopen(req,timeout=5) as r:return r.status,json.load(r)
-        except urllib.error.HTTPError as exc:return exc.code,{}
-    status,_=request('/api/auth/me',source['token'])
+    status,_=clone_request('/api/auth/me',source['token'])
     if status!=401:raise ValueError('old session accepted')
-    status,new=request('/api/auth/login',body={'username':'cw-upgrade@example.invalid','password':source['password']})
+    status,new=clone_request('/api/auth/login',body={'username':'cw-upgrade@example.invalid','password':source['password']})
     if status!=200:raise ValueError('fresh login failed')
-    status,_=request('/api/auth/me',new['token'])
+    status,_=clone_request('/api/auth/me',new['token'])
     if status!=200:raise ValueError('fresh session failed')
     Path('/data/uploads/.sample-session.json').unlink()
     return {'synthetic_only':True,'old_session':401,'login':200,'new_session':200}
+
+
+def tenant_matrix(engine):
+    """Use only newly created entities after the data preservation and restart checks."""
+    isolated(engine)
+    from app import models, auth_svc
+    from sqlalchemy.orm import Session
+    import secrets
+    if os.environ.get('DEPLOY_MODE','').lower()!='saas':
+        return {'mode':'private','applicable':False}
+    accounts=[]
+    with Session(engine) as db:
+        for _ in range(2):
+            ident=secrets.token_hex(6)
+            email=f'upgrade-{ident}@example.invalid'
+            password=secrets.token_urlsafe(24)
+            tenant=models.Tenant(name='Isolation '+ident,code=ident,status='active')
+            user=models.User(username=ident,email=email,email_verified_at=datetime.now(),
+                             password_hash=auth_svc.hash_password(password),is_active=True)
+            db.add_all([tenant,user]);db.flush()
+            db.add(models.TenantMembership(user_id=user.id,tenant_id=tenant.id,is_tenant_admin=True))
+            accounts.append((tenant.id,email,password))
+        db.commit()
+    for index,(tenant_id,email,password) in enumerate(accounts):
+        status,login=clone_request('/api/auth/login',body={'username':email,'password':password})
+        if status!=200:raise ValueError('tenant login')
+        token=login['token']
+        status,me=clone_request('/api/auth/me',token)
+        if status!=200 or me['tenant_id']!=tenant_id:raise ValueError('tenant identity')
+        status,visible=clone_request('/api/auth/tenants',token)
+        if status!=200 or [tenant['id'] for tenant in visible]!=[tenant_id]:raise ValueError('tenant visibility')
+        status,_=clone_request('/api/auth/switch-tenant',token,{'tenant_id':accounts[1-index][0]})
+        if status!=403:raise ValueError('foreign tenant access')
+    return {'mode':'saas','verified_tenants':2,'cross_tenant_status':403}
 
 
 def main():
@@ -192,6 +237,7 @@ def main():
         with engine.connect() as c:size=c.scalar(text('SELECT pg_database_size(current_database())'))
         return {'database_bytes':size,'upload_bytes':sum(v[0] for v in files().values()),'upload_free_bytes':shutil.disk_usage(os.environ['UPLOAD_DIR']).free}
     if action=='snapshot':return snapshot(engine)
+    if action=='tenant-matrix':return tenant_matrix(engine)
     if action=='guard':return guard(engine)
     if action in ('seed-session','session-test'):return session_sample(engine,action)
     if action=='compare':
