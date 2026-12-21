@@ -141,7 +141,7 @@ def test_backup47_remaps_entry_approval_and_cancels_unfinished_consent(assigned)
     db,t,u,e,c,emp,row,v=assigned;source_review(assigned,True,False)
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:payload=json.loads(archive.read('data.json'))
-    assert payload['version']==49
+    assert payload['version']==50
     broken=next(w for w in payload['workflow_instances'] if w['biz_type']=='voucher');broken['biz_id']=999999
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         with pytest.raises(HTTPException):data_io._restore(db,archive,payload)
@@ -193,3 +193,62 @@ def test_ordinary_assigned_finance_account_needs_no_admin_or_direct_permission(a
     response=client.post(url+'/decision',headers=h,json={'instance_id':state['instance_id'],'approved':True,'fingerprint':state['fingerprint'],'continue_after_review':True,'confirmed_posting':True})
     assert response.status_code==200 and response.json()['continuation']['status']=='posted'
     db.expire_all();assert v.status=='posted' and not auth_svc.user_has(u,'voucher','direct')
+
+
+def test_posted_counterparty_correction_applies_only_after_approval(assigned):
+    from app.routers.workflow import _act
+    from app.voucher_corrections import submit_counterparty
+
+    db, tenant, user, engine, connection, employee, row, voucher = assigned
+    source_review(assigned, True, True)
+    posting_instance = voucher.workflow_instance_id
+    original_source_stamp = row.voucher_fingerprint
+    original_source_review = (row.reviewed_at, row.reviewer_id)
+    number = voucher.voucher_no
+    amounts = [(e.account_id, e.debit, e.credit) for e in voucher.entries]
+    count = db.query(models.Voucher).count()
+    party = models.Customer(name='合成更正后的企业')
+    db.add(party)
+    db.commit()
+    instance = submit_counterparty(db, voucher, user, party.id, '原发票抬头核对后补正')
+    db.commit()
+    assert voucher.customer_id is None
+    assert instance.counterparty_change['new_name'] == party.name
+    with pytest.raises(HTTPException, match='已有待审批'):
+        submit_counterparty(db, voucher, user, party.id, '重复申请应当被阻止')
+    db.rollback()
+    _act(instance.tasks[0].id, True, '已经核对往来单位依据', db, user)
+    db.refresh(voucher)
+    assert voucher.customer_id == party.id
+    assert voucher.workflow_instance_id == posting_instance
+    assert voucher.status == 'posted' and voucher.voucher_no == number
+    assert [(e.account_id, e.debit, e.credit) for e in voucher.entries] == amounts
+    assert db.query(models.Voucher).count() == count
+    assert instance.counterparty_change['previous_source_fingerprint'] == original_source_stamp
+    assert (row.reviewed_at, row.reviewer_id) == original_source_review
+    tx.ensure_postable(db, voucher)
+
+
+def test_counterparty_backup_restores_history_and_does_not_resume_pending_approval(assigned):
+    import io
+    import json
+    import zipfile
+    from app.routers import data_io
+    from app.voucher_corrections import COUNTERPARTY_CHANGE, submit_counterparty
+
+    db, _, user, _, _, _, _, voucher = assigned
+    source_review(assigned, True, True)
+    party = models.Customer(name='用于恢复验证的合成企业')
+    db.add(party)
+    db.commit()
+    submit_counterparty(db, voucher, user, party.id, '申请中往来单位更正备份')
+    db.commit()
+    with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as archive:
+        payload = json.loads(archive.read('data.json'))
+        data_io._restore(db, archive, payload)
+    db.expire_all()
+    restored = db.scalar(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type == COUNTERPARTY_CHANGE))
+    original = db.get(models.Voucher, restored.biz_id)
+    target = db.get(models.Customer, restored.counterparty_change['new_id'])
+    assert restored.status == 'cancelled' and target.name == '用于恢复验证的合成企业'
+    assert original.status == 'posted' and original.customer_id is None

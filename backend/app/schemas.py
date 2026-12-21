@@ -387,6 +387,7 @@ class InstanceOut(BaseModel):
     created_at: datetime
     tasks: list[TaskOut] = []
     steps: list[InstanceStepOut] = []
+    counterparty_change: dict | None = None
     correction_origin_id: int | None = None
     correction_fingerprint: str = ""
     correction_review_issue: str = ""

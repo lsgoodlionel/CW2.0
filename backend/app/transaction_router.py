@@ -130,6 +130,23 @@ def amendment_withdraw(voucher_id:int,payload:AmendIn,db:Session=Depends(get_db)
     db.commit();return result
 
 
+class CounterpartyChangeIn(BaseModel):
+    customer_id: int = Field(gt=0)
+    reason: str = Field(min_length=8, max_length=300)
+
+
+@router.post('/api/vouchers/{voucher_id}/counterparty-correction', status_code=201)
+def counterparty_correction(voucher_id: int, payload: CounterpartyChangeIn,
+                           db: Session = Depends(get_db), user=Depends(finance)):
+    from .voucher_corrections import submit_counterparty
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if not voucher:
+        raise HTTPException(404, '凭证不存在')
+    instance = submit_counterparty(db, voucher, user, payload.customer_id, payload.reason)
+    db.commit()
+    return {'instance_id': instance.id}
+
+
 @router.post('/api/vouchers/{voucher_id}/correction-draft', status_code=201)
 def correction_draft(voucher_id:int,payload:AmendIn,db:Session=Depends(get_db),user=Depends(writer)):
     from .voucher_corrections import create

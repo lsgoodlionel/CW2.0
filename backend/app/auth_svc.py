@@ -119,7 +119,7 @@ _PREFIX_MODULE = [
 
 def classify_perm(method: str, path: str) -> tuple[str, str] | None:
     """返回 (module, action);无法归类返回 None(仅需登录)。"""
-    if path.startswith('/api/vouchers/') and path.endswith('/withdraw-for-edit'):return 'voucher','edit'
+    if path.startswith('/api/vouchers/') and path.endswith(('/withdraw-for-edit','/counterparty-correction')):return 'voucher','edit'
     if path=='/api/transaction-review/tasks':return 'approval','view'
     if '/transaction-review/' in path:
         if path.endswith('/continue'):return 'voucher','view'  # 路由再核编辑/审核二者之一；入账同意另核实际指定人。

@@ -4,7 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import (
-    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, LargeBinary, func,
+    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, LargeBinary, JSON, func,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -598,6 +598,8 @@ class WorkflowInstance(Base, TenantMixin):
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/approved/rejected/cancelled
     current_step_no: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    counterparty_change: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     tasks: Mapped[list["WorkflowTask"]] = relationship(
         back_populates="instance", cascade="all, delete-orphan",

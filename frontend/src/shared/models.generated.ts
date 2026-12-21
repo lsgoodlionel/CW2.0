@@ -1,16 +1,11 @@
 /**
- * ⚠️ 本文件由 scripts/sync-shared.mjs 自动生成,请勿直接修改。
- * 源文件:shared/contract/models.generated.ts
- * 修改流程:改 shared/contract/models.generated.ts → 跑 node scripts/sync-shared.mjs
- */
-/**
  * ⚠️ 本文件由 scripts/gen-contract.mjs 从后端 OpenAPI 自动生成,请勿手改。
  *
  * 来源:backend/app/schemas.py + schemas_read.py(经 FastAPI 反射)
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 329 个类型。
+ * 共 330 个类型。
  */
 /* eslint-disable */
 
@@ -744,6 +739,11 @@ export interface Control {
   basis: string
 }
 
+export interface CounterpartyChangeIn {
+  customer_id: number
+  reason: string
+}
+
 export interface CoverageUnit {
   source_ref?: string
   complete?: boolean
@@ -1436,6 +1436,7 @@ export interface InstanceOut {
   created_at: string
   tasks: TaskOut[]
   steps: InstanceStepOut[]
+  counterparty_change: Record<string, unknown> | null
   correction_origin_id: number | null
   correction_fingerprint: string
   correction_review_issue: string

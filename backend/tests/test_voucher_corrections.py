@@ -34,6 +34,31 @@ def test_confirmation_empty_draft_idempotency_and_immutable_original(assigned):
     with pytest.raises(HTTPException,match='审计'):vouchers.delete_link(link.id,db)
 
 
+
+def test_discard_empty_adjustment_keeps_original_audit_and_number(assigned):
+    from types import SimpleNamespace
+
+    db, _, user, _, _, _, source, original = assigned
+    posted(assigned)
+    original_id = original.id
+    approval_id = original.workflow_instance_id
+    draft = correction.create(db, original, user, '误从旧入口创建空白草稿', True)
+    db.commit()
+    draft_id, draft_no, draft_date = draft.id, draft.voucher_no, draft.voucher_date
+    next_no = vouchers._next_voucher_no(db, draft_date)
+    assert amend.state(db, draft, user)['can_discard_empty']
+    with pytest.raises(HTTPException, match='原凭证仍受保护'):
+        vouchers.delete_voucher(original_id, db)
+    db.rollback()
+    vouchers.delete_voucher(draft_id, db, SimpleNamespace(state=SimpleNamespace(user=user)))
+    assert db.get(models.Voucher, draft_id) is None
+    assert db.get(models.Voucher, original_id).workflow_instance_id == approval_id
+    assert source.voucher_id == original_id
+    assert vouchers._next_voucher_no(db, draft_date) == next_no
+    log = db.scalar(select(models.OperationLog).where(models.OperationLog.action == correction.DISCARD_ACTION))
+    assert (log.entity_id, log.operator) == (str(original_id), user.username)
+    assert log.summary.startswith(draft_no + ' ')
+
 def test_saved_adjustment_reapproved_and_original_unchanged(assigned):
     db,t,u,e,c,emp,row,v=assigned;posted(assigned)
     original=[(x.account_id,x.debit,x.credit) for x in v.entries];old_inst=v.workflow_instance_id
@@ -44,6 +69,9 @@ def test_saved_adjustment_reapproved_and_original_unchanged(assigned):
         dict(account_id=v.entries[1].account_id,summary='调整',debit=0,credit=Decimal('0.01'))])
     vouchers.update_voucher(draft.id,payload,db)
     with pytest.raises(HTTPException,match='指定人员'):vouchers.update_voucher(draft.id,payload.model_copy(update={'status':'posted'}),db)
+    with pytest.raises(HTTPException, match='只允许作废'):
+        vouchers.delete_voucher(draft.id, db)
+    db.rollback()
     vouchers.submit_voucher(draft.id,db,u)
     assert draft.status=='draft' and draft.workflow_instance_id!=old_inst
     inst=db.get(models.WorkflowInstance,draft.workflow_instance_id);task=inst.tasks[0]

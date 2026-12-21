@@ -150,7 +150,7 @@ def test_backup_remaps_review_voucher_and_cancels_pending_after_restore(assigned
     db,t,user,e,conn,emp,row,v=assigned;flow.request(db,v,user)
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:payload=json.loads(archive.read('data.json'))
-    assert payload['version']==49
+    assert payload['version']==50
     # 验证预检拒绝孤立核对引用；不在无效输入时清空现有数据。
     item=next(w for w in payload['workflow_instances'] if w['biz_type']==flow.BIZ);item['biz_id']=999999
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:

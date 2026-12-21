@@ -34,7 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 49
+EXPORT_VERSION = 50
+# 50：凭证往来单位更正的审批内容及原凭证、客户引用。
 # 49：整站增加原单退款核算书、数据权利申请及申请人身份。
 # 48：平台自动续费授权/周期归档；恢复一律暂停扣款，企业ZIP不得包含平台订阅授权。
 # 46：指定人员交易来源核对及引用重映射。
@@ -225,6 +226,7 @@ def build_backup_zip(db: Session) -> bytes:
         "workflow_instances": [
             {"ref": ins.id, "definition_ref": ins.definition_id, "biz_type": ins.biz_type,
              "biz_id": ins.biz_id, "title": ins.title,
+             **({"counterparty_change": ins.counterparty_change} if ins.counterparty_change is not None else {}),
              "applicant_ref": ins.applicant_employee_id, "status": ins.status,
              "current_step_no": ins.current_step_no,
              "created_at": ins.created_at.isoformat() if ins.created_at else None,
@@ -643,6 +645,15 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         raise HTTPException(400,'交易来源核对的凭证引用无效，未执行恢复')
     if any(w.get('biz_id') not in refs for w in payload.get('workflow_instances',[]) if w.get('biz_type')=='voucher' and w.get('status')=='pending'):
         raise HTTPException(400,'凭证入账审批的凭证引用无效，未执行恢复')
+    for instance in payload.get('workflow_instances', []):
+        if instance.get('biz_type') != 'voucher_counterparty':
+            continue
+        change = instance.get('counterparty_change')
+        if (payload.get('version', 0) < 50 or instance.get('biz_id') not in refs
+            or not isinstance(change, dict) or
+            any(not isinstance(change.get(key), str) for key in ('old_name', 'new_name', 'reason')) or
+            any(change.get(key) is not None and type(change[key]) is not int for key in ('old_id', 'new_id'))):
+            raise HTTPException(400, '往来单位更正的凭证引用或更正依据无效，未执行恢复')
     transaction_rows=transaction_backup.prepare(db,payload,scope_tid)
     workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
@@ -987,6 +998,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             biz_id=wi.get("biz_id"), title=wi.get("title", ""),
             applicant_employee_id=app_emp.id if app_emp else None,
             status=wi.get("status", "pending"),
+            counterparty_change=wi.get("counterparty_change"),
             current_step_no=wi.get("current_step_no", 1),
             created_at=datetime.fromisoformat(ts) if ts else None)
         for t in wi.get("tasks", []):
@@ -1181,10 +1193,16 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             ref_to_voucher[v["ref"]] = voucher
 
     for inst in ref_to_instance.values():
-        if inst.biz_type in {'transaction_review','voucher'}:
+        if inst.biz_type in {'transaction_review','voucher','voucher_counterparty'}:
             voucher=ref_to_voucher.get(inst.biz_id) if inst.biz_id is not None else None
             if inst.biz_type=='transaction_review' and inst.biz_id is not None and not voucher:raise HTTPException(400,'交易核对凭证引用无效')
             inst.biz_id=voucher.id if voucher else None
+            if inst.biz_type == 'voucher_counterparty':
+                change = dict(inst.counterparty_change)
+                for key in ('old_id', 'new_id'):
+                    party = ref_to_customer.get(change.get(key))
+                    change[key] = party.id if party else None
+                inst.counterparty_change = change
             if inst.status=='pending':
                 inst.status='cancelled'  # 恢复不追认此前的复核/入账同意。
                 if voucher and voucher.status=='draft' and voucher.workflow_instance_id==inst.id:voucher.workflow_instance_id=None

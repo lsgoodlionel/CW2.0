@@ -31,6 +31,11 @@ def _next_voucher_no(db: Session, voucher_date: date) -> str:
     numbers=list(db.scalars(select(models.Voucher.voucher_no).where(models.Voucher.voucher_no.startswith(prefix))))
     from ..transaction_lifecycle import reserved_numbers
     numbers+=reserved_numbers(db,f'{voucher_date:%Y-%m}')
+    from ..voucher_corrections import DISCARD_ACTION
+    discarded = db.scalars(select(models.OperationLog.summary).where(
+        models.OperationLog.action == DISCARD_ACTION, models.OperationLog.summary.startswith(prefix),
+    ))
+    numbers.extend(summary.partition(' ')[0] for summary in discarded)
     suffixes=[int(n[len(prefix):]) for n in numbers if n.startswith(prefix) and n[len(prefix):].isdigit()]
     return f"{prefix}{max(suffixes,default=0) + 1:03d}"
 
@@ -417,7 +422,10 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db), request: Requ
             (models.VoucherLink.source_id == voucher_id) & (voucher.status != "draft"))))
     if system_link:
         raise HTTPException(409,"该凭证涉及系统核销，请先核对关联结算；仅可删除尚未过账的结算草稿释放占用")
-    if db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.relation_type=='correction',or_(models.VoucherLink.source_id==voucher_id,models.VoucherLink.target_id==voucher_id))):raise HTTPException(409,'凭证存在更正审计关联，不能删除原单或更正记录')
+    correction_link = db.scalar(select(models.VoucherLink.id).where(
+        models.VoucherLink.relation_type == 'correction',
+        or_(models.VoucherLink.source_id == voucher_id, models.VoucherLink.target_id == voucher_id),
+    ).limit(1))
     # 红冲凭证与原凭证互为抵消,须成对存在;禁止单独删除任一方,避免账簿失衡
     rev = db.scalar(select(models.VoucherLink).where(
         models.VoucherLink.relation_type == "reversal",
@@ -437,8 +445,12 @@ def delete_voucher(voucher_id: int, db: Session = Depends(get_db), request: Requ
             models.ContractVoucherLink.voucher_id == voucher_id)) is not None:
         raise HTTPException(status_code=409,
                             detail="该凭证已关联合同,请先解除合同关联再删除")
+    actor = getattr(request.state, 'user', None) if request else None
+    if correction_link is not None:
+        from ..voucher_corrections import discard_empty
+        discard_empty(db, voucher, actor)
     from ..transaction_lifecycle import before_delete
-    before_delete(db,voucher,getattr(request.state,'user',None) if request else None)
+    before_delete(db, voucher, actor)
     if voucher.status == "draft":
         from ..intake_models import IntakeDocument
         from ..intake_guard import IntakePostingReview

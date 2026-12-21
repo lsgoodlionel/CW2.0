@@ -106,6 +106,7 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    "workflow_instances": [("counterparty_change", "JSON")],
     'platform_audit':[('reason',"VARCHAR(500) NOT NULL DEFAULT ''"),('target_user_id','INTEGER'),('tenant_id','INTEGER')],
     'tenant_memberships':[('is_active','BOOLEAN NOT NULL DEFAULT TRUE'),('display_name','VARCHAR(60)'),('employee_id','INTEGER')],
     'payment_orders':[('tenant_hidden','BOOLEAN NOT NULL DEFAULT FALSE'),('replaces_order_no','VARCHAR(64)')],
