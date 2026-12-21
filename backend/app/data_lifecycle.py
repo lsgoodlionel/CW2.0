@@ -10,6 +10,7 @@ from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,Field,ConfigDict
 from sqlalchemy import select,delete,update,func
 from .database import Base,get_db
+from .response_calendar import response_target, SHANGHAI
 from .config import settings
 from . import models
 from .billing_models import DataRequest,PlatformBusinessConfig
@@ -23,12 +24,6 @@ router=APIRouter(tags=['data-lifecycle'])
 POLICY=dict(enabled=False,business_days=30,backup_days=90,security_log_days=180,response_workdays=15)
 
 def now():return datetime.now(timezone.utc).replace(tzinfo=None)
-def workday_due(at):
-    for _ in range(15):
-        at+=timedelta(days=1)
-        while at.weekday()>4:at+=timedelta(days=1)
-    return at
-
 def policy(db):
     row=db.get(PlatformBusinessConfig,'data_retention')
     return {**POLICY,**(row.value if row else {})}
@@ -91,6 +86,7 @@ def save_hold(db,row,active):
         raise ValueError('留存限制的持久身份无法核实')
     data=dict(id=row.id,scope=row.scope,active=active,user_ref=user.lifecycle_ref,
               tenant_ref=tenant.lifecycle_ref if tenant else None,reply_due=row.reply_due_at.isoformat(),
+              reply_calendar=(row.evidence or {}).get('reply_calendar'),
               delete_due=row.delete_due_at.isoformat() if row.delete_due_at else None,
               deployment=os.environ['CW_DELETION_DEPLOYMENT_ID'])
     write_intent(intent_path(row.id).with_suffix('.hold'),data,replace=True)
@@ -111,6 +107,8 @@ def restore_holds(db,root):
             row=DataRequest(id=data['id'],scope=data['scope'],user_id=user.id,tenant_id=tid,
                             reason='恢复独立留存限制，详情须由负责人核对',reply_due_at=datetime.fromisoformat(data['reply_due']))
             db.add(row)
+        if data.get('reply_calendar'):
+            row.evidence={**(row.evidence or {}),'reply_calendar':data['reply_calendar']}
         row.state='held'
         row.message='依法限制处理，须核对留存依据后方可解除'
         if data['delete_due']:row.delete_due_at=datetime.fromisoformat(data['delete_due'])
@@ -196,6 +194,12 @@ def purge_account(db,uid):
 def out(case):
     result={k:getattr(case,k) for k in ('id','tenant_id','scope','state','message','reason','created_at','reply_due_at','delete_due_at','backup_due_at')}
     result['evidence']={k:v for k,v in (case.evidence or {}).items() if k not in ('files','identity')}
+    calendar=result['evidence'].get('reply_calendar', {'status':'legacy','version':'weekdays-v1'})
+    result['reply_calendar']=calendar
+    local=case.reply_due_at.replace(tzinfo=timezone.utc).astimezone(SHANGHAI).isoformat()
+    result['reply_local_at']=local
+    if calendar['status']=='needs_review':
+        result.update(reply_due_at=None, reply_local_at=None, review_local_at=local)
     return result
 
 class PrivacyRequestIn(BaseModel):
@@ -215,7 +219,8 @@ def request(payload:PrivacyRequestIn,db=Depends(get_db),actor=Depends(current_us
         if not member:raise HTTPException(403,'仅本企业管理员可申请企业资料退出')
     existing=db.scalar(select(DataRequest).where(DataRequest.user_id==actor.id,DataRequest.scope==payload.scope,DataRequest.tenant_id==tid,DataRequest.state.in_(('requested','verified','held','failed','files_pending'))))
     if existing:return out(existing)
-    row=DataRequest(user_id=actor.id,tenant_id=tid,scope=payload.scope,reason=payload.reason,reply_due_at=workday_due(now()))
+    due,calendar=response_target(now())
+    row=DataRequest(user_id=actor.id,tenant_id=tid,scope=payload.scope,reason=payload.reason,reply_due_at=due,evidence={'reply_calendar':calendar})
     db.add(row);db.commit();return out(row)
 
 @router.get('/api/privacy/requests')

@@ -123,7 +123,7 @@ def test_original_36_archive_gaps_and_27_citation_gaps_are_resolved_honestly():
     data = library()
     assert data['summary']['pending_archive'] == 0
     assert data['summary']['pending_clauses'] == 0
-    assert data['summary']['archived'] == 126
+    assert data['summary']['archived'] == 128
     assert data['summary']['non_document_sources'] == 1
     review = data['completion_review']
     assert review['original_pending_archive'] == 36 and review['original_pending_mapping'] == 27

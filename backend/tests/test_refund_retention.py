@@ -55,7 +55,7 @@ def test_business_hold_purge_and_restore_replay(ledger,monkeypatch,tmp_path):
     monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(tmp_path/'journal'))
     life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,u)
     db.add(models.CompanyInfo(tenant_id=t.id,name='仅合成企业资料'));db.commit()
-    row=life.DataRequest(tenant_id=t.id,user_id=u.id,scope='business',reason='合成企业已取回全部业务资料',reply_due_at=life.workday_due(life.now()))
+    row=life.DataRequest(tenant_id=t.id,user_id=u.id,scope='business',reason='合成企业已取回全部业务资料',reply_due_at=life.response_target(life.now())[0])
     db.add(row);db.commit()
     life.decide(row.id,life.PrivacyDecisionIn(action='hold',reason='合成档案留存尚未解除限制'),db,u)
     row.state='requested'
@@ -212,3 +212,37 @@ def test_retention_preserves_financial_log_and_expires_backup(ledger,monkeypatch
     assert not local.exists() and job.state=='retained_history'
     assert '/api/vouchers' in db.scalars(select(models.OperationLog.path)).all()
     assert '/api/auth/login' not in db.scalars(select(models.OperationLog.path)).all()
+
+
+@pytest.mark.parametrize(('submitted', 'expected_local', 'pending'), [
+    ('2026-02-13T10:00', '2026-03-12T18:00', False),
+    ('2026-09-19T10:00', '2026-10-15T18:00', False),
+    ('2026-12-21T16:30', '2027-01-13T00:30', False),
+    ('2026-12-22T00:30+08:00', '2027-01-13T00:30', False),
+    ('2027-01-30T10:00', '2027-02-25T18:00', False),
+    ('2027-09-25T10:00', '2027-10-20T18:00', False),
+    ('2027-12-28T10:00', '2028-01-12T18:00', True),
+])
+def test_response_calendar_persistence(ledger, monkeypatch, submitted, expected_local, pending):
+    db, _, user, _ = ledger
+    user.is_super_admin = False
+    payload = life.PrivacyRequestIn(scope='account', reason='本人申请核对账号数据', confirmed=True)
+    monkeypatch.setattr(life, 'now', lambda: datetime.fromisoformat(submitted))
+    result = life.request(payload, db, user)
+    assert result['reply_calendar']['version'] == 'CN-2026-2027-v1'
+    if pending:
+        assert result['reply_due_at'] is None
+        assert result['reply_calendar']['missing_year'] == 2028
+        assert result['review_local_at'].startswith(expected_local)
+    else:
+        assert result['reply_calendar']['status'] == 'confirmed'
+        assert result['reply_local_at'].startswith(expected_local)
+    db.expire_all()
+    monkeypatch.setattr(life, 'now', lambda: datetime(2030, 1, 1))
+    assert life.request(payload, db, user) == result
+    row = db.get(life.DataRequest, result['id'])
+    row.evidence = {}
+    db.commit()
+    legacy = life.out(row)
+    assert legacy['reply_calendar']['status'] == 'legacy'
+    assert legacy['reply_due_at'] == row.reply_due_at
