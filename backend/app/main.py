@@ -29,6 +29,11 @@ async def lifespan(app: FastAPI):
     logging.getLogger('uvicorn.access').addFilter(_merchant_callback_access)
     install_tenant_isolation()   # 注册租户隔离事件(启动一次)
     init_db()
+    from .data_lifecycle import replay
+    from .database import SessionLocal
+    set_current_tenant = __import__('app.tenant',fromlist=['set_current_tenant']).set_current_tenant
+    set_current_tenant(None)
+    with SessionLocal() as db:replay(db)
     from .transaction_worker import start
     stop,worker=start()
     from .mail_worker import start as start_mail
@@ -83,6 +88,8 @@ from . import platform_agreements
 app.include_router(platform_agreements.router)
 from . import platform_backups
 app.include_router(platform_backups.router)
+from . import data_lifecycle
+app.include_router(data_lifecycle.router)
 from . import platform_account_recovery
 app.include_router(platform_account_recovery.router)
 

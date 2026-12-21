@@ -224,7 +224,7 @@ def enqueue(db,row,actor='系统定时任务',schedule_key=None):
 
 
 def job_out(job):
-    return {key:getattr(job,key) for key in ('id','state','phase','message','filename','sha256','bytes','summary','remote_key','actor','created_at','started_at','finished_at')}|{'local_available':bool(job.local_path and Path(job.local_path).is_file())}
+    return {key:getattr(job,key) for key in ('id','state','phase','message','filename','sha256','bytes','remote_key','actor','created_at','started_at','finished_at')}|{'summary':{k:v for k,v in job.summary.items() if k!='cleanup_target'},'local_available':bool(job.local_path and Path(job.local_path).is_file())}
 
 
 @router.post('/run',status_code=202)
@@ -269,7 +269,7 @@ def execute(db,job):
             candidate=Path(tmp)/name;archive.encrypt(plain,candidate,config['public_key_pem'])
             target=folder/name;os.replace(candidate,target)
             job.filename=name;job.local_path=str(target);job.sha256=archive.file_digest(target);job.bytes=target.stat().st_size
-            job.summary=summary;job.destination_stamp=destination(config);local_verified=True;db.commit()
+            job.summary={**summary,'cleanup_target':crypto.seal(dict(targets=targets(config),credentials={t['mode']:credentials(row,t['mode']) for t in targets(config)}))};job.destination_stamp=destination(config);local_verified=True;db.commit()
         remote_results=[]
         for selected in targets(config):
             mode=selected['mode'];key=remote.prefix(selected)+'/'+job.filename
@@ -287,6 +287,8 @@ def execute(db,job):
         db.commit()
         # 当前成功后才轮换同一目标已验证任务；失败备份不替换任何回退点。
         old=list(db.scalars(select(PlatformBackupJob).where(PlatformBackupJob.state=='completed',PlatformBackupJob.destination_stamp==job.destination_stamp).order_by(PlatformBackupJob.finished_at.desc(),PlatformBackupJob.created_at.desc(),PlatformBackupJob.id.desc())))[config['retention']:]
+        from .data_lifecycle import DataRequest
+        if db.scalar(select(DataRequest.id).where(DataRequest.state=='held').limit(1)):old=[]
         for previous in old:
             saved=previous.summary.get('remote_results') or ([dict(mode=config['remote']['mode'],key=previous.remote_key)] if previous.remote_key else [])
             for result in saved:
@@ -309,6 +311,8 @@ def execute(db,job):
 def tick(db,at=None):
     from .upgrade_guard import active
     if active():return
+    from .data_lifecycle import tick as lifecycle_tick
+    lifecycle_tick(db)
     at=at or datetime.now(timezone.utc)
     stale=now()-timedelta(minutes=60)
     db.execute(update(PlatformBackupJob).where(PlatformBackupJob.state=='running',PlatformBackupJob.started_at<stale).values(state='failed',message='运行中断或超时，旧备份保持，请人工核对后重试',finished_at=now()));db.commit()
@@ -338,3 +342,39 @@ def start():
             except Exception:pass  # 仅任务状态保存安全错误类别，不把认证或数据库内容传诊断服务。
             finally:set_current_tenant(None)
     worker=threading.Thread(target=loop,name='platform-backup',daemon=True);worker.start();return stop,worker
+
+
+def expire_by_age(db,at,days=90):
+    """Age bound applies even if automatic backups are disabled; failures remain visible."""
+    from .data_lifecycle import DataRequest
+    if db.scalar(select(DataRequest.id).where(DataRequest.state=='held').limit(1)):return
+    cutoff=at-timedelta(days=days)
+    current=db.get(PlatformBackupSettings,1)
+    for job in db.scalars(select(PlatformBackupJob).where(PlatformBackupJob.created_at<cutoff,PlatformBackupJob.state.in_(('completed','partial','failed'))).with_for_update(skip_locked=True)):
+        try:
+            records=job.summary.get('remote_results',[])
+            if job.summary.get('cleanup_target'):
+                target=crypto.unseal(job.summary['cleanup_target'])
+            elif current and destination(current.config)==job.destination_stamp:
+                target=dict(targets=targets(current.config),credentials={t['mode']:credentials(current,t['mode']) for t in targets(current.config)})
+            elif records or job.remote_key:raise ValueError('历史远程目标缺少可核凭据，须人工核对，不假称已清除')
+            else:target=dict(targets=[],credentials={})
+            if job.remote_key and not records:
+                if len(target['targets'])!=1:raise ValueError('旧备份的远程目标无法核实')
+                records=[dict(mode=target['targets'][0]['mode'],key=job.remote_key)]
+            if job.summary.get('cleanup_target') and job.filename:
+                expected={t['mode']:remote.prefix(t)+'/'+job.filename for t in target['targets']}
+                if any(expected.get(r['mode'])!=r['key'] for r in records):raise ValueError('历史目标与保存的备份目的地不符')
+                records=[dict(mode=mode,key=key) for mode,key in expected.items()]
+            for record in records:
+                selected=next((t for t in target['targets'] if t['mode']==record['mode']),None)
+                if not selected or record['key']!=remote.prefix(selected)+'/'+job.filename:raise ValueError('历史目标不一致')
+                with remote.storage(selected,target['credentials'][selected['mode']]) as storage:storage.delete(record['key'])
+            if job.local_path:
+                path=Path(job.local_path)
+                if path.is_symlink() or root() not in path.resolve().parents or path.name!=job.filename:raise ValueError('历史本地备份路径越界')
+                path.unlink(missing_ok=True)
+            job.local_path='';job.remote_key='';job.state='retained_history';job.message='超过90天，已清除受管本地与远程备份，保留最小任务证明'
+            job.summary={k:v for k,v in job.summary.items() if k!='cleanup_target'}
+        except Exception as exc:job.message='备份清除未完成，须处理90天留存期限；错误类别：'+type(exc).__name__
+        db.commit()

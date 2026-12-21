@@ -84,7 +84,10 @@ def storage(config, credentials):
             def sha256(self,key):
                 with request(key,'GET') as response:return checksum(response)
             def delete(self,key):
-                with request(key,'DELETE'):pass
+                try:
+                    with request(key,'DELETE'):pass
+                except urllib.error.HTTPError as exc:
+                    if exc.code!=404:raise
         yield WebDAV();return
     if mode=='s3':
         endpoint(config)
@@ -141,7 +144,9 @@ def storage(config, credentials):
                 def upload(self,path,key):client.put(str(path),root.rstrip('/')+'/'+PurePosixPath(key).name,confirm=True)
                 def sha256(self,key):
                     with client.open(root.rstrip('/')+'/'+PurePosixPath(key).name,'rb') as stream:return checksum(stream)
-                def delete(self,key):client.remove(root.rstrip('/')+'/'+PurePosixPath(key).name)
+                def delete(self,key):
+                    try:client.remove(root.rstrip('/')+'/'+PurePosixPath(key).name)
+                    except FileNotFoundError:pass
             yield SFTP()
         finally:
             if client:client.close()

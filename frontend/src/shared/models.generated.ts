@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 325 个类型。
+ * 共 329 个类型。
  */
 /* eslint-disable */
 
@@ -2129,6 +2129,25 @@ export interface PresetResolveOut {
   role_ids: number[]
 }
 
+export interface PrivacyDecisionIn {
+  action: string
+  reason: string
+  identity_verified?: boolean
+  archive_return_confirmed?: boolean
+  no_legal_hold?: boolean
+  confirmed?: boolean
+}
+
+export interface PrivacyRequestIn {
+  scope: string
+  reason: string
+  confirmed?: boolean
+}
+
+export interface ProbeIn {
+  expected_revision: number
+}
+
 export interface ProfitFacts {
   source_ref: string
   complete?: boolean
@@ -2203,6 +2222,8 @@ export interface RefundDecision {
 
 export interface RefundIn {
   reason: string
+  termination_date?: string | null
+  quote_digest: string
   request_key: string
 }
 
@@ -2316,6 +2337,11 @@ export interface RetainedChange {
   complete?: boolean
   local_change: number | string
   transaction_rate: number | string
+}
+
+export interface RetentionPolicyIn {
+  enabled: boolean
+  confirmed?: boolean
 }
 
 export interface RetireLegacyIn {

@@ -34,7 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 48
+EXPORT_VERSION = 49
+# 49：整站增加原单退款核算书、数据权利申请及申请人身份。
 # 48：平台自动续费授权/周期归档；恢复一律暂停扣款，企业ZIP不得包含平台订阅授权。
 # 46：指定人员交易来源核对及引用重映射。
 # 45：交易凭证删除/重建归档及引用恢复；旧程序不具备删除后显式重建保护。
@@ -343,7 +344,7 @@ def build_backup_zip(db: Session) -> bytes:
                                 .options(selectinload(models.Role.permissions))).all()
         ],
         "users": [
-            {"username": u.username, **({"password_hash": u.password_hash,"email":u.email,"email_verified_at":_json_safe(u.email_verified_at)} if scope_tid is None else {}),
+            {"username": u.username, **({"lifecycle_ref":u.lifecycle_ref,"password_hash": u.password_hash,"email":u.email,"email_verified_at":_json_safe(u.email_verified_at)} if scope_tid is None else {}),
              "display_name": u.display_name, "employee_ref": u.employee_id,
              "is_super_admin": u.is_super_admin, "is_active": u.is_active,
              "role_names": [r.name for r in u.roles]}
@@ -356,7 +357,7 @@ def build_backup_zip(db: Session) -> bytes:
              "is_active": t.is_active, "note": t.note or "",
              "plan": t.plan, "status": t.status,
              "expires_at": t.expires_at or "", "max_users": t.max_users,
-             **({"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
+             **({"lifecycle_ref":t.lifecycle_ref,"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
             for t in tenants
         ],
         "tenant_memberships": [
@@ -627,6 +628,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     新账号一律非超管,成员关系只增不删,其他租户与平台账号不受影响。
     """
     scope_tid = _restore_scope(payload)
+    from .. import data_lifecycle
+    if data_lifecycle.journal_required(db) and any(p.suffix in ('.json','.hold') for p in data_lifecycle.journal_path().iterdir()):
+        raise ValueError('存在不可逆清理指令，禁止在线覆盖恢复；请在隔离副本停机恢复并完成指令重放')
     from ..config import is_saas
     if scope_tid is None and is_saas() and isinstance(payload.get('platform_payments'),dict) and payload['platform_payments'].get('orders'):
         raise ValueError('SaaS平台含支付台账的全量恢复须使用停机PostgreSQL一致性备份；账套内ZIP恢复不覆盖平台支付及订阅')
@@ -767,7 +771,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             id=tid_ref, name=t.get("name", "默认企业"), code=t.get("code", ""),
             is_active=t.get("is_active", True), note=t.get("note", ""))
         # v22 起备份含订阅信息;旧备份缺失时沿用模型默认值
-        for key in ("plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
+        for key in ("lifecycle_ref", "plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
             if key in t:
                 setattr(tenant, key, t[key])
         if t.get('notification_email_verified_at'):tenant.notification_email_verified_at=datetime.fromisoformat(t['notification_email_verified_at'])
@@ -1024,6 +1028,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         if user is None:
             user = models.User(
                 username=u["username"] if scope_tid is None or not db.scalar(select(models.User.id).where(models.User.username==u["username"])) else "restored_"+uuid.uuid4().hex, password_hash=u.get("password_hash", "") if scope_tid is None else "",
+                lifecycle_ref=u.get("lifecycle_ref") if scope_tid is None else None,
                 display_name=u.get("display_name", ""),
                 employee_id=emp.id if emp else None,
                 # 租户级恢复绝不创建超管,防止伪造备份提权

@@ -158,3 +158,23 @@ def test_automatic_backup_requires_saved_storage_verification(configured):
     row=db.get(PlatformBackupSettings,1);row.config={k:v for k,v in row.config.items() if k!='verification'};db.commit()
     values={**row.config,'expected_revision':1,'enabled':True}
     with pytest.raises(HTTPException,match='写入读回'):backup.save(backup.BackupSettingsIn(**values),db,u)
+
+
+def test_previous_schema_encrypted_archive_restores(configured,monkeypatch):
+    db,tenant,_,engine,keys,path=configured
+    tenant_id=tenant.id
+    db.close()
+    with engine.begin() as conn:
+        for name in ('refund_settlements','data_lifecycle_requests'):
+            conn.exec_driver_sql('DROP TABLE '+name)
+        for name in ('users','tenants'):
+            conn.exec_driver_sql('ALTER TABLE '+name+' DROP COLUMN lifecycle_ref')
+    plain=path/'previous.zip'
+    encrypted=path/'previous.cwb'
+    archive.snapshot(engine,plain,backup.root(),16*1024*1024)
+    archive.encrypt(plain,encrypted,keys[0])
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED','1')
+    target=create_engine('sqlite://',poolclass=StaticPool)
+    recovery.restore(target,encrypted,keys[1],path/'restored')
+    with target.connect() as conn:
+        assert conn.scalar(select(models.Tenant.lifecycle_ref).where(models.Tenant.id==tenant_id))

@@ -1,0 +1,214 @@
+from datetime import datetime,date
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+from app import billing_aftercare as care,payment_service as pay,payment_providers as gateway,models,data_lifecycle as life
+from app.billing_models import RefundSettlement
+from app.platform_agreements import digest
+from app.payment_models import SubscriptionGrant
+from tests.test_payments import ledger,keys,order,paid
+
+
+def original(ledger,monkeypatch):
+    db,t,u,_=ledger
+    monkeypatch.setattr(pay,'now',lambda:datetime(2026,12,1,2))
+    o=order(ledger)
+    o.created_at=pay.now()
+    db.commit()
+    pay.accept(db,o,paid(o),'query','synthetic-refund-period')
+    assert o.fulfillment=='applied' and o.paid_at==pay.now()
+    g=db.get(SubscriptionGrant,o.order_no)
+    assert g.after['expires_at']==t.expires_at=='2026-12-31'
+    monkeypatch.setattr(pay,'now',lambda:datetime(2026,12,11,2))
+    return o
+
+
+def test_prorata_settlement_idempotent(ledger,monkeypatch):
+    db,t,u,_=ledger;o=original(ledger,monkeypatch)
+    q=care.refund_quote(db,o,'2026-12-11');assert (q['total_days'],q['unused_days'],q['amount_fen'])==(31,21,6774)
+    r=care.request_refund(db,o.order_no,t,u,'合成按未用期间核算退款','prorata-key-1','2026-12-11',digest(q))
+    calls=[]
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:(calls.append(a[-1]) or dict(code='10000',trade_no=o.provider_trade_no,out_trade_no=o.order_no,refund_fee='67.74',fund_change='Y')))
+    care.process_refund(db,r.id,u,True,'合成审核核对原单服务期间')
+    assert r.entitlement=='settled' and t.expires_at=='2026-12-10' and o.fulfillment=='partially_refunded'
+    care.process_refund(db,r.id,u,True,'重复审核不会重复原路退款')
+    assert len(calls)==1 and db.get(RefundSettlement,r.id).outcome['after']['expires_at']=='2026-12-10'
+    assert care.refund_quote(db,o,'2026-12-11')['amount_fen']==0
+
+
+def test_quote_conflict_and_entitlement_drift(ledger,monkeypatch):
+    db,t,u,_=ledger;o=original(ledger,monkeypatch);q=care.refund_quote(db,o,'2026-12-11')
+    with pytest.raises(HTTPException):care.request_refund(db,o.order_no,t,u,'错误核算摘要不能继续退款','prorata-key-2',None,'0'*64)
+    r=care.request_refund(db,o.order_no,t,u,'合成申请核算订阅未用期间','prorata-key-2','2026-12-11',digest(q))
+    t.expires_at='2027-12-31';db.commit()
+    monkeypatch.setattr(gateway,'alipay_call',lambda *a:dict(code='10000',trade_no=o.provider_trade_no,out_trade_no=o.order_no,refund_fee='67.74',fund_change='Y'))
+    care.process_refund(db,r.id,u,True,'合成审核只退金额保护后单')
+    assert r.entitlement=='needs_review' and t.expires_at=='2027-12-31'
+
+
+def test_business_hold_purge_and_restore_replay(ledger,monkeypatch,tmp_path):
+    db,t,u,_=ledger
+    monkeypatch.setattr(life.settings,'upload_dir',str(tmp_path/'uploads'));(tmp_path/'uploads').mkdir()
+    (tmp_path/'journal').mkdir(mode=0o700)
+    (tmp_path/'journal'/'deployment-id').write_text('fixture-deployment')
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','fixture-deployment')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(tmp_path/'journal'))
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,u)
+    db.add(models.CompanyInfo(tenant_id=t.id,name='仅合成企业资料'));db.commit()
+    row=life.DataRequest(tenant_id=t.id,user_id=u.id,scope='business',reason='合成企业已取回全部业务资料',reply_due_at=life.workday_due(life.now()))
+    db.add(row);db.commit()
+    life.decide(row.id,life.PrivacyDecisionIn(action='hold',reason='合成档案留存尚未解除限制'),db,u)
+    row.state='requested'
+    db.commit()
+    life.replay(db)
+    assert row.state=='held'
+    with pytest.raises(HTTPException):life.decide(row.id,life.PrivacyDecisionIn(action='execute',reason='不能绕开未解除的留存限制',confirmed=True,archive_return_confirmed=True,no_legal_hold=True),db,u)
+    with pytest.raises(HTTPException):
+        life.decide(row.id,life.PrivacyDecisionIn(action='verify',reason='仅核实身份尚未解除留存',identity_verified=True),db,u)
+    life.decide(row.id,life.PrivacyDecisionIn(action='verify',reason='已核实身份并确认限制解除',identity_verified=True,no_legal_hold=True),db,u)
+    result=life.decide(row.id,life.PrivacyDecisionIn(action='execute',reason='合成企业资料已返还并无留存限制',confirmed=True,archive_return_confirmed=True,no_legal_hold=True),db,u)
+    assert result['state']=='completed',result
+    assert not list(db.scalars(select(models.CompanyInfo))) and not t.is_active
+    db.add(models.CompanyInfo(tenant_id=t.id,name='旧副本合成数据'));db.commit();life.replay(db)
+    assert not list(db.scalars(select(models.CompanyInfo)))
+
+
+def test_last_admin_and_disabled_cleanup(ledger,monkeypatch):
+    db,t,u,_=ledger;u.is_super_admin=False;db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True));db.commit()
+    with pytest.raises(ValueError):life.purge_account(db,u.id)
+    assert u.is_active and db.scalar(select(models.TenantMembership.id))
+    monkeypatch.delenv('CW_DELETION_JOURNAL_DIR',raising=False)
+    life.tick(db,datetime(2099,1,1));assert db.get(models.User,u.id).is_active
+
+
+def test_quote_retry_is_bound_to_request_and_order(ledger,monkeypatch):
+    db,t,u,_=ledger
+    o=original(ledger,monkeypatch)
+    args=(db,o.order_no,t,u,'合成核验原单未用期退款','same-refund-test')
+    day='2026-12-11'
+    q=care.refund_quote(db,o,day)
+    refund=care.request_refund(*args,day,digest(q))
+    assert care.request_refund(*args,day,digest(q)).id==refund.id
+    for alternate in (None,'2026-12-12'):
+        with pytest.raises(HTTPException) as exc:
+            care.request_refund(*args,alternate,digest(q))
+        assert exc.value.status_code==409
+    from app import payment_backup
+    payload=payment_backup.export(db)
+    assert payload['refund_settlements'][0]['calculation']['order_no']==o.order_no
+    value=payment_backup.prepare_restore(db,{'version':49,'platform_payments':payload},None)
+    value['refund_settlements'][0]['calculation']['unused_days']=0
+    with pytest.raises(ValueError,match='原单服务期'):
+        payment_backup.restore(db,value)
+    db.rollback()
+
+
+def test_files_pending_retry_and_deployment_binding(ledger,monkeypatch,tmp_path):
+    from pathlib import Path
+    db,t,u,_=ledger
+    upload=tmp_path/'uploads'
+    upload.mkdir()
+    journal=tmp_path/'journal'
+    journal.mkdir(mode=0o700)
+    marker=journal/'deployment-id'
+    marker.write_text('fixture-volume')
+    monkeypatch.setattr(life.settings,'upload_dir',str(upload))
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','fixture-volume')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(journal))
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,u)
+    asset=upload/'evidence.bin'
+    asset.write_bytes(b'synthetic')
+    other=models.Tenant(name='独立合成企业')
+    db.add(other)
+    db.flush()
+    def attachment(tid,path):
+        return models.Attachment(tenant_id=tid,original_name='evidence.bin',stored_path=str(path))
+    shared=attachment(other.id,asset)
+    db.add_all([shared,attachment(t.id,asset)])
+    row=life.DataRequest(tenant_id=t.id,user_id=u.id,scope='business',reason='合成退出并已归档资料',reply_due_at=life.now(),state='verified')
+    db.add(row)
+    db.commit()
+    execute=life.PrivacyDecisionIn(action='execute',reason='仅核实合成企业的存档返还',confirmed=True,archive_return_confirmed=True,no_legal_hold=True)
+    assert life.decide(row.id,execute,db,u)['state']=='failed'
+    assert not list(journal.glob('*.json')) and asset.exists() and t.is_active
+    db.delete(shared)
+    db.commit()
+    with monkeypatch.context() as patch:
+        original_unlink=Path.unlink
+        def unavailable(path,*args,**kwargs):
+            if path==asset:raise OSError('fixture')
+            return original_unlink(path,*args,**kwargs)
+        patch.setattr(Path,'unlink',unavailable)
+        assert life.decide(row.id,execute,db,u)['state']=='files_pending'
+    deadline=row.backup_due_at
+    assert life.decide(row.id,execute,db,u)['state']=='completed'
+    assert not asset.exists() and row.backup_due_at==deadline and other.is_active
+    life.set_policy(life.RetentionPolicyIn(enabled=False,confirmed=True),db,u)
+    marker.write_text('different-volume')
+    with pytest.raises(ValueError,match='部署标识'):
+        life.replay(db)
+    marker.write_text('fixture-volume')
+    file=next(journal.glob('*.json'))
+    import json
+    data=json.loads(file.read_text())
+    data['identity']=other.lifecycle_ref
+    file.write_text(json.dumps(data))
+    with pytest.raises(RuntimeError,match='完整性'):
+        life.replay(db)
+    assert other.is_active
+
+
+def test_account_replay_follows_identity_after_ids_change(ledger,monkeypatch,tmp_path):
+    db,t,operator,_=ledger
+    journal=tmp_path/'journal'
+    journal.mkdir(mode=0o700)
+    (journal/'deployment-id').write_text('remap-test')
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','remap-test')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(journal))
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,operator)
+    user=models.User(username='synthetic-owner',password_hash='!')
+    db.add(user)
+    db.flush()
+    identity=user.lifecycle_ref
+    req=life.DataRequest(user_id=user.id,tenant_id=t.id,scope='account',state='verified',reason='本人核实后申请注销',reply_due_at=life.now())
+    db.add(req)
+    db.commit()
+    result=life.decide(req.id,life.PrivacyDecisionIn(action='execute',reason='合成归档与身份均已完成核验',confirmed=True,archive_return_confirmed=True,no_legal_hold=True),db,operator)
+    assert result['state']=='completed'
+    user.lifecycle_ref='f'*32
+    user.is_active=True
+    user.username='synthetic-other'
+    restored=models.User(username='synthetic-owner',password_hash='!',lifecycle_ref=identity)
+    db.add(restored)
+    db.commit()
+    life.set_policy(life.RetentionPolicyIn(enabled=False,confirmed=True),db,operator)
+    life.replay(db)
+    assert user.is_active and not restored.is_active
+
+
+def test_retention_preserves_financial_log_and_expires_backup(ledger,monkeypatch,tmp_path):
+    from pathlib import Path
+    from app import platform_backups as backup
+    from app.platform_backup_models import PlatformBackupJob
+    db,t,user,_=ledger
+    journal=tmp_path/'journal'
+    journal.mkdir(mode=0o700)
+    (journal/'deployment-id').write_text('retention-test')
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','retention-test')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(journal))
+    root=tmp_path/'backups'
+    root.mkdir()
+    monkeypatch.setenv('CW_PLATFORM_BACKUP_ROOT',str(root))
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,user)
+    day=datetime(2020,1,1)
+    for path in ('/api/auth/login','/api/vouchers'):
+        db.add(models.OperationLog(tenant_id=t.id,created_at=day,path=path,method='POST',action_type='user',action='合成测试'))
+    local=root/'CW-platform-fixture.cwb'
+    local.write_bytes(b'test')
+    job=PlatformBackupJob(id='f'*32,config_revision=1,actor='fixture',state='completed',created_at=day,filename=local.name,local_path=str(local))
+    db.add(job)
+    db.commit()
+    life.tick(db,datetime(2026,1,1))
+    assert not local.exists() and job.state=='retained_history'
+    assert '/api/vouchers' in db.scalars(select(models.OperationLog.path)).all()
+    assert '/api/auth/login' not in db.scalars(select(models.OperationLog.path)).all()

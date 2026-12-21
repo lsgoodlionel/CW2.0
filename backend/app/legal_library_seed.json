@@ -9808,43 +9808,51 @@
     },
     {
       "path": "backend/app/billing_aftercare.py",
-      "sha256": "6c66ced269cfb14b3a983d27541211364b1045919545b380dcccdf34c3236900",
+      "sha256": "0afc017bbf1190f1b3ee4c9bc7238238b78e0ebec537a70d5b3e52ab799f3149",
       "symbols": [
         {
           "name": "config",
-          "line": 11
+          "line": 12
         },
         {
           "name": "audit",
-          "line": 16
+          "line": 17
         },
         {
           "name": "refund_out",
-          "line": 20
+          "line": 21
         },
         {
           "name": "invoice_out",
-          "line": 24
+          "line": 26
         },
         {
           "name": "locked_order",
-          "line": 28
+          "line": 30
+        },
+        {
+          "name": "refund_quote",
+          "line": 38
+        },
+        {
+          "name": "calculate_refund",
+          "line": 50
         },
         {
           "name": "request_refund",
-          "line": 36
+          "line": 66
         },
         {
           "name": "_refund_identity",
-          "line": 52
+          "line": 100
         },
         {
           "name": "_refund_entitlement",
-          "line": 64
+          "line": 112
         },
         {
           "name": "process_refund",
-          "line": 79
+          "line": 140
         }
       ],
       "usage_indices": [],
@@ -9904,7 +9912,7 @@
     },
     {
       "path": "backend/app/billing_router.py",
-      "sha256": "aeaee624c473e5f2e31010f49b6c69b474aa7f14cb43b819ddd9cd60e2d569fa",
+      "sha256": "5735ec6d68f1e88cfcfafd1b5e1548f0ec853c32033649aecd2584b338008fb6",
       "symbols": [
         {
           "name": "operator_public",
@@ -9928,59 +9936,63 @@
         },
         {
           "name": "RefundDecision",
-          "line": 69
+          "line": 71
         },
         {
           "name": "aftercare",
-          "line": 77
+          "line": 79
+        },
+        {
+          "name": "refund_quote",
+          "line": 91
         },
         {
           "name": "refund_request",
-          "line": 89
+          "line": 100
         },
         {
           "name": "platform_aftercare",
-          "line": 95
+          "line": 106
         },
         {
           "name": "refund_decide",
-          "line": 101
+          "line": 112
         },
         {
           "name": "InvoiceSettingsIn",
-          "line": 117
+          "line": 128
         },
         {
           "name": "invoice_settings",
-          "line": 130
+          "line": 141
         },
         {
           "name": "invoice_settings_save",
-          "line": 136
-        },
-        {
-          "name": "invoice_settings_test",
-          "line": 142
-        },
-        {
-          "name": "InvoiceIn",
           "line": 147
         },
         {
+          "name": "invoice_settings_test",
+          "line": 153
+        },
+        {
+          "name": "InvoiceIn",
+          "line": 158
+        },
+        {
           "name": "invoice_request",
-          "line": 156
+          "line": 167
         },
         {
           "name": "invoice_query",
-          "line": 164
+          "line": 175
         },
         {
           "name": "InvoiceAction",
-          "line": 173
+          "line": 184
         },
         {
           "name": "platform_invoice_action",
-          "line": 181
+          "line": 192
         }
       ],
       "usage_indices": [],
@@ -10954,7 +10966,7 @@
     },
     {
       "path": "backend/app/init_db.py",
-      "sha256": "13da4b6a9f1d4e20611d3f0c4251a472c6f7c8bedbde86691701ce0376444b10",
+      "sha256": "040f710f75e12e67bc6ad402803a67c917176874d19fcb3408aeec4a8367abdc",
       "symbols": [
         {
           "name": "init_db",
@@ -10962,63 +10974,63 @@
         },
         {
           "name": "_seed_tenant",
-          "line": 59
+          "line": 63
         },
         {
           "name": "_seed_membership",
-          "line": 81
+          "line": 85
         },
         {
           "name": "_migrate",
-          "line": 212
+          "line": 216
         },
         {
           "name": "_migrate_tenant_id",
-          "line": 232
+          "line": 236
         },
         {
           "name": "_migrate_unique_constraints",
-          "line": 252
+          "line": 256
         },
         {
           "name": "_relax_attachment_voucher",
-          "line": 290
+          "line": 294
         },
         {
           "name": "_seed_accounts",
-          "line": 304
+          "line": 308
         },
         {
           "name": "_seed_company",
-          "line": 322
+          "line": 326
         },
         {
           "name": "_seed_super_admin",
-          "line": 328
+          "line": 332
         },
         {
           "name": "_seed_roles",
-          "line": 352
+          "line": 356
         },
         {
           "name": "_seed_subaccounts",
-          "line": 384
+          "line": 388
         },
         {
           "name": "_backfill_approval_perms",
-          "line": 411
+          "line": 415
         },
         {
           "name": "_seed_workflow",
-          "line": 437
+          "line": 441
         },
         {
           "name": "_backfill_employee_positions",
-          "line": 444
+          "line": 448
         },
         {
           "name": "_backfill_entry_sub_account_id",
-          "line": 464
+          "line": 468
         }
       ],
       "usage_indices": [

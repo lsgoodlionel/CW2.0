@@ -130,7 +130,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # 3b) SaaS 订阅管控:租户到期/停用则拦截(超管豁免)
         if user is not None and is_saas() and not user.is_super_admin and tid is not None:
             reason = _tenant_block_reason(tid)
-            if reason is not None and not (path == '/api/billing' or path.startswith('/api/billing/') or path.startswith('/api/auth/email/') or path.startswith('/api/notifications')) and path not in {"/api/auth/me", "/api/auth/tenants", "/api/auth/switch-tenant", "/api/auth/change-password",'/api/company/notifications','/api/company/notifications/confirm'}:
+            if reason is not None and not (path == '/api/billing' or path.startswith('/api/billing/') or path.startswith('/api/auth/email/') or path.startswith('/api/notifications') or path.startswith('/api/privacy/')) and path not in {"/api/auth/me", "/api/auth/tenants", "/api/auth/switch-tenant", "/api/auth/change-password",'/api/company/notifications','/api/company/notifications/confirm'}:
                 return JSONResponse({"detail": reason}, status_code=403)
 
         if user is not None and not user.is_super_admin:
