@@ -1,6 +1,6 @@
 """运营事务邮件：独立密文、TLS、模板、幂等发件箱。无企业凭证内容。"""
 import base64,hashlib,hmac,json,re,secrets,smtplib,ssl,string
-from datetime import datetime,timedelta,timezone
+from datetime import date,datetime,timedelta,timezone
 from email.message import EmailMessage
 from email.utils import formataddr
 from cryptography.fernet import Fernet,InvalidToken
@@ -29,6 +29,7 @@ TEMPLATES={
  'expiry_7':dict(label='到期前7天',subject='【{platform_name}】订阅将到期',body='账套：{tenant_name}\n到期日：{expires_at}\n请按实际需要续订；系统不会未经授权自动扣款。\n{link}',enabled=True),
  'expiry_3':dict(label='到期前3天',subject='【{platform_name}】订阅到期提醒',body='账套：{tenant_name}\n到期日：{expires_at}\n请及时查看订阅状态。\n{link}',enabled=True),
  'expiry_1':dict(label='到期前1天',subject='【{platform_name}】订阅明日到期',body='账套：{tenant_name}\n到期日：{expires_at}\n未续订时按订阅规则暂停业务写入，不删除账务。\n{link}',enabled=True),
+ 'expiry_today':dict(label='到期当天',subject='【{platform_name}】订阅今日到期',body='账套：{tenant_name}\n到期日：{expires_at}\n请进入套餐与支付查看手动续费选项。\n{link}',enabled=True),
  'expired':dict(label='到期/试用结束',subject='【{platform_name}】订阅已到期',body='账套：{tenant_name}\n到期日：{expires_at}\n请联系企业管理员查看续订；既有数据保留，不自动删除。\n{link}',enabled=True),
  'password_changed':dict(label='密码已变更',subject='【{platform_name}】账号安全通知',body='账号密码已变更，旧登录会话已失效。如非本人操作，请立即重设密码并联系运营人员。\n{link}',enabled=True),
  'email_changed':dict(label='邮箱身份已绑定/变更',subject='【{platform_name}】邮箱身份变更通知',body='您的登录邮箱身份已通过验证并变更。如非本人操作，请及时联系运营人员。\n{link}',enabled=True),
@@ -202,3 +203,32 @@ def notify(db,event,key,tenant_id,values):
  if not ready(c):return
  tenant=db.get(models.Tenant,tenant_id)
  for recipient in recipients(db,tenant_id):enqueue(db,event,key+':'+digest(recipient)[:12],recipient,{'tenant_name':tenant.name,'link':c.settings_json['public_origin']+'/settings/subscription',**values},tenant_id)
+
+def days_to_expiry(tenant,day):
+ try:return (date.fromisoformat(tenant.expires_at)-day).days
+ except (ValueError,TypeError):return None
+
+def expiry_event(days):
+ if days in (7,3,1):return 'expiry_'+str(days)
+ if days==0:return 'expiry_today'
+ if days==-1:return 'expired'
+ return None
+
+def expiry_status(db,tenant,day):
+ days=days_to_expiry(tenant,day)
+ config=get(db)
+ status='待到提醒日'
+ if days is None:status='无可核算的到期日'
+ elif not ready(config):status='邮件服务未启用或尚未验证'
+ elif not recipients(db,tenant.id):status='缺少有效的已验证通知邮箱'
+ else:
+  event=expiry_event(days)
+  if event and not merged_templates(config)[event]['enabled']:status='本次邮件模板已关闭'
+  else:
+   prefix=f'expiry:{tenant.id}:{tenant.expires_at}:'
+   states=set(db.scalars(select(MailOutbox.state).where(MailOutbox.tenant_id==tenant.id,MailOutbox.event_key.startswith(prefix+(event+':' if event else '')))))
+   if states & {'failed','queued','sending'}:
+    status='存在投递失败，请核对' if 'failed' in states else '等待邮件服务器确认'
+   elif states=={'sent'}:status='邮件服务器已接收'
+   elif states:status='有邮件已取消，请核对通知地址'
+ return dict(days_to_expiry=days,email_status=status)

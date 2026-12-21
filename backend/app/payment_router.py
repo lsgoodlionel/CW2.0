@@ -155,7 +155,10 @@ def billing(include_archived:bool=False,db:Session=Depends(get_db),tenant=Depend
         if c:
             p=configs.public(c)
             if c.enabled and p['validation']['ready']:channels.append(dict(provider=provider,label=configs.PROVIDERS[provider],environment=c.environment))
-    return dict(current=service.snapshot(tenant),plans=[p for p in plan_catalog(db) if p['is_active']],channels=channels,
+    from .mail_service import expiry_status
+    pending=db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,PaymentOrder.state=='pending',PaymentOrder.expires_at>service.now()).order_by(PaymentOrder.created_at.desc()))
+    manual=next((o for o in pending if not o.plan_snapshot.get('automatic_renewal')),None)
+    return dict(pending_manual_order=service.order_out(manual) if manual else None,expiry_reminder=expiry_status(db,tenant,service.today()),current=service.snapshot(tenant),plans=[p for p in plan_catalog(db) if p['is_active']],channels=channels,
         orders=[service.order_out(o) for o in db.scalars(select(PaymentOrder).where(PaymentOrder.tenant_id==tenant.id,*([] if include_archived else [PaymentOrder.tenant_hidden.is_(False)])).order_by(PaymentOrder.created_at.desc()).limit(100))])
 
 class QuoteIn(BaseModel):

@@ -349,3 +349,55 @@ def test_http_existing_employee_position_then_company_selection_and_notification
  t.notification_email='billing@example.test';t.notification_email_verified_at=mail.now();t.notification_confirmed_by_user_id=u.id;db.commit()
  r=client.get('/api/company/notifications',headers=headers);assert r.status_code==200 and r.json()['email']=='billing@example.test' and r.json()['verified']
  assert client.get('/api/platform/users',headers=headers).status_code==403
+
+
+def test_expiry_inbox_without_mail_and_stale_queue_after_renewal(configured,monkeypatch):
+ from app.billing_models import UserNotice
+ from datetime import datetime
+ db,tenant,user,engine,config,sent=configured
+ monkeypatch.setattr(mail,'now',lambda:datetime(2026,12,11,2))
+ user.is_super_admin=False
+ user.email='expiry-owner@example.test'
+ user.email_verified_at=mail.now()
+ db.add(models.TenantMembership(tenant_id=tenant.id,user_id=user.id,is_tenant_admin=True))
+ tenant.expires_at='2026-12-12'
+ config.enabled=False
+ db.commit()
+ mail_worker.reminders(db)
+ mail_worker.reminders(db)
+ notices=list(db.scalars(select(UserNotice)))
+ assert len(notices)==1 and tenant.expires_at in notices[0].link
+ assert not list(db.scalars(select(MailOutbox)))
+ assert '未启用' in mail.expiry_status(db,tenant,mail.now().date())['email_status']
+ config.enabled=True
+ db.commit()
+ mail_worker.reminders(db)
+ mail_worker.reminders(db)
+ row=db.scalars(select(MailOutbox)).one()
+ assert row.event_type=='expiry_1' and row.state=='queued'
+ assert '等待' in mail.expiry_status(db,tenant,mail.now().date())['email_status']
+ tenant.expires_at='2027-01-12'
+ db.commit()
+ monkeypatch.setattr(mail_worker,'SessionLocal',sessionmaker(bind=engine,expire_on_commit=False))
+ mail_worker.tick()
+ db.refresh(row)
+ assert row.state=='canceled' and not sent
+
+
+def test_manual_quote_period_and_pending_order(ledger,monkeypatch):
+ from app import payment_service as pay,payment_router
+ from datetime import datetime
+ db,tenant,user,_=ledger
+ monkeypatch.setattr(pay,'now',lambda:datetime(2026,12,11,2))
+ tenant.plan='standard';tenant.expires_at='2026-12-31'
+ db.commit()
+ q=pay.quote(db,tenant,'standard')
+ assert (q['estimated_start'],q['estimated_end'])==('2027-01-01','2027-01-31')
+ assert payment_router.billing(False,db,tenant)['expiry_reminder']['days_to_expiry']==20
+ o=pay.create_order(db,tenant,user,'alipay','standard','manual-renew-test',True,q['quote_token'])
+ assert not o.plan_snapshot['replace_confirmed']
+ assert payment_router.billing(False,db,tenant)['pending_manual_order']['order_no']==o.order_no
+ o.state='closed';tenant.expires_at=''
+ db.commit()
+ assert payment_router.billing(False,db,tenant)['pending_manual_order'] is None
+ assert pay.quote(db,tenant,'standard')['requires_replace_confirmation']

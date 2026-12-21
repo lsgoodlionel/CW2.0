@@ -11,15 +11,19 @@ from .identity_models import MailOutbox,EmailChallenge
 
 def reminders(db):
  c=mail.get(db)
- if not mail.ready(c):return
  day=(mail.now()+timedelta(hours=8)).date()
  for tenant in db.scalars(select(models.Tenant).where(models.Tenant.is_active.is_(True))):
   if not tenant.expires_at or tenant.status=='suspended':continue
-  try:remaining=(date.fromisoformat(tenant.expires_at)-day).days
-  except ValueError:continue
-  event='expiry_'+str(remaining) if remaining in (7,3,1) else 'expired' if remaining in (0,-1) else None
-  if event:mail.notify(db,event,'expiry:'+str(tenant.id)+':'+tenant.expires_at+':'+event,tenant.id,{'expires_at':tenant.expires_at})
- if day.day<=3:
+  event=mail.expiry_event(mail.days_to_expiry(tenant,day))
+  if event:
+   from .billing_notifications import emit
+   key=f'expiry:{tenant.id}:{tenant.expires_at}:{event}'
+   link='/settings/subscription?renew=manual&expires='+tenant.expires_at
+   title=mail.TEMPLATES[event]['label']+' · 订阅提醒'
+   emit(db,key,title,'本次服务期截止 '+tenant.expires_at+'。打开套餐与支付可核对当前状态及手动续费选项。',tenant.id,send_email=False,link=link)
+   if mail.ready(c):
+    mail.notify(db,event,key,tenant.id,dict(expires_at=tenant.expires_at,link=c.settings_json['public_origin']+link))
+ if mail.ready(c) and day.day<=3:
   from .payment_models import PaymentOrder
   from decimal import Decimal
   end=day.replace(day=1);start=(end-timedelta(days=1)).replace(day=1)
@@ -33,8 +37,8 @@ def tick():
  set_current_tenant(None)
  with SessionLocal() as db:
   c=mail.get(db)
-  if not mail.ready(c):return
   reminders(db)
+  if not mail.ready(c):return
   # 每轮最多20封，单次网络8秒；队列/唯一事件键跨进程保留。
   for _ in range(20):
    db.expire_all()
@@ -45,6 +49,12 @@ def tick():
    if not row:break
    if row.attempts>=3:
     row.state='failed';row.last_error='此前投递中断且达到次数限制，可能已发送；请核收件再决定重试';row.lease_until=None;db.commit();continue
+   if row.event_type.startswith('expiry_') or row.event_type=='expired':
+    tenant=db.get(models.Tenant,row.tenant_id)
+    day=(mail.now()+timedelta(hours=8)).date()
+    event=mail.expiry_event(mail.days_to_expiry(tenant,day)) if tenant and tenant.is_active and tenant.status!='suspended' else None
+    if event!=row.event_type or not row.event_key.startswith(f'expiry:{tenant.id}:{tenant.expires_at}:{event}:') or not mail.merged_templates(c)[event]['enabled']:
+     row.state='canceled';row.last_error='订阅期限、提醒日或模板已变化，停止旧提醒';db.commit();continue
    if row.event_type=='verify':
     challenge=db.get(EmailChallenge,row.event_key.removeprefix('verify:'))
     if not challenge or challenge.used_at or challenge.expires_at<=mail.now():
