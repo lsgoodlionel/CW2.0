@@ -55,7 +55,11 @@ def restore(engine, source, private_pem, upload_root):
             if legacy and name not in archived:continue
             expected=set(table.columns.keys())
             if legacy and name in ('users','tenants'):expected.remove('lifecycle_ref')
-            if expected!=set(archived[name]['columns']):raise ValueError('备份与当前程序数据列不同，未开始恢复')
+            stored=set(archived[name]['columns'])
+            # Earlier archives have no counterparty approval payload.
+            if name=='workflow_instances' and 'counterparty_change' not in stored:
+                expected.remove('counterparty_change')
+            if expected!=stored:raise ValueError('备份与当前程序数据列不同，未开始恢复')
         sequence=order_tables(tables)
         Base.metadata.create_all(engine)
         try:

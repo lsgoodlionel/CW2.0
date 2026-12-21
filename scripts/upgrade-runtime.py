@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from datetime import date, datetime
@@ -101,12 +102,14 @@ def guard(engine):
 
 
 def expected(before,after,engine):
-    """精确校验旧行/ID保持，仅允许空新模型及缺失的系统审批定义/步骤。"""
-    from sqlalchemy import inspect, MetaData, Table, select
+    """精确校验旧行/ID保持，仅允许清单中的空表、列初始化及缺失的系统审批定义/步骤。"""
+    from sqlalchemy import MetaData, Table, select
     from app.workflow_presets import CATALOG, MARKER
     from app.voucher_approval import PRESET
     tables=after['tables'];old=before['tables'];changes={}
-    allowed={'subscription_renewals','renewal_cycles','registration_agreements'}
+    allowed={'subscription_renewals','renewal_cycles','registration_agreements','refund_settlements','data_lifecycle_requests'}
+    column_additions={'tenants':{'lifecycle_ref'},'users':{'lifecycle_ref'},
+                      'workflow_instances':{'counterparty_change'}}
     if set(old)-set(tables):raise ValueError('table removed')
     for name in set(tables)-set(old):
         if name not in allowed or tables[name]['rows']:raise ValueError('unexpected new table')
@@ -114,14 +117,39 @@ def expected(before,after,engine):
         model=Base.metadata.tables[name]
         if set(tables[name]['columns'])!={x.name for x in model.columns}:raise ValueError('new table columns')
         changes[name]=0
-    for name,table in old.items():
-        current=tables[name]
-        if table['columns']!=current['columns'] or table['pk']!=current['pk']:raise ValueError('schema changed')
-        if any(current['rows'].get(key)!=value for key,value in table['rows'].items()):raise ValueError('old row changed')
-        added=set(current['rows'])-set(table['rows'])
-        if added:
-            if name not in ('workflow_definitions','workflow_steps'):raise ValueError('unexpected additions')
-            changes[name]=len(added)
+    with engine.connect() as c:
+        if engine.dialect.name=='postgresql':
+            c.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        for name,table in old.items():
+            current=tables[name]
+            columns=table['columns']
+            new_columns=set(current['columns'])-set(columns)
+            if (table['pk']!=current['pk'] or
+                any(current['columns'].get(key)!=value for key,value in columns.items()) or
+                not new_columns<=column_additions.get(name,set())):
+                raise ValueError('schema changed')
+            current_rows=current['rows']
+            if new_columns:
+                reflected=Table(name,MetaData(),autoload_with=c)
+                current_rows={}
+                values=set()
+                for row in c.execute(select(reflected)).mappings():
+                    identity=digest([row[key] for key in table['pk']])
+                    current_rows[identity]=digest({key:row[key] for key in columns})
+                    if 'lifecycle_ref' in new_columns:
+                        ref=row['lifecycle_ref']
+                        if not isinstance(ref,str) or not re.fullmatch('[0-9a-f]{32}',ref) or ref in values:
+                            raise ValueError('invalid lifecycle identity backfill')
+                        values.add(ref)
+                    if 'counterparty_change' in new_columns and row['counterparty_change'] is not None:
+                        raise ValueError('unexpected counterparty approval backfill')
+                changes[name+'.columns']=sorted(new_columns)
+            if any(current_rows.get(key)!=value for key,value in table['rows'].items()):
+                raise ValueError('old row changed')
+            added=set(current_rows)-set(table['rows'])
+            if added:
+                if name not in ('workflow_definitions','workflow_steps'):raise ValueError('unexpected additions')
+                changes[name]=len(added)
     # Calculate missing definitions from ANY old definition, including disabled/custom/empty.
     tenants=[r['id'] for r in before['facts'].get('tenants',[])]
     present={(r['tenant_id'],r['biz_type']) for r in before['facts'].get('workflow_definitions',[])}
@@ -156,19 +184,23 @@ def clone_request(path,token='',body=None):
 
 def session_sample(engine,action):
     isolated(engine)
-    from sqlalchemy.orm import Session
-    from app import models,auth_svc
+    from sqlalchemy import MetaData, Table
+    from app import auth_svc
     from datetime import timezone
     import secrets
     if action=='seed-session':
         password=secrets.token_urlsafe(24)
-        with Session(engine) as db:
-            user=models.User(username='cw_upgrade_sample',email='cw-upgrade@example.invalid',email_verified_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                password_hash=auth_svc.hash_password(password),is_super_admin=True,is_active=True)
-            db.add(user);db.flush()
-            # Prevent legacy empty-membership bootstrap from changing the sample baseline at startup.
-            db.add(models.TenantMembership(user_id=user.id,tenant_id=1,is_active=False,is_tenant_admin=False))
-            db.commit();token=auth_svc.make_token(user.id,None)
+        with engine.begin() as conn:
+            users=Table('users',MetaData(),autoload_with=conn)
+            members=Table('tenant_memberships',MetaData(),autoload_with=conn)
+            user_id=conn.scalar(users.insert().values(
+                username='cw_upgrade_sample',email='cw-upgrade@example.invalid',
+                email_verified_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                auth_version=0,display_name='',password_hash=auth_svc.hash_password(password),
+                is_super_admin=True,is_active=True).returning(users.c.id))
+            # Reflect the source schema: target model columns need not exist before migration.
+            conn.execute(members.insert().values(user_id=user_id,tenant_id=1,is_active=False,is_tenant_admin=False))
+        token=auth_svc.make_token(user_id,None)
         Path('/data/uploads/.sample-session.json').write_text(json.dumps({'token':token,'password':password}))
         os.chmod('/data/uploads/.sample-session.json',0o600)
         return {'synthetic_only':True}

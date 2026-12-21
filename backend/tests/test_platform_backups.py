@@ -13,9 +13,9 @@ from app.tenant import set_current_tenant
 from tests.test_payments import ledger,keys,http_app
 
 
-@pytest.fixture(scope='module')
-def recovery_keys():
-    key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+@pytest.fixture(scope='module', params=[2048, 3072])
+def recovery_keys(request):
+    key=rsa.generate_private_key(public_exponent=65537,key_size=request.param)
     return key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode(),key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
 
 
@@ -117,6 +117,11 @@ def test_restore_is_never_allowed_without_explicit_isolated_marker(configured,mo
 def test_platform_api_rejects_anonymous_and_tenant_user(configured,monkeypatch):
     db,t,u,e,keys,path=configured;client=http_app((db,t,u,e),monkeypatch);client.app.include_router(backup.router)
     assert client.get('/api/platform/backups').status_code==401
+    platform={'Authorization':'Bearer '+auth_svc.make_token(u.id,None)}
+    for suffix in ('txt','pem','pub'):
+        uploaded=client.post('/api/platform/backups/public-key',headers=platform,
+            files={'file':(f'recovery.{suffix}',keys[0],'text/plain')})
+        assert uploaded.status_code==200 and uploaded.json()['fingerprint']==archive.public_key(keys[0])[1]
     user=models.User(username='tenant-no-platform',password_hash=auth_svc.hash_password('synthetic-only'),is_super_admin=False,is_active=True);db.add(user);db.flush()
     db.add(models.TenantMembership(tenant_id=t.id,user_id=user.id,is_tenant_admin=True,is_active=True));db.commit()
     h={'Authorization':'Bearer '+auth_svc.make_token(user.id,t.id)}
@@ -165,6 +170,7 @@ def test_previous_schema_encrypted_archive_restores(configured,monkeypatch):
     tenant_id=tenant.id
     db.close()
     with engine.begin() as conn:
+        conn.exec_driver_sql('ALTER TABLE workflow_instances DROP COLUMN counterparty_change')
         for name in ('refund_settlements','data_lifecycle_requests'):
             conn.exec_driver_sql('DROP TABLE '+name)
         for name in ('users','tenants'):

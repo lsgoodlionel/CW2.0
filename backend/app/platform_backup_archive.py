@@ -39,7 +39,7 @@ def file_digest(path):
 
 def public_key(pem):
     key=serialization.load_pem_public_key(pem.encode())
-    if not isinstance(key,rsa.RSAPublicKey) or key.key_size<3072:raise ValueError('备份恢复公钥须为RSA 3072位或以上；请勿使用支付证书私钥')
+    if not isinstance(key,rsa.RSAPublicKey) or key.key_size<2048:raise ValueError('备份恢复公钥须为RSA 2048位或以上；请勿使用支付证书私钥')
     der=key.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
     return key,digest(der)
 
