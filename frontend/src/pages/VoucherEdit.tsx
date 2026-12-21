@@ -64,6 +64,8 @@ export default function VoucherEdit() {
   const [editVersion,setEditVersion]=useState(0)
   const [amendState,setAmendState]=useState<any>(null)
   const [voucherStatus, setVoucherStatus] = useState('posted')
+  const [revisionEditing, setRevisionEditing] = useState(false)
+  const [stagedFiles, setStagedFiles] = useState<{ id: string; filename: string }[]>([])
   const [transactionReviewHref,setTransactionReviewHref]=useState<string|null>(null)
   const [intakeReview, setIntakeReview] = useState<IntakeReviewState | null>(null)
   const [businessContext, setBusinessContext] = useState(searchParams.get('businessContext') || '未说明')
@@ -161,6 +163,8 @@ export default function VoucherEdit() {
   useEffect(() => {
     if (!isEdit) return
     setReviewStateReady(false)
+    setRevisionEditing(false)
+    setStagedFiles([])
     setIntakeReview(null)
     http.get<VoucherDetail>(`/vouchers/${id}`).then((r) => {
       const v = r.data
@@ -267,18 +271,19 @@ export default function VoucherEdit() {
   const updateEntry = (idx: number, patch: Partial<Entry>) =>
     setEntries((prev) => prev.map((e, i) => (i === idx ? { ...e, ...patch } : e)))
 
+  const lockedFields = Boolean(amendState?.is_generated && voucherStatus === 'posted' && !revisionEditing)
   const columns = [
     {
       title: '摘要', dataIndex: 'summary',
       render: (_: unknown, _r: Entry, i: number) => (
-        <Input value={entries[i].summary} placeholder="摘要"
+        <Input disabled={lockedFields} value={entries[i].summary} placeholder="摘要"
           onChange={(e) => updateEntry(i, { summary: e.target.value })} />
       ),
     },
     {
       title: '会计科目', dataIndex: 'account_id', width: 240,
       render: (_: unknown, _r: Entry, i: number) => (
-        <Select showSearch value={entries[i].account_id || undefined} placeholder="选择科目"
+        <Select disabled={lockedFields} showSearch value={entries[i].account_id || undefined} placeholder="选择科目"
           style={{ width: '100%' }} options={accountOptions}
           filterOption={(input, opt) => (opt?.label ?? '').toString().includes(input)}
           onChange={(v) => updateEntry(i, { account_id: v })} />
@@ -289,7 +294,7 @@ export default function VoucherEdit() {
       render: (_: unknown, _r: Entry, i: number) => {
         const opts = subMap[entries[i].account_id] || []
         return (
-          <AutoComplete value={entries[i].sub_account} style={{ width: '100%' }}
+          <AutoComplete disabled={lockedFields} value={entries[i].sub_account} style={{ width: '100%' }}
             options={opts} allowClear
             placeholder={entries[i].account_id ? '选择或输入(自动新建)' : '先选科目'}
             filterOption={(input, opt) => (opt?.label ?? '').toString().includes(input)}
@@ -300,7 +305,7 @@ export default function VoucherEdit() {
     {
       title: '借方金额', dataIndex: 'debit', width: 150,
       render: (_: unknown, _r: Entry, i: number) => (
-        <InputNumber value={entries[i].debit || null} precision={2} style={{ width: '100%' }}
+        <InputNumber disabled={lockedFields} value={entries[i].debit || null} precision={2} style={{ width: '100%' }}
           controls={false} placeholder="0.00 (负数为红字)"
           onChange={(v) => updateEntry(i, { debit: Number(v) || 0, credit: 0 })} />
       ),
@@ -308,7 +313,7 @@ export default function VoucherEdit() {
     {
       title: '贷方金额', dataIndex: 'credit', width: 150,
       render: (_: unknown, _r: Entry, i: number) => (
-        <InputNumber value={entries[i].credit || null} precision={2} style={{ width: '100%' }}
+        <InputNumber disabled={lockedFields} value={entries[i].credit || null} precision={2} style={{ width: '100%' }}
           controls={false} placeholder="0.00 (负数为红字)"
           onChange={(v) => updateEntry(i, { credit: Number(v) || 0, debit: 0 })} />
       ),
@@ -316,7 +321,7 @@ export default function VoucherEdit() {
     {
       title: '', width: 50,
       render: (_: unknown, _r: Entry, i: number) => (
-        <Button type="text" danger icon={<DeleteOutlined />} disabled={entries.length <= 1}
+        <Button type="text" danger icon={<DeleteOutlined />} disabled={lockedFields || entries.length <= 1}
           onClick={() => setEntries((prev) => prev.filter((_, idx) => idx !== i))} />
       ),
     },
@@ -343,6 +348,31 @@ export default function VoucherEdit() {
         // 编辑态可能仍是接口读回的字符串,提交前统一成数字
         debit: toAmount(e.debit), credit: toAmount(e.credit),
       })),
+    }
+    if (revisionEditing) {
+      let reason = ''
+      Modal.confirm({
+        title: '提交原凭证更正审批',
+        okText: '提交审批',
+        content: <Space direction="vertical" style={{ width: '100%' }}>
+          <span>审核人将核对修改内容及归期。审批通过后，同一凭证号显示最新内容。涉及记账的变动由系统保留冲销和更正的账务记录。</span>
+          <Input.TextArea placeholder="更正原因（至少8字）" maxLength={300} onChange={e => { reason = e.target.value }} />
+        </Space>,
+        onOk: async () => {
+          if (reason.trim().length < 8) {
+            message.warning('请填写至少8字的更正原因')
+            throw new Error('未填写更正依据')
+          }
+          await http.post('/vouchers/' + id + '/revision', {
+            target: payload, reason: reason.trim(), attachment_ids: attachments.map(item => item.id),
+            staged_file_ids: stagedFiles.map(item => item.id),
+          })
+          message.success('已提交更正；审批后原凭证显示最新版本')
+          setRevisionEditing(false)
+          setEditVersion(v => v + 1)
+        },
+      })
+      return
     }
     setSaving(true)
     try {
@@ -424,6 +454,11 @@ export default function VoucherEdit() {
     })
   }
 
+  const removeStagedFile = async (fileId: string) => {
+    await http.delete(`/vouchers/${id}/revision-attachments/${fileId}`)
+    setStagedFiles(files => files.filter(file => file.id !== fileId))
+  }
+
   const uploadProps = {
     showUploadList: false,
     customRequest: async (opt: { file: unknown; onSuccess?: (b: unknown) => void; onError?: (e: Error) => void }) => {
@@ -432,6 +467,13 @@ export default function VoucherEdit() {
       fd.append('file', opt.file as Blob)
       fd.append('kind', uploadKind)
       try {
+        if (revisionEditing) {
+          const { data } = await http.post<{id: string; filename: string}>(`/vouchers/${id}/revision-attachments`, fd)
+          setStagedFiles(old => [...old, data])
+          message.success('资料已暂存，随本次更正一起提交审批')
+          opt.onSuccess?.({})
+          return
+        }
         const r = await http.post<Attachment>(`/vouchers/${id}/attachments`, fd)
         setAttachments((prev) => [...prev, r.data])
         setMergedAttachmentKindCounts((prev) => ({ ...prev, [r.data.kind]: (prev[r.data.kind] || 0) + 1 }))
@@ -485,7 +527,7 @@ export default function VoucherEdit() {
       {invalidIntakeQuery && <Alert type="error" showIcon style={{ marginBottom: 16 }}
         message="收集原件编号无效" description="请返回智能收集页重新选择文件，当前页面不会创建普通凭证。" />}
       {isEdit&&id&&<TransactionAmendment key={`${id}:${editVersion}`} voucherId={Number(id)} onState={setAmendState} onChanged={()=>setEditVersion(v=>v+1)}/>}
-      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账'} description={voucherStatus==='draft'?'先保存变更，再申请指定人员重新核对。退款须先满足原收款等依赖。':'使用下方“更正往来单位”在原凭证发起审批。涉及分录的变动请办理调整或冲销。'} action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
+      {transactionReviewHref&&id&&<Alert type="info" showIcon style={{marginBottom:16}} message={voucherStatus==='draft'?'交易接口草稿：保存保留草稿，核对与入账授权可连续办理':'交易接口凭证已入账'} description={voucherStatus==='draft'?'先保存变更，再申请指定人员重新核对。退款须先满足原收款等依赖。':'使用凭证内的“更正凭证”修改需要更正的字段，然后提交审批。'} action={<Button onClick={()=>navigate(transactionReviewHref)}>前往交易核对 / 指定人员审核</Button>}/> }
       {isEdit && !reviewStateReady && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message="正在核对凭证来源状态" description="状态读取完成后才能保存或过账。" />}
       {amendState?.is_correction && <Alert showIcon type="warning" style={{marginBottom:16}} message="关联更正 / 差额调整草稿" description={<span>请填写本次调整分录，原单金额不会复制；先保存，再提交指定人员审核。原单、退款及订阅分月依据请一并核对。<a href={`/vouchers/${amendState.origin_id}`}>查看原凭证及依据</a></span>}/>}
@@ -539,7 +581,7 @@ export default function VoucherEdit() {
       {intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message={intakeReview.reviewed_at ? '当前草稿已复核；修改后须重新复核' : '智能制证草稿待人工复核'}
         description="先保存修改，再核对关联原件和分录，最后确认过账。" />}
-      <Form form={form} layout="inline" initialValues={{ voucher_date: dayjs() }}
+      <Form form={form} disabled={lockedFields} layout="inline" initialValues={{ voucher_date: dayjs() }}
         style={{ marginBottom: 16, rowGap: 12 }}>
         <Form.Item name="voucher_date" label="凭证日期" rules={[{ required: true }]}>
           <DatePicker onChange={() => {
@@ -547,7 +589,7 @@ export default function VoucherEdit() {
           }} />
         </Form.Item>
         <Form.Item name="voucher_no" label="凭证号">
-          <Input placeholder="留空自动生成" allowClear />
+          <Input disabled={revisionEditing || lockedFields} placeholder="留空自动生成" allowClear />
         </Form.Item>
         <Form.Item name="customer_id" label="往来单位">
           <Select allowClear showSearch placeholder="关联往来单位(可选)" style={{ width: 240 }}
@@ -597,20 +639,30 @@ export default function VoucherEdit() {
         </>} />
 
       <Space id="correction-actions" style={{ marginTop: 12 }}>
-        <Button icon={<PlusOutlined />} onClick={() => setEntries((p) => [...p, emptyEntry()])}>
+        <Button disabled={lockedFields} icon={<PlusOutlined />} onClick={() => setEntries((p) => [...p, emptyEntry()])}>
           增加分录
         </Button>
-        <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={invalidIntakeQuery || !reviewStateReady || ((amendState?.is_transaction || amendState?.is_correction) && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
+        {revisionEditing && <Button type="primary" onClick={() => void save()}>提交凭证更正</Button>}
+        {revisionEditing && <Button onClick={async () => {
+          await Promise.all(stagedFiles.map(file => removeStagedFile(file.id)))
+          setRevisionEditing(false)
+          setEditVersion(v => v + 1)
+        }}>放弃本次编辑</Button>}
+        {!revisionEditing && <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={lockedFields || invalidIntakeQuery || !reviewStateReady || ((amendState?.is_transaction || amendState?.is_correction) && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
           {isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft') ? '保存草稿' : '保存凭证'}
-        </Button>
+        </Button>}
         {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>
           <Button loading={reviewing} onClick={() => void reviewIntakeVoucher()}>复核原件与分录</Button>
           <Button disabled={!intakeReview.reviewed_at} loading={saving} onClick={() => void save('posted')}>确认过账</Button>
         </>}
-        {isEdit && voucherStatus==='posted' && <><Button type="primary" onClick={correctCounterparty}>更正往来单位</Button><Button type="link" onClick={createCorrection}>分录差额调整</Button></>}
+        {isEdit && !revisionEditing && amendState?.can_revise && <Button type="primary" onClick={() => {
+          setStagedFiles(amendState.staged_files || [])
+          setRevisionEditing(true)
+        }}>更正凭证</Button>}
+        {isEdit && voucherStatus==='posted' && !amendState?.is_generated && <><Button type="primary" onClick={correctCounterparty}>更正往来单位</Button><Button type="link" onClick={createCorrection}>分录差额调整</Button></>}
         {isEdit && amendState?.can_discard_empty && <Button danger onClick={() => Modal.confirm({
           title: '作废这张空白更正草稿？', okText: '作废草稿', okButtonProps: { danger: true },
-          content: '系统会保留作废记录并打开原凭证。若只需改往来单位，请在原凭证发起更正。',
+          content: '系统会保留作废记录并打开原凭证。请在原凭证发起需要的更正。',
           onOk: async () => {
             await http.delete('/vouchers/' + id)
             message.success('空白草稿已作废，原凭证保持原值')
@@ -618,7 +670,7 @@ export default function VoucherEdit() {
           },
         })}>作废空白更正草稿</Button>}
         {isEdit && amendState?.is_correction && !amendState?.can_discard_empty && voucherStatus==='draft' && <Button onClick={async()=>{await http.post(`/vouchers/${id}/submit`);message.success('已提交更正审批，请由指定人员核对原单及调整分录');setEditVersion(v=>v+1)}}>提交已保存更正草稿审核</Button>}
-        {isEdit && (
+        {isEdit && !amendState?.is_generated && (
           <Button danger icon={<RollbackOutlined />} onClick={reverse}>
             红字冲销
           </Button>
@@ -627,7 +679,7 @@ export default function VoucherEdit() {
 
       <Divider />
       <h3>附件凭证(发票 / 银行回单 / 合同 / 完税证明 / 其他)</h3>
-      <Form form={form} layout="inline" style={{ marginBottom: 12, rowGap: 8 }}>
+      <Form form={form} disabled={lockedFields} layout="inline" style={{ marginBottom: 12, rowGap: 8 }}>
         <Form.Item name="required_attachment_kinds" label="需要附件">
           <Select mode="multiple" allowClear placeholder="选择本凭证应补齐的原始单据"
             style={{ minWidth: 360 }} options={KIND_OPTIONS} />
@@ -662,13 +714,19 @@ export default function VoucherEdit() {
       {!isEdit && <Text type="secondary">保存凭证后即可上传附件。</Text>}
       {isEdit && (
         <>
-          <Space style={{ marginBottom: 12 }}>
+          {!lockedFields && <Space style={{ marginBottom: 12 }}>
             <Select value={uploadKind} style={{ width: 130 }} onChange={setUploadKind}
               options={KIND_OPTIONS} />
             <Upload {...uploadProps}>
-              <Button icon={<UploadOutlined />}>上传附件</Button>
+              <Button icon={<UploadOutlined />}>{revisionEditing ? '补充更正资料' : '上传附件'}</Button>
             </Upload>
-          </Space>
+          </Space>}
+          {revisionEditing && stagedFiles.length > 0 && <Space wrap>
+            {stagedFiles.map(item => <Tag key={item.id} closable onClose={event => {
+              event.preventDefault()
+              void removeStagedFile(item.id)
+            }}>{item.filename}（待审批）</Tag>)}
+          </Space>}
           <Divider orientation="left">本凭证附件（本次交易）</Divider>
           <Table rowKey="id" size="small" pagination={false} dataSource={attachments}
             locale={{ emptyText: '暂无附件' }}
@@ -676,7 +734,7 @@ export default function VoucherEdit() {
               {
                 title: '类型', dataIndex: 'kind', width: 130,
                 render: (k: string, r: Attachment) => (
-                  <Select size="small" value={k} style={{ width: 110 }} options={KIND_OPTIONS}
+                  <Select disabled={lockedFields || revisionEditing} size="small" value={k} style={{ width: 110 }} options={KIND_OPTIONS}
                     onChange={(nk) => changeKind(r.id, nk)} />
                 ),
               },
@@ -692,9 +750,10 @@ export default function VoucherEdit() {
                 render: (_: unknown, r: Attachment) => (
                   <Space>
                     <Button type="text" icon={<EyeOutlined />} onClick={() => setPreviewing(r)}>预览</Button>
-                    <Popconfirm title="删除该附件?" onConfirm={() => removeAttachment(r.id)}>
-                      <Button type="text" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
+                    {revisionEditing ? <Button type="link" onClick={() => setAttachments(items => items.filter(item => item.id !== r.id))}>从新版移除</Button>
+                      : !lockedFields && <Popconfirm title="删除该附件?" onConfirm={() => removeAttachment(r.id)}>
+                        <Button type="text" danger icon={<DeleteOutlined />} />
+                      </Popconfirm>}
                   </Space>
                 ),
               },

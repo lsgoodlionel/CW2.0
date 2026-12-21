@@ -102,6 +102,13 @@ def restore(db,value,scope,tenant_refs,accounts,vouchers):
                     adjustment=vouchers.get(old_adjustment)
                     if not adjustment or adjustment.tenant_id!=row['tenant_id']:raise ValueError('发票调整凭证引用不属于同企业')
                     verification['adjustment_voucher_id']=adjustment.id
+                if row['kind']=='voucher_revision_file':
+                    linked = vouchers.get(int(row['business_ref']))
+                    if not linked or linked.tenant_id != row['tenant_id']:
+                        raise ValueError('凭证补充资料关联不属于同企业')
+                    verification = {'kind':verification.get('kind','other')}
+                    row.update(business_ref=str(linked.id), state='archived', request_key=old_id,
+                               message='备份恢复的更正资料仅保留审计，不复用原审批')
                 if row['kind']=='subscription_revenue':
                     cancelled=row['state']=='cancelled'
                     monthly=vouchers.get(verification.get('voucher_id'));parent=vouchers.get(verification.get('source_voucher_id'))

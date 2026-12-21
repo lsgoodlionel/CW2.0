@@ -1,5 +1,6 @@
 """审批流程 API:流程定义设计、发起实例、审批待办。"""
 from ..voucher_corrections import COUNTERPARTY_CHANGE
+from ..voucher_revision import KIND as VOUCHER_REVISION
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, or_, func, delete
 from sqlalchemy.orm import Session, selectinload
@@ -18,7 +19,7 @@ APPROVER_TYPES = {
     "finance":"企业会计主管/审核岗","voucher_authority":"企业管理层/股东授权岗",
 }
 BIZ_TYPES = {"general": "通用", "expense_apply": "费用申请", "expense": "费用报销",
-             "contract": "合同", "tax": "税务申报", "voucher": "凭证入账财务审核","voucher_large":"大额凭证分级授权","transaction_review":"交易来源核对",COUNTERPARTY_CHANGE:"凭证往来单位更正"}
+             "contract": "合同", "tax": "税务申报", "voucher": "凭证入账财务审核","voucher_large":"大额凭证分级授权","transaction_review":"交易来源核对",COUNTERPARTY_CHANGE:"凭证往来单位更正",VOUCHER_REVISION:"交易凭证更正"}
 STATUS_LABEL = {"pending": "审批中", "approved": "已通过", "rejected": "已驳回", "cancelled": "已撤销"}
 
 
@@ -192,7 +193,7 @@ def _build_step_chain(db: Session, inst: models.WorkflowInstance,
 
 @router.post("/instances", response_model=schemas.InstanceOut, status_code=201)
 def submit_instance(payload: schemas.InstanceSubmit, db: Session = Depends(get_db)):
-    if payload.biz_type in {'transaction_review', COUNTERPARTY_CHANGE}:raise HTTPException(409,'请由原凭证的对应入口发起审批')
+    if payload.biz_type in {'transaction_review', COUNTERPARTY_CHANGE, VOUCHER_REVISION}:raise HTTPException(409,'请由原凭证的对应入口发起审批')
     d = db.scalar(select(models.WorkflowDefinition)
                   .where(models.WorkflowDefinition.id == payload.definition_id)
                   .options(selectinload(models.WorkflowDefinition.steps)))
@@ -279,20 +280,31 @@ def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confir
     if inst is None or inst.status != 'pending':
         raise HTTPException(409, '该审批已结束或撤销')
     if inst and inst.biz_type=='transaction_review':raise HTTPException(409,'请打开本单交易核对页核原账单及分录后处理，不从通用通过按钮跳过核对')
-    if inst and inst.biz_type not in {'voucher',COUNTERPARTY_CHANGE}:
+    if inst and inst.biz_type not in {'voucher',COUNTERPARTY_CHANGE,VOUCHER_REVISION}:
         from ..workflow_presets import MARKER
         definition=tenant_get(db,models.WorkflowDefinition,inst.definition_id)
         if definition and definition.note==MARKER:
             from ..transaction_review import employee_for
             employee=employee_for(db,user) if isinstance(user,models.User) else None
             if not employee or employee.id!=task.approver_employee_id:raise HTTPException(403,'系统预设审批须由当前账号实际绑定的指定人员处理')
-    if inst and inst.biz_type in {'voucher',COUNTERPARTY_CHANGE}:
+    if inst and inst.biz_type in {'voucher',COUNTERPARTY_CHANGE,VOUCHER_REVISION}:
         from ..transaction_review import employee_for,reviewer_permissions,candidates
         employee=employee_for(db,user)
         if not employee or employee.id!=task.approver_employee_id or not reviewer_permissions(user):raise HTTPException(403,'凭证入账审批须由当前登录账号实际绑定的指定人员处理')
         from ..voucher_approval import definition
         voucher=tenant_get(db,models.Voucher,inst.biz_id)
-        if not voucher or definition(db,voucher).id!=inst.definition_id:raise HTTPException(409,'凭证审批规则或阈值已变化，请撤销后按最新规则重新提交')
+        if inst.biz_type == VOUCHER_REVISION:
+            from ..voucher_revision import definition as revision_definition
+            flow = revision_definition(db, inst.counterparty_change)
+        else:
+            flow = definition(db, voucher) if voucher else None
+        if not voucher or not flow or flow.id != inst.definition_id:
+            raise HTTPException(409,'凭证审批规则或阈值已变化，请撤销后按最新规则重新提交')
+        if approve and inst.biz_type == VOUCHER_REVISION and (
+            not confirmed_correction or len(comment.strip()) < 8 or
+            correction_fingerprint != inst.counterparty_change['fingerprint']
+        ):
+            raise HTTPException(422, '请核对更正明细和归期，勾选确认并填写审核依据')
         step=db.scalar(select(models.WorkflowStep).where(models.WorkflowStep.definition_id==inst.definition_id,models.WorkflowStep.step_no==task.step_no))
         if step and step.approver_type=='finance' and employee.id not in {p['id'] for p in candidates(db)}:raise HTTPException(403,'当前人员已不具备有效财务审核任职')
         if step and step.approver_type=='voucher_authority' and not ({employee.role_type}|{p.role_type for p in employee.positions}) & {'management','shareholder'}:raise HTTPException(403,'当前人员已不具备管理层/股东授权任职')
@@ -305,19 +317,29 @@ def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confir
             guard(db,v)
     workflow_svc.act(db, task, approve, comment)
     inst = tenant_get(db, models.WorkflowInstance, task.instance_id)
-    if inst is not None and inst.status == "approved":
-        _on_approved(db, inst)      # 审批通过:合同→生效 / 税务→已申报 / 大额凭证→过账入账
-    elif inst is not None and inst.status == "rejected":
-        _revert_biz(db, inst)       # 驳回:关联单据退回草稿并解绑
-    db.commit()
+    try:
+        if inst is not None and inst.status == "approved":
+            _on_approved(db, inst, user)
+        elif inst is not None and inst.status == "rejected":
+            _revert_biz(db, inst)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in db.info.pop('voucher_revision_new_files', []):
+            path.unlink(missing_ok=True)
+        raise
+    db.info.pop('voucher_revision_new_files', None)
     return get_instance(task.instance_id, db)
 
 
-def _on_approved(db: Session, inst: models.WorkflowInstance) -> None:
+def _on_approved(db: Session, inst: models.WorkflowInstance, actor=None) -> None:
     """审批通过后使关联业务单据生效。"""
     if not inst.biz_id:
         return
-    if inst.biz_type == COUNTERPARTY_CHANGE:
+    if inst.biz_type == VOUCHER_REVISION:
+        from ..voucher_revision import apply
+        apply(db, inst, actor)
+    elif inst.biz_type == COUNTERPARTY_CHANGE:
         from ..voucher_corrections import apply_counterparty
         apply_counterparty(db, inst)
     elif inst.biz_type == "contract":
@@ -344,7 +366,7 @@ def reassign_task(task_id: int, payload: schemas.TaskReassign, db: Session = Dep
     if task is None:
         raise HTTPException(status_code=404, detail="待办不存在")
     inst=tenant_get(db,models.WorkflowInstance,task.instance_id)
-    if inst and inst.biz_type in {'transaction_review',COUNTERPARTY_CHANGE}:raise HTTPException(409,'交易核对需要有效财务任职和账号，请撤销后在交易核对页重新指派')
+    if inst and inst.biz_type in {'transaction_review',COUNTERPARTY_CHANGE,VOUCHER_REVISION}:raise HTTPException(409,'交易核对需要有效财务任职和账号，请撤销后在交易核对页重新指派')
     if task.result != "pending":
         raise HTTPException(status_code=409, detail="仅未处理的待办可改派")
     if payload.employee_id is not None:
@@ -413,7 +435,7 @@ def delete_instance(inst_id: int, db: Session = Depends(get_db)):
     inst = tenant_get(db, models.WorkflowInstance, inst_id)
     if inst is None:
         raise HTTPException(status_code=404, detail="审批单不存在")
-    if inst.biz_type in {'transaction_review','voucher',COUNTERPARTY_CHANGE}:raise HTTPException(409,'凭证审批保留审核轨迹，请在凭证编辑页撤回未入账记录，不直接删除')
+    if inst.biz_type in {'transaction_review','voucher',COUNTERPARTY_CHANGE,VOUCHER_REVISION}:raise HTTPException(409,'凭证审批保留审核轨迹，请在凭证编辑页撤回未入账记录，不直接删除')
     _revert_biz(db, inst)
     db.execute(delete(models.WorkflowTask).where(models.WorkflowTask.instance_id == inst_id))
     db.delete(inst)

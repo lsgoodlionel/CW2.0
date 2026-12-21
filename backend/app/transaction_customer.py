@@ -27,15 +27,18 @@ def buyer_infos(db, voucher):
 
 
 def state(db, voucher):
+    from .voucher_revision import latest
+    revision = latest(db, voucher.id)
+    attached_customer_id = revision.counterparty_change['after']['customer_id'] if revision else voucher.customer_id
     infos = buyer_infos(db, voucher)
     names = {name_key(i.get('buyer_name')) for i in infos if i.get('buyer_name')}
-    result = dict(status='unavailable', buyer_name='', basis='', customer_id=voucher.customer_id,
+    result = dict(status='unavailable', buyer_name='', basis='', customer_id=attached_customer_id,
         matches=[], message='当前授权交易没有可核对的企业buyer_name，不按支付账号猜测企业客户')
     if not names: return result
     if len(names) != 1 or any(i.get('name_conflict') for i in infos):
         return dict(result, status='conflict', message='订单买方抬头互相冲突，请核原订单和开票抬头，不能自动新建或关联')
     name = str(infos[0]['buyer_name']).strip(); choices = matching(db, name)
-    selected = tenant_get(db, models.Customer, voucher.customer_id) if voucher.customer_id else None
+    selected = tenant_get(db, models.Customer, attached_customer_id) if attached_customer_id else None
     valid = [c for c in choices if c.is_active and c.party_type == 'enterprise']
     status = 'current' if selected and selected in valid else 'mismatch' if selected else 'matched' if len(choices) == 1 and valid else 'ambiguous' if choices else 'missing'
     messages = {'current':'已关联同名企业客户', 'mismatch':'已选往来与订单买方不一致或已停用，请先核实，不覆盖人工选择',

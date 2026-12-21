@@ -8,16 +8,20 @@ from .tenant import tenant_get
 def state(db, voucher, user):
     from .transaction_review import sources, pending
     rows = sources(db, voucher)
+    from .voucher_revision import source, internal, list_staged
+    generated = bool(rows or source(db, voucher)[1])
     from .voucher_corrections import empty_adjustment_link, origin_for
     origin = origin_for(db, voucher)
     inst = tenant_get(db, models.WorkflowInstance, voucher.workflow_instance_id) if voucher.workflow_instance_id else None
-    return dict(is_transaction=bool(rows), is_correction=bool(origin), origin_id=origin.id if origin else None, status=voucher.status,
+    can_revise = generated and voucher.status == 'posted' and auth_svc.user_has(user, 'voucher', 'edit') and not internal(db, voucher.id)
+    return dict(is_transaction=bool(rows), is_generated=generated, is_correction=bool(origin), origin_id=origin.id if origin else None, status=voucher.status,
         workflow_status=inst.status if inst else None, workflow_id=inst.id if inst else None,
+        can_revise=can_revise, staged_files=list_staged(db, voucher.id, user.id) if can_revise else [],
         can_discard_empty=bool(origin and auth_svc.user_has(user, 'voucher', 'delete') and empty_adjustment_link(db, voucher)),
         can_amend=bool((rows or origin) and voucher.status == 'draft' and auth_svc.user_has(user, 'voucher', 'edit')),
         needs_withdrawal=bool(inst or pending(db, voucher.id) or any(r.reviewed_at for r in rows)),
         explanation='未入账凭证可撤回修改，旧来源核对及业务审批保留，保存后重新核对和提交。'
-            if voucher.status == 'draft' else '已入账凭证可在原凭证发起往来单位更正。差额、归期或科目变化须单独办理账务调整。')
+            if voucher.status == 'draft' else '已入账凭证可在原凭证编辑拟更正内容并提交审批。涉及记账的变动会保留关联的冲销和更正记录。')
 
 
 def withdraw(db, voucher, user, reason, confirmed):

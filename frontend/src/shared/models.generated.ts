@@ -10,7 +10,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 330 个类型。
+ * 共 331 个类型。
  */
 /* eslint-disable */
 
@@ -3150,6 +3150,13 @@ export interface VoucherPage {
   total: number
   page: number
   page_size: number
+}
+
+export interface VoucherRevisionIn {
+  target: VoucherCreate
+  attachment_ids?: number[] | null
+  staged_file_ids?: string[]
+  reason: string
 }
 
 export interface WorkflowDefIn {

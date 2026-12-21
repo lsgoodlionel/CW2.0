@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
 from ..config import settings
-from .. import models
+from .. import models, schemas
 from .. import llm_settings
 from .. import financial_rules
 from ..report_disclosures import ReportFact, validate_fact
@@ -34,7 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 50
+EXPORT_VERSION = 51
+# 51：自动交易凭证完整版本与更正记账凭证、科目及审批引用。
 # 50：凭证往来单位更正的审批内容及原凭证、客户引用。
 # 49：整站增加原单退款核算书、数据权利申请及申请人身份。
 # 48：平台自动续费授权/周期归档；恢复一律暂停扣款，企业ZIP不得包含平台订阅授权。
@@ -410,7 +411,7 @@ def build_backup_zip(db: Session) -> bytes:
         src = Path(att.stored_path)
         arc_name = f"attachments/{att.id}_{src.name}"
         payload["attachments"].append({
-            "kind": att.kind, "original_name": att.original_name,
+            "ref": att.id, "kind": att.kind, "original_name": att.original_name,
             "mime_type": att.mime_type, "size_bytes": att.size_bytes,
             "archive_name": arc_name,
             "voucher_ref": att.voucher_id,
@@ -645,7 +646,23 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         raise HTTPException(400,'交易来源核对的凭证引用无效，未执行恢复')
     if any(w.get('biz_id') not in refs for w in payload.get('workflow_instances',[]) if w.get('biz_type')=='voucher' and w.get('status')=='pending'):
         raise HTTPException(400,'凭证入账审批的凭证引用无效，未执行恢复')
+    from ..voucher_revision import KIND as VOUCHER_REVISION
     for instance in payload.get('workflow_instances', []):
+        if instance.get('biz_type') == VOUCHER_REVISION:
+            packet = instance.get('counterparty_change')
+            if (payload.get('version', 0) < 51 or not isinstance(packet, dict)
+                or instance.get('biz_id') not in refs or packet.get('book_voucher_id') not in refs
+                or not isinstance(packet.get('account_codes'), dict)):
+                raise HTTPException(400, '交易凭证更正版本引用无效，未执行恢复')
+            from pydantic import ValidationError
+            try:
+                for side in ('before','after'):
+                    that = schemas.VoucherCreate.model_validate(packet.get(side))
+                    if any(not packet['account_codes'].get(str(e.account_id)) for e in that.entries):
+                        raise ValueError()
+            except (ValueError, ValidationError):
+                raise HTTPException(400, '交易凭证更正快照或科目引用无效，未执行恢复') from None
+            continue
         if instance.get('biz_type') != 'voucher_counterparty':
             continue
         change = instance.get('counterparty_change')
@@ -1193,7 +1210,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             ref_to_voucher[v["ref"]] = voucher
 
     for inst in ref_to_instance.values():
-        if inst.biz_type in {'transaction_review','voucher','voucher_counterparty'}:
+        if inst.biz_type in {'transaction_review','voucher','voucher_counterparty',VOUCHER_REVISION}:
             voucher=ref_to_voucher.get(inst.biz_id) if inst.biz_id is not None else None
             if inst.biz_type=='transaction_review' and inst.biz_id is not None and not voucher:raise HTTPException(400,'交易核对凭证引用无效')
             inst.biz_id=voucher.id if voucher else None
@@ -1203,6 +1220,32 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
                     party = ref_to_customer.get(change.get(key))
                     change[key] = party.id if party else None
                 inst.counterparty_change = change
+            if inst.biz_type == VOUCHER_REVISION:
+                value = dict(inst.counterparty_change)
+                book = ref_to_voucher.get(value['book_voucher_id'])
+                prior = ref_to_instance.get(value.get('previous'))
+                if (not voucher or not book or book.tenant_id != voucher.tenant_id or
+                    (value.get('previous') is not None and not prior)):
+                    raise HTTPException(400, '交易凭证更正版本引用无法重映射')
+                value.update(book_voucher_id=book.id, previous=prior.id if prior else None)
+                account_codes, account_labels = {}, {}
+                for side in ('before', 'after'):
+                    row = dict(value[side])
+                    customer = ref_to_customer.get(row.get('customer_id'))
+                    row['customer_id'] = customer.id if customer else None
+                    entries = []
+                    for entry in row['entries']:
+                        old_key = str(entry['account_id'])
+                        account = code_to_account.get(value['account_codes'][old_key])
+                        if not account:
+                            raise HTTPException(400, '交易凭证更正科目引用无法重映射')
+                        account_codes[str(account.id)] = account.code
+                        account_labels[str(account.id)] = value['account_labels'].get(old_key, account.name)
+                        entries.append({**entry, 'account_id':account.id})
+                    value[side] = {**row, 'entries':entries}
+                value['account_codes'] = account_codes
+                value['account_labels'] = account_labels
+                inst.counterparty_change = value
             if inst.status=='pending':
                 inst.status='cancelled'  # 恢复不追认此前的复核/入账同意。
                 if voucher and voucher.status=='draft' and voucher.workflow_instance_id==inst.id:voucher.workflow_instance_id=None
@@ -1399,6 +1442,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     db.flush()
 
     # 5e. 扁平附件表:按 ref 映射到凭证/费用申请/费用报销/合同/税务并落盘
+    ref_to_attachment = {}
     for att in payload.get("attachments", []):
         arc = att.get("archive_name")
         if not arc:
@@ -1421,7 +1465,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         suffix = Path(att.get("original_name", "")).suffix
         stored = sub_dir / f"{uuid.uuid4().hex}{suffix}"
         stored.write_bytes(zf.read(member))
-        db.add(models.Attachment(
+        restored_file = models.Attachment(
             voucher_id=vch.id if vch else None,
             expense_application_id=application.id if application else None,
             expense_claim_id=claim.id if claim else None,
@@ -1429,8 +1473,29 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             tax_filing_id=tax.id if tax else None,
             kind=att.get("kind", "other"), original_name=att.get("original_name", ""),
             stored_path=str(stored), mime_type=att.get("mime_type", ""),
-            size_bytes=att.get("size_bytes", 0)))
+            size_bytes=att.get("size_bytes", 0))
+        db.add(restored_file)
+        if att.get("ref") is not None:
+            ref_to_attachment[att["ref"]] = restored_file
         attachment_count += 1
+
+    db.flush()
+    for inst in ref_to_instance.values():
+        if inst.biz_type != VOUCHER_REVISION:
+            continue
+        value = dict(inst.counterparty_change)
+        labels = {}
+        for key in ('previous_attachment_ids', 'visible_attachment_ids'):
+            remapped = []
+            for old_id in value.get(key, []):
+                item = ref_to_attachment.get(old_id)
+                if not item or item.voucher_id != inst.biz_id:
+                    raise HTTPException(400, '交易凭证更正附件引用无法重映射')
+                remapped.append(item.id)
+                labels[str(item.id)] = item.original_name
+            value[key] = remapped
+        value['attachment_labels'] = labels
+        inst.counterparty_change = value
 
     ref_to_intake_batch: dict[int, IntakeBatch] = {}
     for entry in payload.get("intake_batches", []):
