@@ -9739,7 +9739,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "adc73ab66b24ff1a06477f222bbbc798c3eebdc675bbdb35b06a1d600014d0f3",
+      "sha256": "562f2310d2794aa4ff66f2c22ca8ff0d4320aa7b821263c07daf0241d02e6517",
       "symbols": [
         {
           "name": "hash_password",
@@ -9779,15 +9779,15 @@
         },
         {
           "name": "user_perms",
-          "line": 176
+          "line": 177
         },
         {
           "name": "user_has",
-          "line": 193
+          "line": 194
         },
         {
           "name": "platform_operator",
-          "line": 203
+          "line": 204
         }
       ],
       "usage_indices": [
@@ -15045,7 +15045,7 @@
     },
     {
       "path": "backend/app/transaction_amend.py",
-      "sha256": "5057c0cedc9cb0789f852af24fafc0805949519b3e09d15c4c3088956600b4ca",
+      "sha256": "1f226cf654e7b2fb9ea3ae4e76053a7714e097914b04ef641a1cf3fbfd45e81b",
       "symbols": [
         {
           "name": "state",
@@ -15053,7 +15053,7 @@
         },
         {
           "name": "withdraw",
-          "line": 23
+          "line": 27
         }
       ],
       "usage_indices": [
@@ -15063,7 +15063,7 @@
     },
     {
       "path": "backend/app/transaction_backup.py",
-      "sha256": "251c1437b63ff2cbc01aeb1f6df12016f54be312de9545f39b0ca11c26c0c7c6",
+      "sha256": "5c61151ecda9723a2d7de06b834b3bfce3478b8287213106852bebc3f4565fdd",
       "symbols": [
         {
           "name": "export",
@@ -15147,7 +15147,7 @@
     },
     {
       "path": "backend/app/transaction_customer.py",
-      "sha256": "bd17a951e995d03d3a37aa62c0826f73d65bf7b03afded302f4deadd703812a8",
+      "sha256": "bafb2b439f5ea2126e0a5a65414a9ab76b9ce1145a9bf24c999213b30011f27c",
       "symbols": [
         {
           "name": "name_key",
@@ -15171,11 +15171,11 @@
         },
         {
           "name": "confirm_on_review",
-          "line": 50
+          "line": 53
         },
         {
           "name": "ensure_current",
-          "line": 70
+          "line": 73
         }
       ],
       "usage_indices": [
@@ -15579,215 +15579,235 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "58b0cfb2e91a03ccfd1fcee7b39e490784813785ec8e2046f733ee7686e99522",
+      "sha256": "438ed83a9dfd969d59fa9ddaae3dbb5d06e4bd0a579d562f08fd4ad4716ee496",
       "symbols": [
         {
           "name": "ReviewRequestIn",
-          "line": 23
+          "line": 24
         },
         {
           "name": "AmendIn",
-          "line": 28
+          "line": 29
         },
         {
           "name": "ReviewDecisionIn",
-          "line": 34
+          "line": 35
         },
         {
           "name": "ReviewContinueIn",
-          "line": 47
+          "line": 48
         },
         {
           "name": "admin",
-          "line": 52
+          "line": 53
         },
         {
           "name": "finance",
-          "line": 57
+          "line": 58
         },
         {
           "name": "writer",
-          "line": 61
+          "line": 62
         },
         {
           "name": "voucher_review_context",
-          "line": 67
+          "line": 68
         },
         {
           "name": "request_voucher_review",
-          "line": 75
+          "line": 76
         },
         {
           "name": "transaction_review_tasks",
-          "line": 84
+          "line": 85
         },
         {
           "name": "decide_voucher_review",
-          "line": 98
+          "line": 99
         },
         {
           "name": "continue_voucher_review",
-          "line": 107
+          "line": 108
         },
         {
           "name": "amendment_state",
-          "line": 116
+          "line": 117
         },
         {
           "name": "amendment_withdraw",
-          "line": 125
+          "line": 126
         },
         {
           "name": "CounterpartyChangeIn",
-          "line": 133
+          "line": 134
         },
         {
           "name": "counterparty_correction",
-          "line": 139
+          "line": 140
+        },
+        {
+          "name": "VoucherRevisionIn",
+          "line": 152
+        },
+        {
+          "name": "upload_revision_attachment",
+          "line": 161
+        },
+        {
+          "name": "discard_revision_attachment",
+          "line": 177
+        },
+        {
+          "name": "revision_attachment",
+          "line": 187
+        },
+        {
+          "name": "voucher_revision",
+          "line": 211
         },
         {
           "name": "correction_draft",
-          "line": 151
+          "line": 225
         },
         {
           "name": "connections",
-          "line": 160
+          "line": 234
         },
         {
           "name": "save_connection",
-          "line": 164
+          "line": 238
         },
         {
           "name": "upload_material",
-          "line": 174
+          "line": 248
         },
         {
           "name": "RetireLegacyIn",
-          "line": 183
+          "line": 257
         },
         {
           "name": "retire_legacy",
-          "line": 189
-        },
-        {
-          "name": "DayIn",
-          "line": 193
-        },
-        {
-          "name": "test_connection",
-          "line": 198
-        },
-        {
-          "name": "synchronize",
-          "line": 203
-        },
-        {
-          "name": "run_out",
-          "line": 215
-        },
-        {
-          "name": "scenarios",
-          "line": 218
-        },
-        {
-          "name": "rule_library",
-          "line": 223
-        },
-        {
-          "name": "feed",
-          "line": 228
-        },
-        {
-          "name": "preview",
-          "line": 255
-        },
-        {
-          "name": "GenerateIn",
           "line": 263
         },
         {
-          "name": "supplement_platform_evidence",
-          "line": 269
+          "name": "DayIn",
+          "line": 267
         },
         {
-          "name": "generate",
-          "line": 284
+          "name": "test_connection",
+          "line": 272
         },
         {
-          "name": "RegenerateIn",
-          "line": 288
+          "name": "synchronize",
+          "line": 277
         },
         {
-          "name": "regenerate",
-          "line": 296
+          "name": "run_out",
+          "line": 289
         },
         {
-          "name": "TransactionReviewIn",
-          "line": 304
+          "name": "scenarios",
+          "line": 292
         },
         {
-          "name": "review",
-          "line": 311
+          "name": "rule_library",
+          "line": 297
         },
         {
-          "name": "download",
-          "line": 317
+          "name": "feed",
+          "line": 302
         },
         {
-          "name": "import_statement",
-          "line": 325
+          "name": "preview",
+          "line": 329
         },
         {
-          "name": "ConfirmIn",
+          "name": "GenerateIn",
           "line": 337
         },
         {
-          "name": "confirm_source",
+          "name": "supplement_platform_evidence",
           "line": 343
         },
         {
+          "name": "generate",
+          "line": 358
+        },
+        {
+          "name": "RegenerateIn",
+          "line": 362
+        },
+        {
+          "name": "regenerate",
+          "line": 370
+        },
+        {
+          "name": "TransactionReviewIn",
+          "line": 378
+        },
+        {
+          "name": "review",
+          "line": 385
+        },
+        {
+          "name": "download",
+          "line": 391
+        },
+        {
+          "name": "import_statement",
+          "line": 399
+        },
+        {
+          "name": "ConfirmIn",
+          "line": 411
+        },
+        {
+          "name": "confirm_source",
+          "line": 417
+        },
+        {
           "name": "notify",
-          "line": 353
-        },
-        {
-          "name": "documents_for_transaction",
-          "line": 383
-        },
-        {
-          "name": "queue_transaction_documents",
-          "line": 396
-        },
-        {
-          "name": "transaction_document_download",
-          "line": 413
-        },
-        {
-          "name": "RedInvoiceRequest",
-          "line": 422
-        },
-        {
-          "name": "request_red",
           "line": 427
         },
         {
+          "name": "documents_for_transaction",
+          "line": 457
+        },
+        {
+          "name": "queue_transaction_documents",
+          "line": 470
+        },
+        {
+          "name": "transaction_document_download",
+          "line": 487
+        },
+        {
+          "name": "RedInvoiceRequest",
+          "line": 496
+        },
+        {
+          "name": "request_red",
+          "line": 501
+        },
+        {
           "name": "subscription_plan",
-          "line": 437
+          "line": 511
         },
         {
           "name": "subscription_generate",
-          "line": 445
+          "line": 519
         },
         {
           "name": "subscription_review",
-          "line": 455
+          "line": 529
         },
         {
           "name": "SubscriptionTaxIn",
-          "line": 464
+          "line": 538
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 471
+          "line": 545
         }
       ],
       "usage_indices": [],
@@ -15956,7 +15976,7 @@
     },
     {
       "path": "backend/app/transaction_subscription.py",
-      "sha256": "c2434eb36b1e1511b07735f7cbd55faaa99e043e3134fe61791fca9bcbd8c4f0",
+      "sha256": "8c208522715bcf0ca33e1b5a4a7bff7e9235004ae80149af4481307bcec7c44b",
       "symbols": [
         {
           "name": "periods",
@@ -15988,31 +16008,31 @@
         },
         {
           "name": "evidence_document",
-          "line": 276
+          "line": 278
         },
         {
           "name": "checked",
-          "line": 281
+          "line": 283
         },
         {
           "name": "review",
-          "line": 317
+          "line": 320
         },
         {
           "name": "ensure_postable",
-          "line": 338
+          "line": 341
         },
         {
           "name": "on_delete",
-          "line": 347
+          "line": 350
         },
         {
           "name": "scan",
-          "line": 360
+          "line": 363
         },
         {
           "name": "protect_source_update",
-          "line": 382
+          "line": 385
         }
       ],
       "usage_indices": [],
@@ -16285,7 +16305,7 @@
     },
     {
       "path": "backend/app/voucher_corrections.py",
-      "sha256": "dc877b2bfa3ae957915fa057d2d53b21b8049049e8f539dd5e2881d7e2545b4b",
+      "sha256": "7ea10f3e61791391328a74c6bf26f5f891bf07f6680bfb11f8393c28b851ca4d",
       "symbols": [
         {
           "name": "origin_for",
@@ -16297,35 +16317,35 @@
         },
         {
           "name": "create",
-          "line": 30
+          "line": 31
         },
         {
           "name": "empty_adjustment_link",
-          "line": 57
+          "line": 64
         },
         {
           "name": "discard_empty",
-          "line": 84
+          "line": 91
         },
         {
           "name": "stamp",
-          "line": 106
+          "line": 113
         },
         {
           "name": "capture",
-          "line": 125
-        },
-        {
-          "name": "guard",
           "line": 132
         },
         {
+          "name": "guard",
+          "line": 139
+        },
+        {
           "name": "submit_counterparty",
-          "line": 153
+          "line": 160
         },
         {
           "name": "apply_counterparty",
-          "line": 197
+          "line": 207
         }
       ],
       "usage_indices": [
