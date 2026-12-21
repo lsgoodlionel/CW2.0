@@ -49,7 +49,11 @@ def quote(db,tenant,plan_code):
     if not tenant.is_active or tenant.status=='suspended':raise HTTPException(409,'租户已停用，付款不会自动解除停用，请联系平台管理员')
     replace=tenant.plan!='trial' and (not tenant.expires_at or tenant.expires_at>=today().isoformat()) and (tenant.plan!=plan_code or not tenant.expires_at)
     token=hashlib.sha256(json.dumps({'tenant_id':tenant.id,'subscription':snapshot(tenant),'plan':plan['code'],'name':plan['name'],'amount':int(amount),'max_users':plan['max_users'],'cycle':plan['billing_cycle']},sort_keys=True).encode()).hexdigest()
-    return dict(quote_token=token,plan={**{k:plan[k] for k in ('code','name','max_users','billing_cycle')},'price':format(Decimal(str(plan['price'])),'.2f')},amount_fen=int(amount),currency='CNY',
+    start=today()
+    if tenant.plan==plan_code and tenant.expires_at and tenant.expires_at>=start.isoformat() and not replace:
+        start=date.fromisoformat(tenant.expires_at)+timedelta(days=1)
+    end=extend(start,1 if plan['billing_cycle']=='month' else 12)
+    return dict(estimated_start=start.isoformat(),estimated_end=end.isoformat(),quote_token=token,plan={**{k:plan[k] for k in ('code','name','max_users','billing_cycle')},'price':format(Decimal(str(plan['price'])),'.2f')},amount_fen=int(amount),currency='CNY',
         current=snapshot(tenant),requires_replace_confirmation=replace,
         policy='同套餐有效期续费顺延；到期/试用从付款日开始。变更套餐或把人工不限期改为付费周期：立即替换，从付款日计新周期，不折算旧剩余时长、不自动退款，须明确确认。')
 
@@ -77,7 +81,7 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     buyer_identity={'company_name':company.name.strip()[:200] if company else '',
                     'tenant_name':tenant.name[:200], 'source':'下单时本企业资料快照'}
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
-        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
+        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(q['requires_replace_confirmation'] and accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
         tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key,replaces_order_no=replacement_for)
     db.add(order);db.commit();return order
 

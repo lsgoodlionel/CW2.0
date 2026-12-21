@@ -48,7 +48,7 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
    </Card>)}
    <Space wrap style={{marginTop:12}}>{!state?.require_owner_anchor&&<Button onClick={()=>void generateRecovery()}>在浏览器生成恢复密钥并下载私钥</Button>}<Upload beforeUpload={async file=>{try{const body=new FormData();body.append('file',file);const {data}=await http.post('/platform/backups/public-key',body);form.setFieldValue('public_key_pem',data.public_key_pem);form.setFieldValue('recovery_key_confirmed',false);message.success(data.message)}catch{/*统一API提示，不能把文件正文回显到错误*/}return false}} showUploadList={false} accept=".pem,.pub,.txt"><Button>上传TXT / PEM / PUB恢复公钥</Button></Upload></Space>
    {state?.require_owner_anchor&&<Alert type="info" message="SaaS恢复密钥由部署负责人独立保管" description={'平台账号不能自行指定解密接收方。部署负责人登记指纹：'+(state.owner_key_fingerprint||'尚未登记；请先完成部署侧恢复公钥登记')}/> }
-   <Form.Item name="public_key_pem" label="备份恢复公钥（服务器仅保存公钥）"><Input.TextArea rows={3}/></Form.Item>
+   <Form.Item name="public_key_pem" label="备份恢复公钥（RSA 2048 位及以上）"><Input.TextArea rows={3}/></Form.Item>
    <Form.Item name="recovery_key_confirmed" valuePropName="checked"><Checkbox>已独立妥善保管对应恢复私钥，理解丢失私钥无法恢复本加密备份</Checkbox></Form.Item>
    <Alert type="warning" message="恢复私钥不要上传到此页面，也不要复用支付宝/微信的业务私钥" description={'当前已保存公钥指纹：'+(state?.key_fingerprint||'尚未设置')}/>
    <Button type="primary" htmlType="submit" loading={busy} style={{marginTop:12}}>保存备份设置</Button>

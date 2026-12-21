@@ -1,9 +1,10 @@
 """SQLAlchemy ORM 模型。"""
 from datetime import datetime, date
 from decimal import Decimal
+from uuid import uuid4
 
 from sqlalchemy import (
-    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, LargeBinary, func,
+    String, Integer, Numeric, Date, DateTime, ForeignKey, Boolean, Text, LargeBinary, JSON, func,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -18,6 +19,7 @@ MONEY = Numeric(18, 2)
 class Tenant(Base):
     """租户(SaaS 多租户)。私有化模式下仅有默认租户 id=1。"""
     __tablename__ = "tenants"
+    lifecycle_ref: Mapped[str | None] = mapped_column(String(32), default=lambda: uuid4().hex)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))                    # 租户/企业名称
@@ -354,6 +356,7 @@ class Employee(Base, TenantMixin):
 class User(Base):
     """系统用户(登录账号)。可关联员工;超管拥有全部权限。"""
     __tablename__ = "users"
+    lifecycle_ref: Mapped[str | None] = mapped_column(String(32), default=lambda: uuid4().hex)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
@@ -595,6 +598,8 @@ class WorkflowInstance(Base, TenantMixin):
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/approved/rejected/cancelled
     current_step_no: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    counterparty_change: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     tasks: Mapped[list["WorkflowTask"]] = relationship(
         back_populates="instance", cascade="all, delete-orphan",

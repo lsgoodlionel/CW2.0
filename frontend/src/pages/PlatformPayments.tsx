@@ -10,7 +10,7 @@ import AlipayMerchantApplication from './AlipayMerchantApplication'
 
 const names:Record<string,string>={alipay:'支付宝',wechat:'微信支付',apple:'Apple支付',stripe:'Stripe信用卡'}
 export const paymentStates:Record<string,string>={pending:'待支付',paid:'已核验收款',closed:'交易已关闭'}
-export const fulfillmentStates:Record<string,string>={awaiting_payment:'等待付款',applied:'套餐已生效',needs_review:'需平台人工核验',sandbox_verified:'仅沙箱核验',manual_resolved:'已记录人工处理',refunded:'已全额退款'}
+export const fulfillmentStates:Record<string,string>={awaiting_payment:'等待付款',applied:'套餐已生效',needs_review:'需平台人工核验',sandbox_verified:'仅沙箱核验',manual_resolved:'已记录人工处理',partially_refunded:'已部分退款',refunded:'已全额退款'}
 
 export default function PlatformPayments(){
  const [channels,setChannels]=useState<any[]>([]),[busy,setBusy]=useState(false),[checkFailure,setCheckFailure]=useState('')

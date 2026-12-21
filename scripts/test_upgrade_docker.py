@@ -40,8 +40,8 @@ def isolated_stack(tmp_path_factory):
         def python(code):return command(base()+['python','-c',code]).stdout
         def probe(action):return json.loads(command(base()+['python','/workspace/scripts/upgrade-runtime.py',*action]).stdout)
         python("from app import main;from app.init_db import init_db;init_db()")
-        # Simulate the current v33 shape, not an arbitrary empty-database-only roundtrip.
-        python("from app.database import engine;from sqlalchemy import text;\nwith engine.begin() as c:\n for n in ('renewal_cycles','subscription_renewals','registration_agreements'):c.execute(text('DROP TABLE '+n))")
+        # Simulate the pre-upgrade schema with original tenant and approval rows.
+        python("from app.database import engine;from sqlalchemy import text;\nwith engine.begin() as c:\n for n in ('renewal_cycles','subscription_renewals','registration_agreements','refund_settlements','data_lifecycle_requests'):c.execute(text('DROP TABLE '+n))\n for n in ('tenants','users'):c.execute(text('ALTER TABLE '+n+' DROP COLUMN lifecycle_ref'))\n c.execute(text('ALTER TABLE workflow_instances DROP COLUMN counterparty_change'))")
         yield directory,prefix,base,python,probe,names
     finally:
         for name in names:command(['docker','rm','-f',name],check=False)
@@ -83,7 +83,12 @@ def test_guards_precede_first_http_and_revoke_copied_session(isolated_stack):
     info=json.loads(command(['docker','inspect',prefix+'_api']).stdout)[0]
     net=json.loads(command(['docker','network','inspect',prefix+'_net']).stdout)[0]
     assert not info['HostConfig']['PortBindings'] and net['Internal'] and set(info['NetworkSettings']['Networks'])=={prefix+'_net'}
-    assert probe(['compare','/evidence/guarded.json'])=={'subscription_renewals':0,'renewal_cycles':0,'registration_agreements':0}
+    assert probe(['compare','/evidence/guarded.json'])=={
+        'subscription_renewals':0,'renewal_cycles':0,'registration_agreements':0,
+        'refund_settlements':0,'data_lifecycle_requests':0,
+        'tenants.columns':['lifecycle_ref'],'users.columns':['lifecycle_ref'],
+        'workflow_instances.columns':['counterparty_change'],
+    }
     assert probe(['session-test'])=={'synthetic_only':True,'old_session':401,'login':200,'new_session':200}
     baseline=probe(['snapshot']);time.sleep(35)
     assert probe(['snapshot'])==baseline

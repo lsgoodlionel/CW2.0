@@ -97,7 +97,7 @@ export default function ApprovalCenter() {
   }
   const cancelInst = async (inst: WorkflowInstance) => {
     await http.post(`/workflow/instances/${inst.id}/cancel`)
-    message.success('已撤销,关联单据已退回草稿'); setDetail(null); loadTodos(); loadAll()
+    message.success(inst.biz_type === 'voucher_counterparty' ? '已撤销更正申请，原凭证保持原值' : '已撤销,关联单据已退回草稿'); setDetail(null); loadTodos(); loadAll()
   }
   const delInst = async (inst: WorkflowInstance) => {
     await http.delete(`/workflow/instances/${inst.id}`)
@@ -106,13 +106,16 @@ export default function ApprovalCenter() {
 
   const act = (inst: WorkflowInstance, approve: boolean) => {
     if(inst.biz_type==='transaction_review'&&inst.biz_id){setDetail(null);openReview(inst.biz_id);return}
-    if(inst.biz_type==='voucher'&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
+    if(['voucher','voucher_counterparty'].includes(inst.biz_type)&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
     const task = pendingTask(inst)
     if (!task) { message.warning('该单当前步骤不由你审批'); return }
     let comment = '',confirmedCorrection=false
     Modal.confirm({
       title: approve ? '审批通过' : '审批驳回',
       content: <Space direction="vertical" style={{width:'100%'}}>
+        {inst.counterparty_change && <Alert type="info" message="原凭证往来单位更正"
+          description={<><div>{String(inst.counterparty_change.old_name)} → {String(inst.counterparty_change.new_name)}</div>
+          <div>{String(inst.counterparty_change.reason)}</div><a href={'/vouchers/' + inst.biz_id}>查看原凭证</a></>} />}
         {inst.correction_origin_id && <><Alert type="warning" message="关联更正审核" description={inst.correction_review_issue||'请核原单、原始附件、本次差额和所属期间；原审批不自动同意本次调整。'}/>
           <a href={`/vouchers/${inst.biz_id}`} target="_blank" rel="noreferrer">查看本次调整分录及附件</a>
           <a href={`/vouchers/${inst.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>
@@ -196,6 +199,9 @@ export default function ApprovalCenter() {
 
             {bizDoc && <BizContent doc={bizDoc} />}
 
+            {detail.counterparty_change && <Alert type="info" message="往来单位更正记录"
+              description={<><div>{String(detail.counterparty_change.old_name)} → {String(detail.counterparty_change.new_name)}</div>
+              <div>{String(detail.counterparty_change.reason)}</div><a href={'/vouchers/' + detail.biz_id}>查看原凭证</a></>} />}
             {detail.biz_type==='voucher'&&detail.biz_id&&<Alert type="info" style={{marginBottom:12}} message={detail.correction_origin_id?'关联更正：本次重新审核':'凭证入账审核'} description={<Space><a href={`/vouchers/${detail.biz_id}`} target="_blank" rel="noreferrer">查看本次凭证分录及附件</a>{detail.correction_origin_id&&<a href={`/vouchers/${detail.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>}</Space>}/>}
             <Divider orientation="left" plain>审批流程</Divider>
             <Timeline items={detail.steps.map((s) => ({

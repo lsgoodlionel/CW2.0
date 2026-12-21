@@ -34,7 +34,9 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 48
+EXPORT_VERSION = 50
+# 50：凭证往来单位更正的审批内容及原凭证、客户引用。
+# 49：整站增加原单退款核算书、数据权利申请及申请人身份。
 # 48：平台自动续费授权/周期归档；恢复一律暂停扣款，企业ZIP不得包含平台订阅授权。
 # 46：指定人员交易来源核对及引用重映射。
 # 45：交易凭证删除/重建归档及引用恢复；旧程序不具备删除后显式重建保护。
@@ -224,6 +226,7 @@ def build_backup_zip(db: Session) -> bytes:
         "workflow_instances": [
             {"ref": ins.id, "definition_ref": ins.definition_id, "biz_type": ins.biz_type,
              "biz_id": ins.biz_id, "title": ins.title,
+             **({"counterparty_change": ins.counterparty_change} if ins.counterparty_change is not None else {}),
              "applicant_ref": ins.applicant_employee_id, "status": ins.status,
              "current_step_no": ins.current_step_no,
              "created_at": ins.created_at.isoformat() if ins.created_at else None,
@@ -343,7 +346,7 @@ def build_backup_zip(db: Session) -> bytes:
                                 .options(selectinload(models.Role.permissions))).all()
         ],
         "users": [
-            {"username": u.username, **({"password_hash": u.password_hash,"email":u.email,"email_verified_at":_json_safe(u.email_verified_at)} if scope_tid is None else {}),
+            {"username": u.username, **({"lifecycle_ref":u.lifecycle_ref,"password_hash": u.password_hash,"email":u.email,"email_verified_at":_json_safe(u.email_verified_at)} if scope_tid is None else {}),
              "display_name": u.display_name, "employee_ref": u.employee_id,
              "is_super_admin": u.is_super_admin, "is_active": u.is_active,
              "role_names": [r.name for r in u.roles]}
@@ -356,7 +359,7 @@ def build_backup_zip(db: Session) -> bytes:
              "is_active": t.is_active, "note": t.note or "",
              "plan": t.plan, "status": t.status,
              "expires_at": t.expires_at or "", "max_users": t.max_users,
-             **({"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
+             **({"lifecycle_ref":t.lifecycle_ref,"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
             for t in tenants
         ],
         "tenant_memberships": [
@@ -627,6 +630,9 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
     新账号一律非超管,成员关系只增不删,其他租户与平台账号不受影响。
     """
     scope_tid = _restore_scope(payload)
+    from .. import data_lifecycle
+    if data_lifecycle.journal_required(db) and any(p.suffix in ('.json','.hold') for p in data_lifecycle.journal_path().iterdir()):
+        raise ValueError('存在不可逆清理指令，禁止在线覆盖恢复；请在隔离副本停机恢复并完成指令重放')
     from ..config import is_saas
     if scope_tid is None and is_saas() and isinstance(payload.get('platform_payments'),dict) and payload['platform_payments'].get('orders'):
         raise ValueError('SaaS平台含支付台账的全量恢复须使用停机PostgreSQL一致性备份；账套内ZIP恢复不覆盖平台支付及订阅')
@@ -639,6 +645,15 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         raise HTTPException(400,'交易来源核对的凭证引用无效，未执行恢复')
     if any(w.get('biz_id') not in refs for w in payload.get('workflow_instances',[]) if w.get('biz_type')=='voucher' and w.get('status')=='pending'):
         raise HTTPException(400,'凭证入账审批的凭证引用无效，未执行恢复')
+    for instance in payload.get('workflow_instances', []):
+        if instance.get('biz_type') != 'voucher_counterparty':
+            continue
+        change = instance.get('counterparty_change')
+        if (payload.get('version', 0) < 50 or instance.get('biz_id') not in refs
+            or not isinstance(change, dict) or
+            any(not isinstance(change.get(key), str) for key in ('old_name', 'new_name', 'reason')) or
+            any(change.get(key) is not None and type(change[key]) is not int for key in ('old_id', 'new_id'))):
+            raise HTTPException(400, '往来单位更正的凭证引用或更正依据无效，未执行恢复')
     transaction_rows=transaction_backup.prepare(db,payload,scope_tid)
     workspace_rows = _prepare_workspace_restore(payload)
     import hashlib
@@ -767,7 +782,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             id=tid_ref, name=t.get("name", "默认企业"), code=t.get("code", ""),
             is_active=t.get("is_active", True), note=t.get("note", ""))
         # v22 起备份含订阅信息;旧备份缺失时沿用模型默认值
-        for key in ("plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
+        for key in ("lifecycle_ref", "plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
             if key in t:
                 setattr(tenant, key, t[key])
         if t.get('notification_email_verified_at'):tenant.notification_email_verified_at=datetime.fromisoformat(t['notification_email_verified_at'])
@@ -983,6 +998,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             biz_id=wi.get("biz_id"), title=wi.get("title", ""),
             applicant_employee_id=app_emp.id if app_emp else None,
             status=wi.get("status", "pending"),
+            counterparty_change=wi.get("counterparty_change"),
             current_step_no=wi.get("current_step_no", 1),
             created_at=datetime.fromisoformat(ts) if ts else None)
         for t in wi.get("tasks", []):
@@ -1024,6 +1040,7 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
         if user is None:
             user = models.User(
                 username=u["username"] if scope_tid is None or not db.scalar(select(models.User.id).where(models.User.username==u["username"])) else "restored_"+uuid.uuid4().hex, password_hash=u.get("password_hash", "") if scope_tid is None else "",
+                lifecycle_ref=u.get("lifecycle_ref") if scope_tid is None else None,
                 display_name=u.get("display_name", ""),
                 employee_id=emp.id if emp else None,
                 # 租户级恢复绝不创建超管,防止伪造备份提权
@@ -1176,10 +1193,16 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             ref_to_voucher[v["ref"]] = voucher
 
     for inst in ref_to_instance.values():
-        if inst.biz_type in {'transaction_review','voucher'}:
+        if inst.biz_type in {'transaction_review','voucher','voucher_counterparty'}:
             voucher=ref_to_voucher.get(inst.biz_id) if inst.biz_id is not None else None
             if inst.biz_type=='transaction_review' and inst.biz_id is not None and not voucher:raise HTTPException(400,'交易核对凭证引用无效')
             inst.biz_id=voucher.id if voucher else None
+            if inst.biz_type == 'voucher_counterparty':
+                change = dict(inst.counterparty_change)
+                for key in ('old_id', 'new_id'):
+                    party = ref_to_customer.get(change.get(key))
+                    change[key] = party.id if party else None
+                inst.counterparty_change = change
             if inst.status=='pending':
                 inst.status='cancelled'  # 恢复不追认此前的复核/入账同意。
                 if voucher and voucher.status=='draft' and voucher.workflow_instance_id==inst.id:voucher.workflow_instance_id=None

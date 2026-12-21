@@ -6920,6 +6920,96 @@
         "clause": "第十三至十七条、第二十一条、第四十四至五十条",
         "conclusion": "告知目的、处理范围、联系和权利，逐版本自主确认、可选授权可撤回；平台作为企业数据受托处理方按约定处理，不能用一般勾选替代依法所需单独同意。"
       }
+    },
+    {
+      "id": "cn_holidays_2026",
+      "url": "https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html",
+      "title": "国务院办公厅关于2026年部分节假日安排的通知",
+      "level": "国家",
+      "authority": "国务院办公厅",
+      "standards": [
+        "common"
+      ],
+      "category": "平台运营与数据保护",
+      "jurisdiction": "全国",
+      "industry": "通用",
+      "status": "年度安排",
+      "verified_on": "2026-12-21",
+      "effective_from": "2026-01-01",
+      "effective_until": "2026-12-31",
+      "locations": [
+        {
+          "path": "backend/app/response_calendar.py",
+          "line": 9,
+          "kind": "runtime"
+        }
+      ],
+      "source_nature": "年度放假及调休通知",
+      "verification": "已核对官方转载通知第一至七项",
+      "archive": {
+        "pdf_url": "/regulations/library/cn_holidays_2026.pdf",
+        "sha256": "b372feef13e67974662dfca89caa998f1e71581cb2d9198e669500aa99575d46",
+        "pages": 1,
+        "kind": "官网页面文字排印",
+        "description": "仅排印年度安排第一至七项"
+      },
+      "retrieval": {
+        "checked_on": "2026-12-21",
+        "url": "https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html",
+        "result": "第一至七项正文摘录",
+        "excerpt_sha256": "9f902c78a2096967bfab7f1b14ec0954eafa2bb9a0f5f2d208f0984c3bd88b7d"
+      },
+      "source_review": {
+        "state": "verified_mapping",
+        "checked_on": "2026-12-21",
+        "clause": "第一至七项",
+        "conclusion": "按年度假期和周末补班日期计算数据权利申请的答复目标。"
+      }
+    },
+    {
+      "id": "cn_holidays_2027",
+      "url": "https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml",
+      "title": "国务院办公厅关于2027年部分节假日安排的通知",
+      "level": "国家",
+      "authority": "国务院办公厅",
+      "standards": [
+        "common"
+      ],
+      "category": "平台运营与数据保护",
+      "jurisdiction": "全国",
+      "industry": "通用",
+      "status": "年度安排",
+      "verified_on": "2026-12-21",
+      "effective_from": "2027-01-01",
+      "effective_until": "2027-12-31",
+      "locations": [
+        {
+          "path": "backend/app/response_calendar.py",
+          "line": 10,
+          "kind": "runtime"
+        }
+      ],
+      "source_nature": "年度放假及调休通知",
+      "verification": "已核对官方转载通知第一至七项",
+      "archive": {
+        "pdf_url": "/regulations/library/cn_holidays_2027.pdf",
+        "sha256": "05c795216ae8297c2fe5ec0308a1d6cae851de2dfd228201d581d66c8d274472",
+        "pages": 1,
+        "kind": "官网页面文字排印",
+        "description": "仅排印年度安排第一至七项"
+      },
+      "retrieval": {
+        "checked_on": "2026-12-21",
+        "url": "https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml",
+        "result": "第一至七项正文摘录",
+        "excerpt_sha256": "24ddc113c49d984fa79714477800d7a44ade62b7319925150ecb5230d2796c91"
+      },
+      "source_review": {
+        "state": "verified_mapping",
+        "checked_on": "2026-12-21",
+        "clause": "第一至七项",
+        "conclusion": "按年度假期和周末补班日期计算数据权利申请的答复目标。"
+      }
     }
   ],
   "usages": [
@@ -9221,6 +9311,32 @@
         "page": 2,
         "snippet": "第十七条 个人信息处理者在处理个人信息前，应当以显著方式、清晰易懂的语言真实、准确、完整地向个人告知下列事项：（一）个人信息处理者的名称或者姓名和联系方式；（二）个人信息的处理目的、处理方式，处理的个人信息种类、保存期限；（三）个人行使本法规定权利的方式和程序；（四）法律、行政法规规定应当告知的其他事项。前款规定事项发生变更的，应当将变更部分告知个人。个人信息处理者通过制定个人信息处"
       }
+    },
+    {
+      "source_url": "https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html",
+      "title": "国务院办公厅关于2026年部分节假日安排的通知",
+      "paths": [
+        "response_calendar.py"
+      ],
+      "clause": "第一至七项",
+      "method": "按年度假期和周末补班日期计算数据权利申请的答复目标。",
+      "boundary": "15个工作日为平台答复目标；年度通知仅确定放假及补班日期。",
+      "kind": "日历规则",
+      "reviewed_on": "2026-12-21",
+      "page": 1
+    },
+    {
+      "source_url": "https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml",
+      "title": "国务院办公厅关于2027年部分节假日安排的通知",
+      "paths": [
+        "response_calendar.py"
+      ],
+      "clause": "第一至七项",
+      "method": "按年度假期和周末补班日期计算数据权利申请的答复目标。",
+      "boundary": "15个工作日为平台答复目标；年度通知仅确定放假及补班日期。",
+      "kind": "日历规则",
+      "reviewed_on": "2026-12-21",
+      "page": 1
     }
   ],
   "modules": [
@@ -9623,7 +9739,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "72cac13acd3e36c081c5263c8c90543dedc2c398d94f8683dc291ab043d9bdb0",
+      "sha256": "adc73ab66b24ff1a06477f222bbbc798c3eebdc675bbdb35b06a1d600014d0f3",
       "symbols": [
         {
           "name": "hash_password",
@@ -9808,43 +9924,51 @@
     },
     {
       "path": "backend/app/billing_aftercare.py",
-      "sha256": "6c66ced269cfb14b3a983d27541211364b1045919545b380dcccdf34c3236900",
+      "sha256": "0afc017bbf1190f1b3ee4c9bc7238238b78e0ebec537a70d5b3e52ab799f3149",
       "symbols": [
         {
           "name": "config",
-          "line": 11
+          "line": 12
         },
         {
           "name": "audit",
-          "line": 16
+          "line": 17
         },
         {
           "name": "refund_out",
-          "line": 20
+          "line": 21
         },
         {
           "name": "invoice_out",
-          "line": 24
+          "line": 26
         },
         {
           "name": "locked_order",
-          "line": 28
+          "line": 30
+        },
+        {
+          "name": "refund_quote",
+          "line": 38
+        },
+        {
+          "name": "calculate_refund",
+          "line": 50
         },
         {
           "name": "request_refund",
-          "line": 36
+          "line": 66
         },
         {
           "name": "_refund_identity",
-          "line": 52
+          "line": 100
         },
         {
           "name": "_refund_entitlement",
-          "line": 64
+          "line": 112
         },
         {
           "name": "process_refund",
-          "line": 79
+          "line": 140
         }
       ],
       "usage_indices": [],
@@ -9904,7 +10028,7 @@
     },
     {
       "path": "backend/app/billing_router.py",
-      "sha256": "aeaee624c473e5f2e31010f49b6c69b474aa7f14cb43b819ddd9cd60e2d569fa",
+      "sha256": "5735ec6d68f1e88cfcfafd1b5e1548f0ec853c32033649aecd2584b338008fb6",
       "symbols": [
         {
           "name": "operator_public",
@@ -9928,59 +10052,63 @@
         },
         {
           "name": "RefundDecision",
-          "line": 69
+          "line": 71
         },
         {
           "name": "aftercare",
-          "line": 77
+          "line": 79
+        },
+        {
+          "name": "refund_quote",
+          "line": 91
         },
         {
           "name": "refund_request",
-          "line": 89
+          "line": 100
         },
         {
           "name": "platform_aftercare",
-          "line": 95
+          "line": 106
         },
         {
           "name": "refund_decide",
-          "line": 101
+          "line": 112
         },
         {
           "name": "InvoiceSettingsIn",
-          "line": 117
+          "line": 128
         },
         {
           "name": "invoice_settings",
-          "line": 130
+          "line": 141
         },
         {
           "name": "invoice_settings_save",
-          "line": 136
-        },
-        {
-          "name": "invoice_settings_test",
-          "line": 142
-        },
-        {
-          "name": "InvoiceIn",
           "line": 147
         },
         {
+          "name": "invoice_settings_test",
+          "line": 153
+        },
+        {
+          "name": "InvoiceIn",
+          "line": 158
+        },
+        {
           "name": "invoice_request",
-          "line": 156
+          "line": 167
         },
         {
           "name": "invoice_query",
-          "line": 164
+          "line": 175
         },
         {
           "name": "InvoiceAction",
-          "line": 173
+          "line": 184
         },
         {
           "name": "platform_invoice_action",
-          "line": 181
+          "line": 192
         }
       ],
       "usage_indices": [],
@@ -10954,7 +11082,7 @@
     },
     {
       "path": "backend/app/init_db.py",
-      "sha256": "13da4b6a9f1d4e20611d3f0c4251a472c6f7c8bedbde86691701ce0376444b10",
+      "sha256": "791de8ceb5753ae4355e0dcb87c97ec652efbb367b0a1f34aa6a815232ceab32",
       "symbols": [
         {
           "name": "init_db",
@@ -10962,63 +11090,63 @@
         },
         {
           "name": "_seed_tenant",
-          "line": 59
+          "line": 63
         },
         {
           "name": "_seed_membership",
-          "line": 81
+          "line": 85
         },
         {
           "name": "_migrate",
-          "line": 212
+          "line": 217
         },
         {
           "name": "_migrate_tenant_id",
-          "line": 232
+          "line": 237
         },
         {
           "name": "_migrate_unique_constraints",
-          "line": 252
+          "line": 257
         },
         {
           "name": "_relax_attachment_voucher",
-          "line": 290
+          "line": 295
         },
         {
           "name": "_seed_accounts",
-          "line": 304
+          "line": 309
         },
         {
           "name": "_seed_company",
-          "line": 322
+          "line": 327
         },
         {
           "name": "_seed_super_admin",
-          "line": 328
+          "line": 333
         },
         {
           "name": "_seed_roles",
-          "line": 352
+          "line": 357
         },
         {
           "name": "_seed_subaccounts",
-          "line": 384
+          "line": 389
         },
         {
           "name": "_backfill_approval_perms",
-          "line": 411
+          "line": 416
         },
         {
           "name": "_seed_workflow",
-          "line": 437
+          "line": 442
         },
         {
           "name": "_backfill_employee_positions",
-          "line": 444
+          "line": 449
         },
         {
           "name": "_backfill_entry_sub_account_id",
-          "line": 464
+          "line": 469
         }
       ],
       "usage_indices": [
@@ -12958,7 +13086,7 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "61e001e7402839b0263e69993286dbf34ba427cb27a668b9911d4b03346609da",
+      "sha256": "76835002f7e144887cc5451ee4c68ea13ebdad1ea1bfa1bf37d4c8a1c78143de",
       "symbols": [
         {
           "name": "bounded_body",
@@ -13014,43 +13142,43 @@
         },
         {
           "name": "QuoteIn",
-          "line": 161
-        },
-        {
-          "name": "OrderIn",
           "line": 164
         },
         {
+          "name": "OrderIn",
+          "line": 167
+        },
+        {
           "name": "price_quote",
-          "line": 173
+          "line": 176
         },
         {
           "name": "order_create",
-          "line": 177
+          "line": 180
         },
         {
           "name": "order_read",
-          "line": 185
+          "line": 188
         },
         {
           "name": "ArchiveIn",
-          "line": 195
+          "line": 198
         },
         {
           "name": "archive_order",
-          "line": 200
+          "line": 203
         },
         {
           "name": "order_checkout",
-          "line": 207
+          "line": 210
         },
         {
           "name": "order_refresh",
-          "line": 212
+          "line": 215
         },
         {
           "name": "notify",
-          "line": 217
+          "line": 220
         }
       ],
       "usage_indices": [
@@ -13874,6 +14002,25 @@
         4,
         76,
         87
+      ],
+      "status": "有整理映射，仍须核适用性"
+    },
+    {
+      "path": "backend/app/response_calendar.py",
+      "sha256": "ad18c085375e10a1849f493946969e6e10d5c8861b5de788e345dc985a011c94",
+      "symbols": [
+        {
+          "name": "is_workday",
+          "line": 23
+        },
+        {
+          "name": "response_target",
+          "line": 31
+        }
+      ],
+      "usage_indices": [
+        127,
+        128
       ],
       "status": "有整理映射，仍须核适用性"
     },
@@ -14898,7 +15045,7 @@
     },
     {
       "path": "backend/app/transaction_amend.py",
-      "sha256": "cb806f3410d22c8f5969b25a86c4f087aa79c68c135d2b3b974e15e7a5560e2b",
+      "sha256": "5057c0cedc9cb0789f852af24fafc0805949519b3e09d15c4c3088956600b4ca",
       "symbols": [
         {
           "name": "state",
@@ -14906,7 +15053,7 @@
         },
         {
           "name": "withdraw",
-          "line": 22
+          "line": 23
         }
       ],
       "usage_indices": [
@@ -15432,7 +15579,7 @@
     },
     {
       "path": "backend/app/transaction_router.py",
-      "sha256": "a5eb33a7aef598a639befd1570a0ead8baaea87f92275656a060de044ce45339",
+      "sha256": "58b0cfb2e91a03ccfd1fcee7b39e490784813785ec8e2046f733ee7686e99522",
       "symbols": [
         {
           "name": "ReviewRequestIn",
@@ -15491,148 +15638,156 @@
           "line": 125
         },
         {
+          "name": "CounterpartyChangeIn",
+          "line": 133
+        },
+        {
+          "name": "counterparty_correction",
+          "line": 139
+        },
+        {
           "name": "correction_draft",
-          "line": 134
+          "line": 151
         },
         {
           "name": "connections",
-          "line": 143
+          "line": 160
         },
         {
           "name": "save_connection",
-          "line": 147
+          "line": 164
         },
         {
           "name": "upload_material",
-          "line": 157
+          "line": 174
         },
         {
           "name": "RetireLegacyIn",
-          "line": 166
+          "line": 183
         },
         {
           "name": "retire_legacy",
-          "line": 172
+          "line": 189
         },
         {
           "name": "DayIn",
-          "line": 176
+          "line": 193
         },
         {
           "name": "test_connection",
-          "line": 181
-        },
-        {
-          "name": "synchronize",
-          "line": 186
-        },
-        {
-          "name": "run_out",
           "line": 198
         },
         {
+          "name": "synchronize",
+          "line": 203
+        },
+        {
+          "name": "run_out",
+          "line": 215
+        },
+        {
           "name": "scenarios",
-          "line": 201
+          "line": 218
         },
         {
           "name": "rule_library",
-          "line": 206
+          "line": 223
         },
         {
           "name": "feed",
-          "line": 211
+          "line": 228
         },
         {
           "name": "preview",
-          "line": 238
+          "line": 255
         },
         {
           "name": "GenerateIn",
-          "line": 246
+          "line": 263
         },
         {
           "name": "supplement_platform_evidence",
-          "line": 252
+          "line": 269
         },
         {
           "name": "generate",
-          "line": 267
+          "line": 284
         },
         {
           "name": "RegenerateIn",
-          "line": 271
+          "line": 288
         },
         {
           "name": "regenerate",
-          "line": 279
+          "line": 296
         },
         {
           "name": "TransactionReviewIn",
-          "line": 287
+          "line": 304
         },
         {
           "name": "review",
-          "line": 294
+          "line": 311
         },
         {
           "name": "download",
-          "line": 300
+          "line": 317
         },
         {
           "name": "import_statement",
-          "line": 308
+          "line": 325
         },
         {
           "name": "ConfirmIn",
-          "line": 320
+          "line": 337
         },
         {
           "name": "confirm_source",
-          "line": 326
+          "line": 343
         },
         {
           "name": "notify",
-          "line": 336
+          "line": 353
         },
         {
           "name": "documents_for_transaction",
-          "line": 366
+          "line": 383
         },
         {
           "name": "queue_transaction_documents",
-          "line": 379
-        },
-        {
-          "name": "transaction_document_download",
           "line": 396
         },
         {
+          "name": "transaction_document_download",
+          "line": 413
+        },
+        {
           "name": "RedInvoiceRequest",
-          "line": 405
+          "line": 422
         },
         {
           "name": "request_red",
-          "line": 410
+          "line": 427
         },
         {
           "name": "subscription_plan",
-          "line": 420
+          "line": 437
         },
         {
           "name": "subscription_generate",
-          "line": 428
+          "line": 445
         },
         {
           "name": "subscription_review",
-          "line": 438
+          "line": 455
         },
         {
           "name": "SubscriptionTaxIn",
-          "line": 447
+          "line": 464
         },
         {
           "name": "subscription_tax_confirm",
-          "line": 454
+          "line": 471
         }
       ],
       "usage_indices": [],
@@ -16130,7 +16285,7 @@
     },
     {
       "path": "backend/app/voucher_corrections.py",
-      "sha256": "851f6cc5c040e587cf5d72ab2e6bb50a4a4f83d8da1dfb8303a4f3d0a6704bcb",
+      "sha256": "dc877b2bfa3ae957915fa057d2d53b21b8049049e8f539dd5e2881d7e2545b4b",
       "symbols": [
         {
           "name": "origin_for",
@@ -16145,16 +16300,32 @@
           "line": 30
         },
         {
+          "name": "empty_adjustment_link",
+          "line": 57
+        },
+        {
+          "name": "discard_empty",
+          "line": 84
+        },
+        {
           "name": "stamp",
-          "line": 53
+          "line": 106
         },
         {
           "name": "capture",
-          "line": 72
+          "line": 125
         },
         {
           "name": "guard",
-          "line": 79
+          "line": 132
+        },
+        {
+          "name": "submit_counterparty",
+          "line": 153
+        },
+        {
+          "name": "apply_counterparty",
+          "line": 197
         }
       ],
       "usage_indices": [

@@ -32,6 +32,10 @@ def init_db() -> None:
     # 存在性检查经 SELECT 过滤仅针对默认租户,行为与单机版一致。
     set_current_tenant(DEFAULT_TENANT_ID)
     try:
+        from uuid import uuid4
+        for model in (models.User, models.Tenant):
+            for record in db.scalars(select(model).where(model.lifecycle_ref.is_(None)).with_for_update()):
+                record.lifecycle_ref = uuid4().hex
         _seed_tenant(db)                 # 默认租户须先于其它种子(存量数据归属租户1)
         _seed_accounts(db)
         _seed_company(db)
@@ -102,6 +106,7 @@ def _seed_membership(db) -> None:
 
 # 已存在的表在版本迭代中新增的列:{表名: [(列名, 建列 DDL 片段), ...]}
 _ADDED_COLUMNS = {
+    "workflow_instances": [("counterparty_change", "JSON")],
     'platform_audit':[('reason',"VARCHAR(500) NOT NULL DEFAULT ''"),('target_user_id','INTEGER'),('tenant_id','INTEGER')],
     'tenant_memberships':[('is_active','BOOLEAN NOT NULL DEFAULT TRUE'),('display_name','VARCHAR(60)'),('employee_id','INTEGER')],
     'payment_orders':[('tenant_hidden','BOOLEAN NOT NULL DEFAULT FALSE'),('replaces_order_no','VARCHAR(64)')],
@@ -168,7 +173,7 @@ _ADDED_COLUMNS = {
         ("tax_item", "VARCHAR(40) DEFAULT ''"),
         ("workflow_instance_id", "INTEGER"),
     ],
-    "tenants": [
+    "tenants": [('lifecycle_ref','VARCHAR(32)'),
         ('owner_email','VARCHAR(254)'),
         ('notification_email','VARCHAR(254)'),
         ('notification_email_verified_at','TIMESTAMP'),
@@ -178,7 +183,7 @@ _ADDED_COLUMNS = {
         ("expires_at", "VARCHAR(20) DEFAULT ''"),
         ("max_users", "INTEGER DEFAULT 0"),
     ],
-    "users": [('email','VARCHAR(254)'),('email_verified_at','TIMESTAMP'),('auth_version','INTEGER NOT NULL DEFAULT 0')],
+    "users": [('lifecycle_ref','VARCHAR(32)'),('email','VARCHAR(254)'),('email_verified_at','TIMESTAMP'),('auth_version','INTEGER NOT NULL DEFAULT 0')],
     "operation_logs": [
         ("detail", "TEXT DEFAULT ''"),
         ("operator", "VARCHAR(50) DEFAULT ''"),

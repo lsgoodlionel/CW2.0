@@ -14,6 +14,7 @@ import PlatformOverview from './PlatformOverview'
 import PlatformNotifications from './PlatformNotifications'
 import PlatformBackups from './PlatformBackups'
 import PlatformAgreements from './PlatformAgreements'
+import DataLifecycle from './DataLifecycle'
 import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
@@ -125,6 +126,7 @@ export default function PlatformAdmin() {
           {key:'overview',label:'运营总览',children:<PlatformOverview/>},
           {key:'business',label:'运营方信息',children:<PlatformBusiness/>},
           {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
+          {key:'data-lifecycle',label:'数据与隐私',children:<DataLifecycle platform/>},
           {key:'agreements',label:'平台协议',children:<PlatformAgreements/>},
           {key:'backups',label:'平台备份',children:<PlatformBackups active={activeTab==='backups'}/>},
           { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },

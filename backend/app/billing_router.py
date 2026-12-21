@@ -63,6 +63,8 @@ def business_save(payload:OperatorIn,db:Session=Depends(get_db),_=Depends(requir
 class RefundIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     reason:str=Field(min_length=5,max_length=300)
+    termination_date:str|None=None
+    quote_digest:str=Field(pattern=r'^[0-9a-f]{64}$')
     request_key:str=Field(min_length=8,max_length=64,pattern=r'^[A-Za-z0-9_-]+$')
 
 
@@ -79,21 +81,30 @@ def aftercare(db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
     company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==tenant.id))
     from .mail_service import recipients
     emails=recipients(db,tenant.id)
-    return dict(invoice_buyer=dict(name=company.name.strip() if company else '',tax_no=company.tax_number.strip().upper() if company else '',email=emails[0] if emails else ''),refunds=[service.refund_out(r) for r in db.scalars(select(PaymentRefund).where(PaymentRefund.tenant_id==tenant.id).order_by(PaymentRefund.created_at.desc()).limit(100))],
+    return dict(invoice_buyer=dict(name=company.name.strip() if company else '',tax_no=company.tax_number.strip().upper() if company else '',email=emails[0] if emails else ''),refunds=[service.refund_out(r,db) for r in db.scalars(select(PaymentRefund).where(PaymentRefund.tenant_id==tenant.id).order_by(PaymentRefund.created_at.desc()).limit(100))],
         invoices=[service.invoice_out(r) for r in db.scalars(select(SubscriptionInvoice).where(SubscriptionInvoice.tenant_id==tenant.id).order_by(SubscriptionInvoice.created_at.desc()).limit(100))],
         invoice_available=alipay_invoicing.ready(db),
-        refund_policy='支付宝已收款原单可申请全额原路退款，须平台审核；已申请发票须先完成撤销/红冲核验。不支持自行转账退款，不会仅凭申请撤销服务期。')
+        refund_policy='支付宝已收款原单按未使用服务期核算退款，须平台审核；已申请发票须先完成撤销/红冲核验。不支持自行转账退款，不会仅凭申请撤销服务期。')
+
+
+@router.get('/api/billing/orders/{number}/refund-quote')
+def refund_quote(number:str,termination_date:str|None=None,db:Session=Depends(get_db),tenant=Depends(tenant_admin)):
+    from .platform_agreements import digest
+    order=service.locked_order(db,number,tenant.id)
+    if order.state!='paid' or order.provider!='alipay':raise HTTPException(409,'仅已核实支付宝收款原单可核算')
+    value=service.refund_quote(db,order,termination_date)
+    return dict(calculation=value,quote_digest=digest(value))
 
 
 @router.post('/api/billing/orders/{number}/refund',status_code=201)
 def refund_request(number:str,payload:RefundIn,db:Session=Depends(get_db),tenant=Depends(tenant_admin),actor=Depends(current_user)):
     if len(payload.reason.strip())<5:raise HTTPException(422,'请填写至少5字退款原因')
-    return service.refund_out(service.request_refund(db,number,tenant,actor,payload.reason.strip(),payload.request_key))
+    return service.refund_out(service.request_refund(db,number,tenant,actor,payload.reason.strip(),payload.request_key,payload.termination_date,payload.quote_digest),db)
 
 
 @router.get('/api/platform/billing/aftercare')
 def platform_aftercare(db:Session=Depends(get_db),_=Depends(require_super_admin)):
-    return dict(refunds=[service.refund_out(r) for r in db.scalars(select(PaymentRefund).order_by(PaymentRefund.created_at.desc()).limit(200))],
+    return dict(refunds=[service.refund_out(r,db) for r in db.scalars(select(PaymentRefund).order_by(PaymentRefund.created_at.desc()).limit(200))],
         invoices=[service.invoice_out(r) for r in db.scalars(select(SubscriptionInvoice).order_by(SubscriptionInvoice.created_at.desc()).limit(200))])
 
 
@@ -109,9 +120,9 @@ def refund_decide(ident:str,payload:RefundDecision,db:Session=Depends(get_db),ac
         row.state='rejected';row.result=payload.reason.strip();row.operator_id=actor.id;row.updated_at=payments.now()
         service.audit(db,actor,'订阅退款申请驳回',service.locked_order(db,row.order_no),payload.reason)
         from .billing_notifications import both
-        both(db,'refund:'+row.id+':rejected','订阅退款申请已驳回',row.result,row.tenant_id);db.commit();return service.refund_out(row)
-    if payload.action=='approve' and not payload.confirm_full_refund:raise HTTPException(422,'请明确确认实际原路全额退款及服务期处理')
-    return service.refund_out(service.process_refund(db,ident,actor,execute=payload.action=='approve',reason=payload.reason))
+        both(db,'refund:'+row.id+':rejected','订阅退款申请已驳回',row.result,row.tenant_id);db.commit();return service.refund_out(row,db)
+    if payload.action=='approve' and not payload.confirm_full_refund:raise HTTPException(422,'请核对本次退款金额并确认原路退款及服务期处理')
+    return service.refund_out(service.process_refund(db,ident,actor,execute=payload.action=='approve',reason=payload.reason),db)
 
 
 class InvoiceSettingsIn(BaseModel):

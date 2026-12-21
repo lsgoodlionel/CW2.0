@@ -1,5 +1,5 @@
 """运营方资料及订阅售后台账；全局表，路由必须显式校验平台/订单租户。"""
-from datetime import datetime
+from datetime import datetime,timezone
 from sqlalchemy import String,Integer,Text,JSON,DateTime,ForeignKey,UniqueConstraint,func
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Base
@@ -78,3 +78,27 @@ class UserNotice(Base):
     read_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
     created_at:Mapped[datetime]=mapped_column(DateTime,server_default=func.now())
     __table_args__=(UniqueConstraint('user_id','event_key',name='uq_personal_business_notice'),)
+
+
+class RefundSettlement(Base):
+    """Immutable calculation saved before any gateway call; global, order-owner checked."""
+    __tablename__='refund_settlements'
+    refund_id:Mapped[str]=mapped_column(ForeignKey('payment_refunds.id'),primary_key=True)
+    calculation:Mapped[dict]=mapped_column(JSON)
+    outcome:Mapped[dict]=mapped_column(JSON,default=dict)
+
+
+class DataRequest(Base):
+    __tablename__='data_lifecycle_requests'
+    id:Mapped[str]=mapped_column(String(32),primary_key=True,default=ident)
+    tenant_id:Mapped[int|None]=mapped_column(Integer,nullable=True,index=True)
+    user_id:Mapped[int]=mapped_column(Integer)
+    scope:Mapped[str]=mapped_column(String(20))
+    state:Mapped[str]=mapped_column(String(30),default='requested')
+    message:Mapped[str]=mapped_column(String(500),default='待核实身份、范围及法定留存；尚未删除')
+    reason:Mapped[str]=mapped_column(String(500))
+    evidence:Mapped[dict]=mapped_column(JSON,default=dict)
+    created_at:Mapped[datetime]=mapped_column(DateTime,default=lambda:datetime.now(timezone.utc).replace(tzinfo=None))
+    reply_due_at:Mapped[datetime]=mapped_column(DateTime)
+    delete_due_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)
+    backup_due_at:Mapped[datetime|None]=mapped_column(DateTime,nullable=True)

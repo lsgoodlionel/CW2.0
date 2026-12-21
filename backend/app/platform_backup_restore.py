@@ -47,9 +47,19 @@ def restore(engine, source, private_pem, upload_root):
         manifest=archive.decrypt(source,private_pem,plain)
         if manifest['version']!=APP_VERSION:raise ValueError('请使用备份对应的同版本程序恢复，再执行升级迁移')
         tables=Base.metadata.tables
-        if set(tables)!=set(manifest['tables']):raise ValueError('备份与当前程序的数据表不完全相同，请核对版本及注册模型')
+        archived=manifest['tables']
+        legacy=(set(tables)-set(archived)=={'refund_settlements','data_lifecycle_requests'} and
+                all('lifecycle_ref' not in archived.get(name,{}).get('columns',[]) for name in ('users','tenants')))
+        if set(archived)-set(tables) or (not legacy and set(tables)!=set(archived)):raise ValueError('备份与当前程序的数据表不完全相同，请核对版本及注册模型')
         for name,table in tables.items():
-            if {c.name for c in table.columns}!=set(manifest['tables'][name]['columns']):raise ValueError('备份与当前程序数据列不同，未开始恢复')
+            if legacy and name not in archived:continue
+            expected=set(table.columns.keys())
+            if legacy and name in ('users','tenants'):expected.remove('lifecycle_ref')
+            stored=set(archived[name]['columns'])
+            # Earlier archives have no counterparty approval payload.
+            if name=='workflow_instances' and 'counterparty_change' not in stored:
+                expected.remove('counterparty_change')
+            if expected!=stored:raise ValueError('备份与当前程序数据列不同，未开始恢复')
         sequence=order_tables(tables)
         Base.metadata.create_all(engine)
         try:
@@ -57,8 +67,9 @@ def restore(engine, source, private_pem, upload_root):
                 if any(conn.scalar(select(func.count()).select_from(table)) for table in tables.values()):raise ValueError('目标数据库必须为空，禁止覆盖现有平台或租户')
                 deferred=[]
                 for table in sequence:
-                    for raw in manifest['tables'][table.name]['rows']:
-                        values={column.name:value_for(column,raw[column.name]) for column in table.columns}
+                    if legacy and table.name not in archived:continue
+                    for raw in archived[table.name]['rows']:
+                        values={column.name:value_for(column,raw[column.name]) for column in table.columns if column.name in archived[table.name]['columns']}
                         for key in ('stored_path',):
                             if values.get(key):
                                 try:relative=Path(values[key]).relative_to(manifest['upload_root'])
