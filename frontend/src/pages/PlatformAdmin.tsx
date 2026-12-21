@@ -93,7 +93,7 @@ interface TenantEditFormValues {
 export default function PlatformAdmin() {
   // 「管理成员」跳转:由租户页签写入,成员页签据此预选租户
   const [query,setQuery]=useSearchParams()
-  const activeTab=['overview','business','tenants','members','super-admins','plans','payments','orders','notifications','backups','agreements'].includes(query.get('tab') || '') ? query.get('tab')! : 'overview'
+  const requestedTab = query.get('tab')
   const setActiveTab=useCallback((key:string)=>setQuery(previous=>{const next=new URLSearchParams(previous);next.set('tab',key);return next}),[setQuery])
   const [billingRevision,setBillingRevision]=useState(0)
   const [tenants, setTenants] = useState<PlatformTenant[]>([])
@@ -110,6 +110,22 @@ export default function PlatformAdmin() {
     setActiveTab('members')
   }, [setActiveTab])
 
+  const tabs = [
+    {key:'overview',label:'运营总览',children:<PlatformOverview/>},
+    {key:'business',label:'运营方信息',children:<PlatformBusiness/>},
+    {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
+    {key:'data-lifecycle',label:'数据与隐私',children:<DataLifecycle platform/>},
+    {key:'agreements',label:'平台协议',children:<PlatformAgreements/>},
+    {key:'backups',label:'平台备份',children:<PlatformBackups active={requestedTab === 'backups'}/>},
+    { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },
+    { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
+    { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
+    { key: 'plans', label: '套餐设置', children: <PlanTab plans={plans} reload={load} /> },
+    { key: 'payments', label: '支付管理', children: <PlatformPayments /> },
+    { key: 'orders', label: '订单管理', children: <Space direction="vertical" style={{width:'100%'}}><PlatformOrders revision={billingRevision}/><BillingAftercare platform onChanged={async()=>{setBillingRevision(v=>v+1)}}/></Space> },
+  ]
+  const activeTab = tabs.find(tab => tab.key === requestedTab)?.key ?? 'overview'
+
   return (
     <Card>
       <Alert type="info" showIcon message="平台超级管理员只管理运营平台，不拥有企业账务权限" description="运营方维护租户开通、账号状态、套餐、平台收款与通知；企业管理员独立维护本企业资料、交易授权与账务。运营企业自身记账也须使用独立企业账号。" style={{ marginBottom: 12 }} />
@@ -122,20 +138,7 @@ export default function PlatformAdmin() {
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
-        items={[
-          {key:'overview',label:'运营总览',children:<PlatformOverview/>},
-          {key:'business',label:'运营方信息',children:<PlatformBusiness/>},
-          {key:'notifications',label:'邮件与注册',children:<PlatformNotifications/>},
-          {key:'data-lifecycle',label:'数据与隐私',children:<DataLifecycle platform/>},
-          {key:'agreements',label:'平台协议',children:<PlatformAgreements/>},
-          {key:'backups',label:'平台备份',children:<PlatformBackups active={activeTab==='backups'}/>},
-          { key: 'tenants', label: '租户管理', children: <TenantTab tenants={tenants} plans={plans} reload={load} onManageMembers={manageMembers} /> },
-          { key: 'members', label: '成员管理', children: <MemberTab tenants={tenants} focusTenantId={focusTenantId} reload={load} /> },
-          { key: 'super-admins', label: '全局用户与超级管理员', children: <SuperAdminTab /> },
-          { key: 'plans', label: '套餐设置', children: <PlanTab plans={plans} reload={load} /> },
-          { key: 'payments', label: '支付管理', children: <PlatformPayments /> },
-          { key: 'orders', label: '订单管理', children: <Space direction="vertical" style={{width:'100%'}}><PlatformOrders revision={billingRevision}/><BillingAftercare platform onChanged={async()=>{setBillingRevision(v=>v+1)}}/></Space> },
-        ]}
+        items={tabs}
       />
     </Card>
   )
