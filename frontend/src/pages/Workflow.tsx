@@ -144,7 +144,7 @@ function Design({ defs, employees, reload }: { defs: WorkflowDef[]; employees: E
             </Form.Item>
             <Form.Item name="biz_type" label="业务类型" rules={[{ required: true }]}>
               <Select style={{ width: 140 }}
-                options={Object.entries(BIZ_TYPE_LABEL).filter(([value])=>!['transaction_review','voucher_counterparty'].includes(value)).map(([value, label]) => ({ value, label }))} />
+                options={Object.entries(BIZ_TYPE_LABEL).filter(([value])=>!['transaction_review','voucher_counterparty','voucher_revision'].includes(value)).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
           </Space>
           <Form.Item name="note" label="说明"><Input /></Form.Item>

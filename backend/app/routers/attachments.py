@@ -38,6 +38,15 @@ def _guard_att(att: models.Attachment, user, action: str) -> None:
         raise HTTPException(status_code=403, detail="无权访问该附件")
 
 
+def _retain_posted_transaction_file(db, voucher):
+    if voucher is None or voucher.status != 'posted':
+        return
+    from ..voucher_revision import internal, source
+    rows, monthly = source(db, voucher)
+    if rows or monthly or internal(db, voucher.id):
+        raise HTTPException(409, '已入账交易原件须保留；请在原凭证更正中补充资料或调整显示')
+
+
 async def read_upload(file: UploadFile, kind: str) -> bytes:
     """校验类型/大小并返回文件字节。"""
     if kind not in ALLOWED_KINDS:
@@ -63,6 +72,7 @@ async def upload_attachment(
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    _retain_posted_transaction_file(db, voucher)
     content = await read_upload(file, kind)
     stored = attach_svc.store_bytes(str(voucher_id), file.filename or "", content)
     attachment = attach_svc.make_attachment(
@@ -151,6 +161,7 @@ def update_attachment_kind(
     if attachment is None:
         raise HTTPException(status_code=404, detail="附件不存在")
     _guard_att(attachment, user, "edit")
+    _retain_posted_transaction_file(db, attachment.voucher)
     if kind not in ALLOWED_KINDS:
         raise HTTPException(status_code=400, detail=f"kind 必须是 {ALLOWED_KINDS} 之一")
     attachment.kind = kind
@@ -166,6 +177,7 @@ def delete_attachment(attachment_id: int, db: Session = Depends(get_db),
     if attachment is None:
         raise HTTPException(status_code=404, detail="附件不存在")
     _guard_att(attachment, user, "delete")
+    _retain_posted_transaction_file(db, attachment.voucher)
     path = Path(attachment.stored_path)
     # 官方整日账单可由同企业多份凭证引用；仅删除最后一个文件引用，避免破坏其他凭证。
     shared=db.scalar(select(models.Attachment.id).where(models.Attachment.stored_path==str(path),models.Attachment.id!=attachment.id).execution_options(skip_tenant=True).limit(1))

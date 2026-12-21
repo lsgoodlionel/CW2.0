@@ -21,7 +21,7 @@ const FIELD_LABEL: Record<string, string> = {
   customer_id: '往来单位', contract_id: '关联合同',
   comment: '审批意见', entries: '凭证分录', items: '费用明细',
   applicant_employee_id: '申请人', org_unit_id: '部门',
-  required_attachment_kinds: '所需附件', customer_name: '往来单位名称',
+  required_attachment_kinds: '所需附件', attachments: '当前附件', customer_name: '往来单位名称',
   apply_type: '申请类型', estimated_amount: '预计金额', total_amount: '合计金额',
   account_code: '科目编码', account_name: '科目名称', tax_basis: '计税依据',
   period_start: '所属期起', period_end: '所属期止', filed_date: '申报日期',
@@ -155,7 +155,10 @@ export default function Logs() {
       render: (v: string) => v.slice(0, 19).replace('T', ' ') },
     { title: '类型', dataIndex: 'action_type', width: 90,
       render: (v: string, r: LogItem) => <Tag color={TYPE_COLOR[v] || 'default'}>{r.action_type_label}</Tag> },
-    { title: '操作', dataIndex: 'action', width: 170 },
+    { title: '操作', dataIndex: 'action', width: 170, render: (label: string, row: LogItem) => {
+      const match = /^\/api\/workflow\/instances\/(\d+)$/.exec(row.path)
+      return label === '审核通过交易凭证更正' && match ? <a href={`/approvals?instance_id=${match[1]}`}>{label}</a> : label
+    } },
     { title: '操作人', dataIndex: 'operator', width: 90, render: (v: string) => v || '-' },
     { title: '摘要', dataIndex: 'summary', ellipsis: true, render: displaySummary },
     { title: '状态', dataIndex: 'status_code', width: 70,

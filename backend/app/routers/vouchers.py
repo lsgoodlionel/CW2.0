@@ -4,12 +4,12 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select, func, or_
+from sqlalchemy import String, case, cast, select, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
 from ..intake_guard import ensure_postable
-from .. import models, schemas, subaccounts_svc, auth_svc, workflow_svc
+from .. import models, schemas, subaccounts_svc, auth_svc, workflow_svc, voucher_revision
 from ..auth_mw import current_user
 from ..tenant import tenant_get
 from ..transaction_models import ExternalTransaction
@@ -113,7 +113,7 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
     required = effective_required_kinds(voucher.required_attachment_kinds, bank_transaction)
     kind_counts, source_counts, kind_sources = attachment_context(db, [voucher.id]).get(
         voucher.id, ({}, {}, {"self": {}, "linked_voucher": {}, "linked_contract": {}}))
-    return schemas.VoucherDetail(
+    detail = schemas.VoucherDetail(
         transaction_review_href=f'/approvals?review_voucher_id={voucher.id}' if sources(db,voucher) else None,
         id=voucher.id,
         voucher_no=voucher.voucher_no,
@@ -138,6 +138,28 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         attachment_kind_source_counts=kind_sources,
         links=_linked_vouchers(db, voucher.id),
     )
+
+    revision = voucher_revision.latest(db, voucher.id)
+    if revision is None:
+        return detail
+    packet = revision.counterparty_change
+    target = schemas.VoucherCreate.model_validate(packet['after'])
+    visible_ids = set(packet.get('visible_attachment_ids', [a.id for a in detail.attachments]))
+    visible_files = [a for a in detail.attachments if a.id in visible_ids]
+    account_ids = {e.account_id for e in target.entries}
+    accounts = {a.id:a for a in db.scalars(select(models.Account).where(models.Account.id.in_(account_ids)))}
+    party = tenant_get(db, models.Customer, target.customer_id) if target.customer_id is not None else None
+    entries = [schemas.EntryOut(id=-i, line_no=i, **entry.model_dump(),
+        account_code=accounts[entry.account_id].code if entry.account_id in accounts else '',
+        account_name=accounts[entry.account_id].name if entry.account_id in accounts else '')
+        for i, entry in enumerate(target.entries, 1)]
+    required = effective_required_kinds(dump_required_attachment_kinds(target.required_attachment_kinds), bank_transaction)
+    return detail.model_copy(update=dict(voucher_date=target.voucher_date, note=target.note,
+        customer_id=target.customer_id, customer=schemas.CustomerBrief.model_validate(party) if party else None,
+        total_debit=sum(e.debit for e in target.entries), total_credit=sum(e.credit for e in target.entries),
+        required_attachment_kinds=required, entries=entries, attachments=visible_files,
+        missing_attachment_kinds=missing_attachment_kinds(required, kind_counts, kind_sources["self"], bank_transaction),
+        links=[link for link in detail.links if link.relation_type not in voucher_revision.ACCOUNTING_LINKS]))
 
 
 def _validate_customer(db: Session, customer_id: int | None) -> None:
@@ -169,19 +191,30 @@ def list_vouchers(
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    stmt = select(models.Voucher)
+    history = voucher_revision.originals_query(models.Voucher.id).with_only_columns(
+        models.WorkflowInstance.counterparty_change,
+    ).order_by(models.WorkflowInstance.id.desc()).correlate(models.Voucher).limit(1).scalar_subquery()
+    effective_date = func.coalesce(history['after']['voucher_date'].as_string(), cast(models.Voucher.voucher_date, String))
+    effective_note = func.coalesce(history['after']['note'].as_string(), models.Voucher.note)
+    effective_customer = case((history.is_not(None), history['after']['customer_id'].as_integer()),
+                              else_=models.Voucher.customer_id)
+    book_id = func.coalesce(history['book_voucher_id'].as_integer(), models.Voucher.id)
+    internal = select(models.VoucherLink.id).where(
+        models.VoucherLink.source_id == models.Voucher.id,
+        models.VoucherLink.relation_type.in_(voucher_revision.ACCOUNTING_LINKS)).exists()
+    stmt = select(models.Voucher, history.label('revision')).where(~internal)
     if start:
-        stmt = stmt.where(models.Voucher.voucher_date >= start)
+        stmt = stmt.where(effective_date >= start.isoformat())
     if end:
-        stmt = stmt.where(models.Voucher.voucher_date <= end)
+        stmt = stmt.where(effective_date <= end.isoformat())
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(
             models.Voucher.voucher_no.ilike(like),
-            models.Voucher.note.ilike(like),
+            effective_note.ilike(like),
         ))
     if customer_id:
-        stmt = stmt.where(models.Voucher.customer_id == customer_id)
+        stmt = stmt.where(effective_customer == customer_id)
     if status:
         if status not in ("draft", "posted"):
             raise HTTPException(status_code=400, detail="未知凭证状态")
@@ -201,7 +234,7 @@ def list_vouchers(
     if account_id or flow:
         # 该凭证的分录中存在满足条件的科目(费用类型=具体科目;收支类型=损益类科目方向)
         sub = (select(models.VoucherEntry.id)
-               .where(models.VoucherEntry.voucher_id == models.Voucher.id))
+               .where(models.VoucherEntry.voucher_id == book_id).correlate(models.Voucher))
         if account_id:
             sub = sub.where(models.VoucherEntry.account_id == account_id)
         if flow in ("income", "expense"):
@@ -212,21 +245,21 @@ def list_vouchers(
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     stmt = (
-        stmt.order_by(models.Voucher.voucher_date.desc(), models.Voucher.id.desc())
+        stmt.order_by(effective_date.desc(), models.Voucher.id.desc())
         .offset((page - 1) * page_size).limit(page_size)
         .options(selectinload(models.Voucher.entries),
                  selectinload(models.Voucher.attachments),
                  selectinload(models.Voucher.customer))
     )
-    vouchers = db.scalars(stmt).all()
-    ids = [v.id for v in vouchers]
+    vouchers = db.execute(stmt).all()
+    ids = [v.id for v, _ in vouchers]
     transaction_ids=set(db.scalars(select(ExternalTransaction.voucher_id).where(ExternalTransaction.voucher_id.in_(ids))))
     link_counts = _link_counts(db, ids)
     contract_link_counts = _contract_link_counts(db, ids)
     attachment_context_by_id = attachment_context(db, ids)
     bank_ids = bank_transaction_ids(db, ids)
     items = []
-    for v in vouchers:
+    for v, revision in vouchers:
         item = schemas.VoucherListItem.model_validate(v)
         item.transaction_review_href=f'/approvals?review_voucher_id={v.id}' if v.id in transaction_ids else None
         item.entry_count = len(v.entries)
@@ -241,6 +274,21 @@ def list_vouchers(
         item.customer_name = (v.customer.short_name or v.customer.name) if v.customer else ""
         item.link_count = link_counts.get(v.id, 0)
         item.contract_link_count = contract_link_counts.get(v.id, 0)
+        if revision:
+            target = schemas.VoucherCreate.model_validate(revision['after'])
+            customer = tenant_get(db, models.Customer, target.customer_id) if target.customer_id is not None else None
+            item.voucher_date = target.voucher_date
+            item.note = target.note
+            item.customer_id = target.customer_id
+            item.customer_name = (customer.short_name or customer.name) if customer else ''
+            item.total_debit = sum(e.debit for e in target.entries)
+            item.total_credit = sum(e.credit for e in target.entries)
+            item.entry_count = len(target.entries)
+            visible_ids = set(revision.get('visible_attachment_ids', [a.id for a in v.attachments]))
+            item.attachment_count = sum(a.id in visible_ids for a in v.attachments)
+            item.required_attachment_kinds = effective_required_kinds(dump_required_attachment_kinds(target.required_attachment_kinds), item.bank_transaction)
+            item.missing_attachment_kinds = missing_attachment_kinds(item.required_attachment_kinds,
+                item.attachment_kind_counts, item.attachment_kind_source_counts["self"], item.bank_transaction)
         items.append(item)
     return schemas.VoucherPage(items=items, total=total, page=page, page_size=page_size)
 
@@ -252,7 +300,8 @@ def _link_counts(db: Session, ids: list[int]) -> dict[int, int]:
     rows = db.execute(
         select(models.VoucherLink.source_id, models.VoucherLink.target_id)
         .where(or_(models.VoucherLink.source_id.in_(ids),
-                   models.VoucherLink.target_id.in_(ids)))
+                   models.VoucherLink.target_id.in_(ids)),
+               models.VoucherLink.relation_type.not_in(voucher_revision.ACCOUNTING_LINKS))
     ).all()
     idset = set(ids)
     for src, tgt in rows:
@@ -349,6 +398,8 @@ def update_voucher(
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    if voucher_revision.internal(db, voucher_id):
+        raise HTTPException(409, '更正产生的记账记录保留，请从原凭证发起新的更正')
     from ..voucher_corrections import origin_for
     if voucher.status=='posted' and db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.target_id==voucher.id,models.VoucherLink.relation_type=='correction')):raise HTTPException(409,'原凭证已有关联更正，不能改写历史；请使用关联调整草稿')
     if origin_for(db,voucher):
@@ -358,7 +409,8 @@ def update_voucher(
     protect_source_update(db,voucher,payload)
     from ..transaction_review import sources
     transaction_rows=sources(db,voucher)
-    if transaction_rows and voucher.status=='posted':raise HTTPException(409,'交易凭证已入账，审批已结束，不能直接修改原记录；请通过红字冲销或更正凭证处理')
+    has_monthly = voucher_revision.source(db, voucher)[1] if voucher.status == 'posted' and not transaction_rows else None
+    if (transaction_rows or has_monthly) and voucher.status=='posted':raise HTTPException(409,'交易凭证已入账，审批已结束，不能直接修改原记录；请通过红字冲销或更正凭证处理')
     if voucher.workflow_instance_id:
         inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
         if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'未入账凭证已关联业务审批，请先点击编辑页的“撤回修改”，保存后重新核对并提交')
@@ -525,6 +577,9 @@ def reverse_voucher(
     )
     if origin is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    rows, monthly = voucher_revision.source(db, origin)
+    if rows or monthly or voucher_revision.internal(db, origin.id):
+        raise HTTPException(409, '交易接口凭证须从原凭证提交更正审批，不能直接生成已入账红字凭证')
 
     if db.scalar(select(models.VoucherLink.id).where(
             models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")),

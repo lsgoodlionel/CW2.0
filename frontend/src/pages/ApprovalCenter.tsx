@@ -22,6 +22,64 @@ type BizDoc =
   | { kind: 'expense_apply'; data: ExpenseApplication }
   | null
 
+
+type RevisionSide = {
+  voucher_date: string
+  note: string
+  required_attachment_kinds: string[]
+  entries: { account_id: number; sub_account: string; summary: string; debit: string; credit: string }[]
+}
+type RevisionEvidence = {
+  before: RevisionSide
+  after: RevisionSide
+  reason: string
+  fingerprint: string
+  account_labels: Record<string, string>
+  party_labels: string[]
+  accounting: boolean
+  accounting_voucher_numbers?: string[]
+  previous_attachment_ids?: number[]
+  visible_attachment_ids?: number[]
+  attachment_labels?: Record<string, string>
+  staged_files?: { id: string; filename: string }[]
+}
+
+function VoucherRevisionEvidence({ value, voucherId, pending }: { value: RevisionEvidence; voucherId: number | null; pending: boolean }) {
+  return <Space direction="vertical" size={8} style={{ width: '100%' }}>
+    <Alert type={value.accounting ? 'warning' : 'info'} message="交易凭证更正对照"
+      description={value.accounting ? '审批通过后按所确认的归期留下冲销及更正记账记录。' : '审批通过后更新原凭证显示版本，保持原记账记录。'} />
+    <div>更正原因：{value.reason}</div>
+    {([['原申请前', value.before], ['拟更正后', value.after]] as const).map(([label, side], offset) =>
+      <Card size="small" key={label} title={label}>
+        <div>{side.voucher_date} · {value.party_labels[offset]}</div>
+        <div>摘要：{side.note || '无'}</div>
+        <div>附件要求：{side.required_attachment_kinds.map(kind => ATTACH_KIND_LABEL[kind] || kind).join('、') || '无'}</div>
+        <Space wrap>{(offset === 0 ? value.previous_attachment_ids : value.visible_attachment_ids)?.map(id =>
+          <a key={id} href={fileUrl(id, 'download')}>{value.attachment_labels?.[String(id)] || '账务附件'}</a>)}
+          {offset === 1 && pending && value.staged_files?.map(file =>
+            <Button key={file.id} type="link" onClick={async () => {
+              const { data } = await http.get(`/vouchers/${voucherId}/revision-attachments/${file.id}`, { responseType: 'blob' })
+              const url = URL.createObjectURL(data)
+              const link = document.createElement('a')
+              link.href = url
+              link.download = file.filename
+              link.click()
+              setTimeout(() => URL.revokeObjectURL(url), 1000)
+            }}>{file.filename}（补充）</Button>)}
+        </Space>
+        <Table size="small" pagination={false} rowKey={(_, i) => String(i)} dataSource={side.entries}
+          columns={[
+            { title: '科目', render: (_, entry) => value.account_labels[String(entry.account_id)] || entry.account_id },
+            { title: '明细科目', dataIndex: 'sub_account' },
+            { title: '摘要', dataIndex: 'summary' },
+            { title: '借方', dataIndex: 'debit' },
+            { title: '贷方', dataIndex: 'credit' },
+          ]} />
+      </Card>)}
+    {value.accounting_voucher_numbers?.length ? <div>账务记录：{value.accounting_voucher_numbers.join('、')}</div> : null}
+  </Space>
+}
+
 export default function ApprovalCenter() {
   const [reviewQuery,setReviewQuery]=useSearchParams()
   const reviewId=Number(reviewQuery.get('review_voucher_id'))
@@ -52,6 +110,13 @@ export default function ApprovalCenter() {
     http.get<WorkflowDef[]>('/workflow/definitions').then((r) => setDefs(r.data))
     http.get<Employee[]>('/personnel/employees').then((r) => setEmployees(r.data))
   }, [])
+
+  const auditInstanceId = Number(reviewQuery.get('instance_id'))
+  useEffect(() => {
+    if (Number.isSafeInteger(auditInstanceId) && auditInstanceId > 0) {
+      http.get<WorkflowInstance>(`/workflow/instances/${auditInstanceId}`).then(({ data }) => setDetail(data))
+    }
+  }, [auditInstanceId])
 
   const loadTodos = useCallback(() => {
     if (!actorId) { setTodos([]); return }
@@ -106,28 +171,32 @@ export default function ApprovalCenter() {
 
   const act = (inst: WorkflowInstance, approve: boolean) => {
     if(inst.biz_type==='transaction_review'&&inst.biz_id){setDetail(null);openReview(inst.biz_id);return}
-    if(['voucher','voucher_counterparty'].includes(inst.biz_type)&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
+    if(['voucher','voucher_counterparty','voucher_revision'].includes(inst.biz_type)&&pendingTask(inst)?.approver_employee_id!==me?.employee_id){message.warning('凭证入账审批须由当前登录账号实际绑定的指定人员处理，不能通过选择页面姓名代签');return}
     const task = pendingTask(inst)
     if (!task) { message.warning('该单当前步骤不由你审批'); return }
+    const revision = inst.biz_type === 'voucher_revision' ? inst.counterparty_change as unknown as RevisionEvidence : null
+    const correction = Boolean(inst.correction_origin_id || revision)
+    const fingerprint = revision?.fingerprint || inst.correction_fingerprint
     let comment = '',confirmedCorrection=false
     Modal.confirm({
       title: approve ? '审批通过' : '审批驳回',
       content: <Space direction="vertical" style={{width:'100%'}}>
-        {inst.counterparty_change && <Alert type="info" message="原凭证往来单位更正"
+        {revision && <><VoucherRevisionEvidence value={revision} voucherId={inst.biz_id} pending={inst.status === 'pending'}/>{approve && <Checkbox onChange={e=>confirmedCorrection=e.target.checked}>已核对更正前后、原始资料及归期，并确认更正结果</Checkbox>}</>}
+        {inst.counterparty_change && !revision && <Alert type="info" message="原凭证往来单位更正"
           description={<><div>{String(inst.counterparty_change.old_name)} → {String(inst.counterparty_change.new_name)}</div>
           <div>{String(inst.counterparty_change.reason)}</div><a href={'/vouchers/' + inst.biz_id}>查看原凭证</a></>} />}
         {inst.correction_origin_id && <><Alert type="warning" message="关联更正审核" description={inst.correction_review_issue||'请核原单、原始附件、本次差额和所属期间；原审批不自动同意本次调整。'}/>
           <a href={`/vouchers/${inst.biz_id}`} target="_blank" rel="noreferrer">查看本次调整分录及附件</a>
           <a href={`/vouchers/${inst.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>
           {approve&&<Checkbox onChange={e=>confirmedCorrection=e.target.checked}>已核原单、差额及归期，明确同意本次更正入账</Checkbox>}</>}
-        <Input.TextArea placeholder={inst.correction_origin_id?'更正审核依据（至少8字）':'审批意见(可选)'} onChange={(e) => { comment = e.target.value }} />
+        <Input.TextArea placeholder={correction?'更正审核依据（至少8字）':'审批意见(可选)'} onChange={(e) => { comment = e.target.value }} />
       </Space>,
       okText: approve ? '通过' : '驳回', okButtonProps: { danger: !approve },
       onOk: async () => {
-        if(approve&&inst.correction_origin_id&&(!confirmedCorrection||comment.trim().length<8||!inst.correction_fingerprint)){
+        if(approve&&correction&&(!confirmedCorrection||comment.trim().length<8||!fingerprint)){
           message.warning(inst.correction_review_issue||'请核对原单及本次调整，明确勾选并填写至少8字审核依据');throw new Error('更正审核未确认')
         }
-        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment,confirmed_correction:confirmedCorrection,correction_fingerprint:inst.correction_fingerprint||'' })
+        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment,confirmed_correction:confirmedCorrection,correction_fingerprint:fingerprint||'' })
         message.success('已处理'); loadTodos(); loadAll(); setDetail(null)
       },
     })
@@ -199,7 +268,8 @@ export default function ApprovalCenter() {
 
             {bizDoc && <BizContent doc={bizDoc} />}
 
-            {detail.counterparty_change && <Alert type="info" message="往来单位更正记录"
+            {detail.counterparty_change && detail.biz_type === 'voucher_revision' && <VoucherRevisionEvidence value={detail.counterparty_change as unknown as RevisionEvidence} voucherId={detail.biz_id} pending={detail.status === 'pending'}/>}
+            {detail.counterparty_change && detail.biz_type !== 'voucher_revision' && <Alert type="info" message="往来单位更正记录"
               description={<><div>{String(detail.counterparty_change.old_name)} → {String(detail.counterparty_change.new_name)}</div>
               <div>{String(detail.counterparty_change.reason)}</div><a href={'/vouchers/' + detail.biz_id}>查看原凭证</a></>} />}
             {detail.biz_type==='voucher'&&detail.biz_id&&<Alert type="info" style={{marginBottom:12}} message={detail.correction_origin_id?'关联更正：本次重新审核':'凭证入账审核'} description={<Space><a href={`/vouchers/${detail.biz_id}`} target="_blank" rel="noreferrer">查看本次凭证分录及附件</a>{detail.correction_origin_id&&<a href={`/vouchers/${detail.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>}</Space>}/>}

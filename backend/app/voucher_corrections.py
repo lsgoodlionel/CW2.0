@@ -23,8 +23,9 @@ def origin_for(db, voucher):
 
 
 def has_adjustment(db,voucher_id):
+    from .voucher_revision import REPLACEMENT
     return bool(db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.target_id==voucher_id,
-        models.VoucherLink.relation_type==RELATION).limit(1)))
+        models.VoucherLink.relation_type.in_((RELATION, REPLACEMENT))).limit(1)))
 
 
 def create(db, origin, user, reason, confirmed):
@@ -36,6 +37,12 @@ def create(db, origin, user, reason, confirmed):
     db.scalar(select(models.Tenant).where(models.Tenant.id == origin.tenant_id).with_for_update())
     origin = db.scalar(select(models.Voucher).where(models.Voucher.id == origin.id).with_for_update().execution_options(populate_existing=True))
     if origin.status != 'posted': raise HTTPException(409, '未入账凭证请先撤回并更正，不创建已入账调整')
+    from .voucher_revision import KIND as REVISION_KIND
+    if db.scalar(select(models.WorkflowInstance.id).where(
+        models.WorkflowInstance.biz_id == origin.id, models.WorkflowInstance.biz_type == REVISION_KIND,
+        models.WorkflowInstance.status == 'pending',
+    ).limit(1)) is not None:
+        raise HTTPException(409, '原凭证已有统一更正申请，请在审批中心处理')
     old = db.scalar(select(models.Voucher).join(models.VoucherLink, models.VoucherLink.source_id == models.Voucher.id).where(
         models.VoucherLink.target_id == origin.id, models.VoucherLink.relation_type == RELATION, models.Voucher.status == 'draft'))
     if old: return old
@@ -169,8 +176,11 @@ def submit_counterparty(db, voucher, user, customer_id, reason):
         raise HTTPException(422, '请选择本企业有效的往来单位')
     if original.customer_id == customer.id or len(reason.strip()) < 8:
         raise HTTPException(422, '请选择不同往来单位并填写至少8字原因')
+    from .voucher_revision import KIND as REVISION_KIND, latest
+    if latest(db, original.id):
+        raise HTTPException(409, '请使用原凭证的统一更正入口')
     pending = db.scalar(select(models.WorkflowInstance.id).where(
-        models.WorkflowInstance.biz_type == COUNTERPARTY_CHANGE,
+        models.WorkflowInstance.biz_type.in_((COUNTERPARTY_CHANGE, REVISION_KIND)),
         models.WorkflowInstance.biz_id == original.id,
         models.WorkflowInstance.status == 'pending',
     ).limit(1))

@@ -125,6 +125,7 @@ export const BIZ_TYPE_LABEL: Record<string, string> = {
   transaction_review: '交易来源核对',
   voucher: '凭证入账财务审核',
   voucher_counterparty: '凭证往来单位更正',
+  voucher_revision: '交易凭证更正',
   voucher_large: '大额凭证分级授权',
   contract: '合同审批',
   tax: '税务申报审核',

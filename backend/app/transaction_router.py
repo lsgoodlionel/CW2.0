@@ -4,6 +4,7 @@ import json
 import re
 from datetime import date
 from urllib.parse import parse_qsl
+from . import schemas
 from fastapi import APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import Response, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -145,6 +146,79 @@ def counterparty_correction(voucher_id: int, payload: CounterpartyChangeIn,
     instance = submit_counterparty(db, voucher, user, payload.customer_id, payload.reason)
     db.commit()
     return {'instance_id': instance.id}
+
+
+
+class VoucherRevisionIn(BaseModel):
+    target: schemas.VoucherCreate
+    attachment_ids: list[int] | None = None
+    staged_file_ids: list[str] = Field(default_factory=list, max_length=20)
+    reason: str = Field(min_length=8, max_length=300)
+
+
+
+@router.post('/api/vouchers/{voucher_id}/revision-attachments', status_code=201)
+async def upload_revision_attachment(voucher_id: int, kind: str = Form(...), file: UploadFile = File(...),
+                                     db: Session = Depends(get_db), user=Depends(finance)):
+    from .routers.attachments import read_upload
+    from .voucher_revision import stage
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if not voucher:
+        raise HTTPException(404, '凭证不存在')
+    content = await read_upload(file, kind)
+    document = stage(db, voucher, user, kind=kind, filename=file.filename or '更正资料',
+                     mime=file.content_type or 'application/octet-stream', content=content)
+    db.commit()
+    return {'id':document.id, 'filename':document.filename}
+
+
+
+@router.delete('/api/vouchers/{voucher_id}/revision-attachments/{file_id}', status_code=204)
+def discard_revision_attachment(voucher_id: int, file_id: str, db: Session = Depends(get_db), user=Depends(finance)):
+    from .voucher_revision import discard_staged
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if not voucher:
+        raise HTTPException(404, '凭证不存在')
+    discard_staged(db, voucher, user, file_id)
+    db.commit()
+
+
+@router.get('/api/vouchers/{voucher_id}/revision-attachments/{file_id}')
+def revision_attachment(voucher_id: int, file_id: str, db: Session = Depends(get_db), user=Depends(finance)):
+    from urllib.parse import quote
+    from .voucher_revision import KIND, staged_file
+    from .transaction_review import employee_for
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if not voucher:
+        raise HTTPException(404, '凭证不存在')
+    row = staged_file(db, voucher, file_id)
+    employee = employee_for(db, user)
+    if row.verification.get('actor_id') != user.id:
+        if not employee or not auth_svc.user_has(user, 'approval', 'approve'):
+            raise HTTPException(403, '需要此凭证的更正审核权限')
+        instances = db.scalars(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_id == voucher_id,
+            models.WorkflowInstance.biz_type == KIND, models.WorkflowInstance.status == 'pending'))
+        if not any(any(task.approver_employee_id == employee.id for task in inst.tasks)
+                   and any(item['id'] == file_id for item in inst.counterparty_change.get('staged_files', []))
+                   for inst in instances):
+            raise HTTPException(403, '当前未指派核对此资料')
+    return Response(row.content, media_type='application/octet-stream', headers={
+        'Content-Disposition':"attachment; filename*=UTF-8''"+quote(row.filename),
+        'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+    })
+
+@router.post('/api/vouchers/{voucher_id}/revision', status_code=201)
+def voucher_revision(voucher_id: int, payload: VoucherRevisionIn,
+                     db: Session = Depends(get_db), user=Depends(finance)):
+    from .voucher_revision import submit
+    voucher = tenant_get(db, models.Voucher, voucher_id)
+    if not voucher:
+        raise HTTPException(404, '凭证不存在')
+    if len(payload.reason.strip()) < 8:
+        raise HTTPException(422, '请填写至少8字的更正原因')
+    instance = submit(db, voucher, user, payload.target, payload.reason, payload.attachment_ids, payload.staged_file_ids)
+    db.commit()
+    return {'instance_id':instance.id, 'accounting':instance.counterparty_change['accounting']}
 
 
 @router.post('/api/vouchers/{voucher_id}/correction-draft', status_code=201)

@@ -251,7 +251,9 @@ def generate(db,row):
         entries=[dict(account_id=source['liability_id'],sub_account=source['sub_account'],summary=summary,debit=amount,credit='0.00'),
             dict(account_id=source['income_id'],sub_account='',summary=summary,debit='0.00',credit=amount)]
         payload=schemas.VoucherCreate(voucher_date=date.fromisoformat(line['posting_date']),note=summary+'；按月草稿，须月末及人工复核后过账',status='draft',required_attachment_kinds=['payment_record'],entries=entries)
-        voucher=models.Voucher(tenant_id=row.tenant_id,customer_id=tenant_get(db,models.Voucher,row.voucher_id).customer_id,
+        from .voucher_revision import effective
+        parent = tenant_get(db,models.Voucher,row.voucher_id)
+        voucher=models.Voucher(tenant_id=row.tenant_id,customer_id=effective(db,parent)['customer_id'],
             voucher_no=_next_voucher_no(db,payload.voucher_date),voucher_date=payload.voucher_date,note=payload.note,status='draft',
             required_attachment_kinds='payment_record',total_debit=Decimal(amount),total_credit=Decimal(amount))
         _build_entries(db,voucher,payload);db.add(voucher);db.flush()
@@ -290,7 +292,8 @@ def checked(db,voucher,doc,payload=None,*,revalidating=False):
     source=payload or voucher
     parent=tenant_get(db,models.Voucher,row.voucher_id)
     if parent.voucher_date>date.fromisoformat(line['posting_date']):raise HTTPException(409,'原预收记账晚于本期收入，请核跨期调整，不能倒挂结转')
-    if source.customer_id!=parent.customer_id:raise HTTPException(409,'月度凭证往来须与原收款合同客户一致')
+    from .voucher_revision import effective
+    if source.customer_id!=effective(db,parent)['customer_id']:raise HTTPException(409,'月度凭证往来须与原收款合同客户一致')
     if str(source.voucher_date)!=line['posting_date']:raise HTTPException(409,'分月凭证日期须为对应服务月末')
     expected=sorted([(result['source']['liability_id'],result['source']['sub_account'],Decimal(line['amount_fen'])/100,Decimal(0)),
         (result['source']['income_id'],'',Decimal(0),Decimal(line['amount_fen'])/100)])
