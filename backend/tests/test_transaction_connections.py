@@ -233,8 +233,11 @@ def test_persistent_queue_worker_and_http_posting_guard(connected,ledger,monkeyp
     assert client.post(url+'/request',headers=headers,json={}).status_code==200
     state=client.get(url,headers=headers).json()
     assert client.post(url+'/decision',headers=headers,json={'instance_id':state['instance_id'],'approved':True,'fingerprint':state['fingerprint']}).status_code==200
-    posted=client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload)
-    assert posted.status_code==200,posted.text
+    assert client.put('/api/vouchers/'+str(voucher.id),headers=headers,json=payload).status_code==409
+    state=client.get(url,headers=headers).json()
+    assert state['reviewed']
+    posted=client.post(url+'/continue',headers=headers,json={'fingerprint':state['fingerprint'],'confirmed_posting':True})
+    assert posted.status_code==200 and posted.json()['status']=='posted',posted.text
     set_current_tenant(t.id);db.expire_all()
     assert db.get(models.Voucher,voucher.id).status=='posted'
 

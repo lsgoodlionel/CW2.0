@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Card, Form, DatePicker, Input, Button, Table, Select, InputNumber, Space,
   message, Upload, Tag, Popconfirm, Divider, Typography, Modal, AutoComplete,
-  Alert, Checkbox,
+  Alert,
 } from 'antd'
 import {
   DeleteOutlined, PlusOutlined, UploadOutlined, SaveOutlined, EyeOutlined, RollbackOutlined,
@@ -271,7 +271,7 @@ export default function VoucherEdit() {
   const updateEntry = (idx: number, patch: Partial<Entry>) =>
     setEntries((prev) => prev.map((e, i) => (i === idx ? { ...e, ...patch } : e)))
 
-  const lockedFields = Boolean(amendState?.is_generated && voucherStatus === 'posted' && !revisionEditing)
+  const lockedFields = isEdit && !revisionEditing && (voucherStatus === 'posted' || Boolean(amendState?.needs_withdrawal))
   const columns = [
     {
       title: '摘要', dataIndex: 'summary',
@@ -340,8 +340,7 @@ export default function VoucherEdit() {
       voucher_date: values.voucher_date.format('YYYY-MM-DD'),
       note: values.note || '',
       customer_id: values.customer_id ?? null,
-      status: requestedStatus || (isIntakeCreate || (isEdit && voucherStatus === 'draft')
-        ? 'draft' : 'posted'),
+      status: requestedStatus || 'draft',
       required_attachment_kinds: requiredKinds,
       entries: valid.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
@@ -387,7 +386,7 @@ export default function VoucherEdit() {
       if (isIntakeCreate) navigate(`/vouchers/${(res.data as { voucher_id: number }).voucher_id}`, { replace: true })
       else if (!isEdit) navigate(`/vouchers/${(res.data as VoucherDetail).id}`, { replace: true })
       else {
-        setVoucherStatus(payload.status)
+        setVoucherStatus((res.data as VoucherDetail).status)
         if (payload.status === 'draft') setIntakeReview((state) => state && ({ ...state, reviewed_at: null }))
       }
     } finally {
@@ -405,40 +404,6 @@ export default function VoucherEdit() {
     } finally {
       setReviewing(false)
     }
-  }
-
-  const correctCounterparty = () => {
-    let customerId: number | undefined
-    let reason = ''
-    Modal.confirm({
-      title: '更正原凭证往来单位',
-      okText: '提交审批',
-      content: <Space direction="vertical" style={{ width: '100%' }}>
-        <span>指定人员通过后，在原凭证号下更新往来单位，并保留更正前后的内容。</span>
-        <Select aria-label="新往来单位" showSearch optionFilterProp="label" placeholder="选择新往来单位"
-          style={{ width: '100%' }} options={customers.map(c => ({ value: c.id, label: c.name }))}
-          onChange={value => { customerId = value }} />
-        <Input.TextArea placeholder="更正原因（至少8字）" maxLength={300} onChange={e => { reason = e.target.value }} />
-      </Space>,
-      onOk: async () => {
-        if (!customerId || reason.trim().length < 8) {
-          message.warning('请选择往来单位并填写更正原因')
-          throw new Error('更正申请未填写完整')
-        }
-        await http.post('/vouchers/' + id + '/counterparty-correction', { customer_id: customerId, reason: reason.trim() })
-        message.success('已提交往来单位更正，请在审批管理查看')
-      },
-    })
-  }
-
-  const createCorrection = () => {
-    let confirmed=false,reason=''
-    Modal.confirm({title:'创建关联更正 / 调整草稿',okText:'创建草稿',content:<Space direction="vertical">
-      <span>原凭证及已结束审批保持不变。新草稿只填本次差额或重分类分录，不会复制原金额、发起退款或自动入账。请核对原单、退款依赖、服务归期及分月影响，保存后提交指定人员审核。</span>
-      <Input.TextArea placeholder="更正原因（至少8字）" onChange={e=>reason=e.target.value}/>
-      <Checkbox onChange={e=>confirmed=e.target.checked}>确认仅创建差额调整草稿，另行核对审批</Checkbox>
-    </Space>,onOk:async()=>{if(!confirmed||reason.trim().length<8){message.warning('请填写原因并确认差额调整方式');throw new Error('未确认更正')}
-      const {data}=await http.post(`/vouchers/${id}/correction-draft`,{confirmed,reason});navigate(`/vouchers/${data.voucher_id}`)}})
   }
 
   const reverse = () => {
@@ -648,8 +613,8 @@ export default function VoucherEdit() {
           setRevisionEditing(false)
           setEditVersion(v => v + 1)
         }}>放弃本次编辑</Button>}
-        {!revisionEditing && <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={lockedFields || invalidIntakeQuery || !reviewStateReady || ((amendState?.is_transaction || amendState?.is_correction) && (amendState.status==='posted' || amendState.needs_withdrawal))} onClick={() => void save()}>
-          {isIntakeCreate || (intakeReview?.is_intake_voucher && voucherStatus === 'draft') ? '保存草稿' : '保存凭证'}
+        {!revisionEditing && <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={lockedFields || invalidIntakeQuery || !reviewStateReady} onClick={() => void save()}>
+          {voucherStatus === 'posted' && isEdit ? '保存凭证' : '保存草稿'}
         </Button>}
         {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>
           <Button loading={reviewing} onClick={() => void reviewIntakeVoucher()}>复核原件与分录</Button>
@@ -659,7 +624,6 @@ export default function VoucherEdit() {
           setStagedFiles(amendState.staged_files || [])
           setRevisionEditing(true)
         }}>更正凭证</Button>}
-        {isEdit && voucherStatus==='posted' && !amendState?.is_generated && <><Button type="primary" onClick={correctCounterparty}>更正往来单位</Button><Button type="link" onClick={createCorrection}>分录差额调整</Button></>}
         {isEdit && amendState?.can_discard_empty && <Button danger onClick={() => Modal.confirm({
           title: '作废这张空白更正草稿？', okText: '作废草稿', okButtonProps: { danger: true },
           content: '系统会保留作废记录并打开原凭证。请在原凭证发起需要的更正。',
@@ -669,7 +633,23 @@ export default function VoucherEdit() {
             navigate('/vouchers/' + amendState.origin_id, { replace: true })
           },
         })}>作废空白更正草稿</Button>}
-        {isEdit && amendState?.is_correction && !amendState?.can_discard_empty && voucherStatus==='draft' && <Button onClick={async()=>{await http.post(`/vouchers/${id}/submit`);message.success('已提交更正审批，请由指定人员核对原单及调整分录');setEditVersion(v=>v+1)}}>提交已保存更正草稿审核</Button>}
+        {isEdit && amendState && voucherStatus === 'draft' && !amendState.is_generated &&
+          !intakeReview?.is_intake_voucher && !amendState.needs_withdrawal && !amendState.can_discard_empty &&
+          <Button loading={saving} onClick={() => Modal.confirm({
+            title: '提交凭证入账审批？',
+            content: '本次提交已保存的分录和附件。审批通过之前，凭证保持未入账。',
+            okText: '提交审批',
+            onOk: async () => {
+              setSaving(true)
+              try {
+                await http.post(`/vouchers/${id}/submit`)
+                message.success('已提交入账审批')
+                setEditVersion(v => v + 1)
+              } finally {
+                setSaving(false)
+              }
+            },
+          })}>提交审批</Button>}
         {isEdit && !amendState?.is_generated && (
           <Button danger icon={<RollbackOutlined />} onClick={reverse}>
             红字冲销
@@ -714,7 +694,7 @@ export default function VoucherEdit() {
       {!isEdit && <Text type="secondary">保存凭证后即可上传附件。</Text>}
       {isEdit && (
         <>
-          {!lockedFields && <Space style={{ marginBottom: 12 }}>
+          {!lockedFields && (!revisionEditing || amendState?.is_generated) && <Space style={{ marginBottom: 12 }}>
             <Select value={uploadKind} style={{ width: 130 }} onChange={setUploadKind}
               options={KIND_OPTIONS} />
             <Upload {...uploadProps}>

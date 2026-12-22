@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
 from ..intake_guard import ensure_postable
-from .. import models, schemas, subaccounts_svc, auth_svc, workflow_svc, voucher_revision
+from .. import models, schemas, subaccounts_svc, workflow_svc, voucher_revision
 from ..auth_mw import current_user
 from ..tenant import tenant_get
 from ..transaction_models import ExternalTransaction
@@ -125,6 +125,7 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         total_debit=voucher.total_debit,
         total_credit=voucher.total_credit,
         status=voucher.status,
+        workflow_instance_id=voucher.workflow_instance_id,
         bank_transaction=bank_transaction,
         required_attachment_kinds=required,
         missing_attachment_kinds=missing_attachment_kinds(
@@ -336,21 +337,6 @@ def get_voucher(voucher_id: int, db: Session = Depends(get_db)):
     return _to_detail(voucher, db)
 
 
-def _voucher_can_direct(db: Session, user) -> bool:
-    if user is None or getattr(user, "is_super_admin", False):
-        return True
-    return auth_svc.user_has(user, "voucher", "direct")
-
-
-def _large_voucher_approval(db: Session, total: Decimal, user) -> bool:
-    """判断大额凭证是否需走审批:阈值>0 且金额≥阈值 且已配置凭证审批流程 且无直录权限。"""
-    company = db.scalar(select(models.CompanyInfo).order_by(models.CompanyInfo.id).limit(1))
-    threshold = (company.large_voucher_threshold if company else Decimal("0")) or Decimal("0")
-    if threshold <= 0 or abs(total) < threshold:
-        return False
-    return not _voucher_can_direct(db, user)
-
-
 @router.post("", response_model=schemas.VoucherDetail, status_code=201)
 def create_voucher(payload: schemas.VoucherCreate, db: Session = Depends(get_db),
                    user=Depends(current_user)):
@@ -358,16 +344,12 @@ def create_voucher(payload: schemas.VoucherCreate, db: Session = Depends(get_db)
     _validate_customer(db, payload.customer_id)
     total_debit = sum((e.debit for e in payload.entries), Decimal("0"))
     total_credit = sum((e.credit for e in payload.entries), Decimal("0"))
-    status = payload.status
-    # 大额凭证审批:超阈值且无直录权限 → 存为草稿(不入账),经审批通过后过账
-    if status == "posted" and _large_voucher_approval(db, total_debit, user):
-        status = "draft"
     voucher = models.Voucher(
         voucher_no=payload.voucher_no or _next_voucher_no(db, payload.voucher_date),
         voucher_date=payload.voucher_date,
         note=payload.note,
         customer_id=payload.customer_id,
-        status=status,
+        status="draft",
         required_attachment_kinds=dump_required_attachment_kinds(payload.required_attachment_kinds),
         total_debit=total_debit,
         total_credit=total_credit,
@@ -395,25 +377,29 @@ def _build_entries(db: Session, voucher: models.Voucher, payload: schemas.Vouche
 def update_voucher(
     voucher_id: int, payload: schemas.VoucherCreate, db: Session = Depends(get_db)
 ):
-    voucher = tenant_get(db, models.Voucher, voucher_id)
+    from ..transaction_service import lock
+    lock(db)
+    voucher = voucher_revision.locked_original(db, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
-    if voucher_revision.internal(db, voucher_id):
-        raise HTTPException(409, '更正产生的记账记录保留，请从原凭证发起新的更正')
-    from ..voucher_corrections import origin_for
-    if voucher.status=='posted' and db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.target_id==voucher.id,models.VoucherLink.relation_type=='correction')):raise HTTPException(409,'原凭证已有关联更正，不能改写历史；请使用关联调整草稿')
-    if origin_for(db,voucher):
-        if voucher.status=='posted':raise HTTPException(409,'已入账更正凭证不能改写，请另建关联调整草稿')
-        if payload.status=='posted':raise HTTPException(409,'更正草稿须提交指定人员重新核对审批，不能直接保存过账')
-    from ..transaction_subscription import protect_source_update
-    protect_source_update(db,voucher,payload)
-    from ..transaction_review import sources
-    transaction_rows=sources(db,voucher)
-    has_monthly = voucher_revision.source(db, voucher)[1] if voucher.status == 'posted' and not transaction_rows else None
-    if (transaction_rows or has_monthly) and voucher.status=='posted':raise HTTPException(409,'交易凭证已入账，审批已结束，不能直接修改原记录；请通过红字冲销或更正凭证处理')
+    if voucher.status == 'posted':
+        raise HTTPException(409, '凭证已入账，不能改写历史，请在原凭证发起更正审批')
+    if voucher.status != 'draft' or payload.status not in {'draft', 'posted'}:
+        raise HTTPException(409, '仅可修改未入账的草稿凭证')
     if voucher.workflow_instance_id:
-        inst=tenant_get(db,models.WorkflowInstance,voucher.workflow_instance_id)
-        if inst and inst.status in {'pending','approved'}:raise HTTPException(409,'未入账凭证已关联业务审批，请先点击编辑页的“撤回修改”，保存后重新核对并提交')
+        inst = tenant_get(db, models.WorkflowInstance, voucher.workflow_instance_id)
+        if inst and inst.status in {'pending', 'approved'}:
+            raise HTTPException(409, '凭证已关联业务审批，请先撤回再修改')
+    from ..transaction_subscription import protect_source_update
+    protect_source_update(db, voucher, payload)
+    from ..transaction_review import sources
+    transaction_rows = sources(db, voucher)
+    if payload.status == 'posted':
+        from ..intake_guard import IntakePostingReview
+        intake_review = db.scalar(select(IntakePostingReview.id).where(IntakePostingReview.voucher_id == voucher.id))
+        if intake_review is None:
+            ensure_postable(db, voucher, payload)
+            raise HTTPException(409, '请保存草稿并提交审批，由指定人员审核通过后入账')
     retain_review=False
     if transaction_rows and payload.status=='draft' and all(r.voucher_fingerprint for r in transaction_rows):
         from ..transaction_service import fingerprint
@@ -447,7 +433,7 @@ def update_voucher(
 
 @router.post("/{voucher_id}/submit", response_model=schemas.VoucherDetail)
 def submit_voucher(voucher_id: int, db: Session = Depends(get_db),user=Depends(current_user)):
-    """提交大额凭证审批:草稿凭证发起审批,通过后自动过账(posted)入账。"""
+    """提交凭证入账审批，完成指定审核步骤后才入账。"""
     voucher = tenant_get(db, models.Voucher, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
@@ -465,9 +451,20 @@ def submit_voucher(voucher_id: int, db: Session = Depends(get_db),user=Depends(c
 
 @router.delete("/{voucher_id}", status_code=204)
 def delete_voucher(voucher_id: int, db: Session = Depends(get_db), request: Request = None):
-    voucher = tenant_get(db, models.Voucher, voucher_id)
+    from ..transaction_service import lock
+    lock(db)
+    voucher = voucher_revision.locked_original(db, voucher_id)
     if voucher is None:
         raise HTTPException(status_code=404, detail="凭证不存在")
+    if voucher.status == 'posted':
+        if db.scalar(select(models.VoucherLink.id).where(models.VoucherLink.target_id == voucher_id,
+                models.VoucherLink.relation_type == 'correction').limit(1)) is not None:
+            raise HTTPException(409, '原凭证仍受保护，不能随关联调整草稿删除')
+        raise HTTPException(409, '凭证已过账，不能删除，请通过更正审批或红字冲销处理')
+    if voucher.workflow_instance_id:
+        instance = tenant_get(db, models.WorkflowInstance, voucher.workflow_instance_id)
+        if instance and instance.status == 'pending':
+            raise HTTPException(409, '审批中的凭证须先撤回才能删除')
     system_link = db.scalar(select(models.VoucherLink).where(
         models.VoucherLink.note.in_(("智能分次核销", "智能收集整笔核销")),
         or_(models.VoucherLink.target_id == voucher_id,

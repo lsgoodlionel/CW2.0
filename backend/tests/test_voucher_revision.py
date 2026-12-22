@@ -124,3 +124,46 @@ def test_removed_unsubmitted_evidence_does_not_change_voucher_or_review(assigned
     db.commit()
     assert not revision.list_staged(db, original.id, actor.id)
     assert [att.id for att in original.attachments] == original_ids
+
+
+def test_manual_voucher_requires_approval_and_revises_the_original(assigned, monkeypatch):
+    from app.auth_svc import make_token
+    from app.transaction_router import router as transactions
+    from tests.test_payments import http_app
+
+    db, tenant, actor, engine, _, _, _, example = assigned
+    client = http_app((db, tenant, actor, engine), monkeypatch)
+    client.app.include_router(vouchers.router)
+    client.app.include_router(transactions)
+    client.app.include_router(workflow.router)
+    headers = {'Authorization': 'Bearer ' + make_token(actor.id, tenant.id)}
+    payload = {**revision.snapshot(example), 'voucher_no': '合成手工-01', 'note': '手工凭证'}
+    created = client.post('/api/vouchers', json=payload, headers=headers)
+    assert created.status_code == 201, created.text
+    assert created.json()['status'] == 'draft'
+    url = f"/api/vouchers/{created.json()['id']}"
+    assert client.put(url, json=payload, headers=headers).status_code == 409
+    submitted = client.post(url + '/submit', headers=headers)
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()['status'] == 'draft'
+    assert client.put(url, json={**payload, 'status': 'draft'}, headers=headers).status_code == 409
+    instance = db.get(models.WorkflowInstance, submitted.json()['workflow_instance_id'])
+    workflow._act(instance.tasks[0].id, True, '入账前已审合成凭证', db, actor)
+    assert client.get(url, headers=headers).json()['status'] == 'posted'
+    assert client.delete(url, headers=headers).status_code == 409
+
+    payload['note'] = '更正后的手工凭证'
+    for entry in payload['entries']:
+        for side in ('debit', 'credit'):
+            entry[side] = str(Decimal(entry[side]) * 2)
+    result = client.post(url + '/revision', json={'target': payload, 'reason': '合成更正原凭证摘要及金额'}, headers=headers)
+    assert result.status_code == 201, result.text
+    assert client.get(url, headers=headers).json()['note'] == '手工凭证'
+    instance = db.get(models.WorkflowInstance, result.json()['instance_id'])
+    approve(db, actor, instance)
+    detail = client.get(url, headers=headers).json()
+    assert detail['note'] == payload['note'] and detail['voucher_no'] == payload['voucher_no']
+    original = db.get(models.Voucher, detail['id'])
+    assert original.note == '手工凭证'
+    assert Decimal(detail['total_debit']) == original.total_debit * 2
+    assert len(instance.counterparty_change['accounting_voucher_numbers']) == 2
