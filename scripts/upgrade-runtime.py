@@ -124,10 +124,14 @@ def expected(before,after,engine):
             current=tables[name]
             columns=table['columns']
             new_columns=set(current['columns'])-set(columns)
-            if (table['pk']!=current['pk'] or
-                any(current['columns'].get(key)!=value for key,value in columns.items()) or
-                not new_columns<=column_additions.get(name,set())):
+            changed_types = {(key, value, current['columns'].get(key)) for key, value in columns.items()
+                             if current['columns'].get(key) != value}
+            # PostgreSQL enforces VARCHAR length, unlike SQLite. No other type change is allowed.
+            allowed_types = {('app_id', 'VARCHAR(80)', 'VARCHAR(300)')} if name == 'payment_configs' else set()
+            if table['pk']!=current['pk'] or not changed_types<=allowed_types or not new_columns<=column_additions.get(name,set()):
                 raise ValueError('schema changed')
+            if changed_types:
+                changes[name+'.widened_columns'] = sorted(key for key, _, _ in changed_types)
             current_rows=current['rows']
             if new_columns:
                 reflected=Table(name,MetaData(),autoload_with=c)

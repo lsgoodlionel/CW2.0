@@ -173,3 +173,55 @@ def test_stripe_sandbox_account_probe_is_read_only_and_bound_to_saved_configurat
     bad = client.post('/api/platform/payments/stripe/test', headers=headers)
     assert bad.status_code == 200 and not bad.json()['ok']
     assert bad.json()['diagnostic_id'] != result['diagnostic_id']
+
+
+def test_stripe_publishable_key_fits_old_postgresql_install_after_migration(ledger):
+    from sqlalchemy import inspect, text
+    from app.init_db import _widen_payment_app_id
+    from app.payment_models import PaymentConfig
+
+    db, _, _, engine = ledger
+    prior = cfg.get_current(db, 'alipay')
+    old_identity = (prior.id, prior.app_id, prior.encrypted_material)
+    alpha = 'pk_test_' + ('A' * 99)
+    values = dict(app_id=alpha, merchant_id='acct_synthetic', environment='sandbox',
+                  public_origin='https://billing.example.test', enabled=False)
+    materials = dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic')
+    db.commit()
+    if engine.dialect.name == 'postgresql':
+        import importlib.util
+        from pathlib import Path
+
+        from sqlalchemy.exc import DataError
+        from app.tenant import set_current_tenant
+        from app.workflow_presets import ensure_defaults
+
+        runtime_path = Path(__file__).resolve().parents[2] / 'scripts' / 'upgrade-runtime.py'
+        spec = importlib.util.spec_from_file_location('stripe_upgrade_fixture', runtime_path)
+        runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runtime)
+        tenant = ledger[1]
+        set_current_tenant(tenant.id)
+        ensure_defaults(db)
+        db.commit()
+        set_current_tenant(None)
+        with engine.begin() as conn:
+            conn.execute(text('ALTER TABLE payment_configs ALTER COLUMN app_id TYPE VARCHAR(80)'))
+        with pytest.raises(DataError):
+            cfg.save(db, 'stripe', values, materials)
+        db.rollback()
+        before = runtime.snapshot(engine)
+        for _ in range(2):
+            pg_schema = inspect(engine)
+            _widen_payment_app_id(engine, pg_schema, set(pg_schema.get_table_names()))
+        col = next(c for c in inspect(engine).get_columns('payment_configs') if c['name'] == 'app_id')
+        assert col['type'].length == 300
+        after = runtime.snapshot(engine)
+        assert runtime.expected(before, after, engine) == {'payment_configs.widened_columns':['app_id']}
+        assert before['tables']['payment_configs']['rows'] == after['tables']['payment_configs']['rows']
+
+    config = cfg.save(db, 'stripe', values, materials)
+    assert config['app_id'] == alpha and config['validation']['ready'] and not config['enabled']
+    db.expire_all()
+    previous = db.get(PaymentConfig, old_identity[0])
+    assert (previous.id, previous.app_id, previous.encrypted_material) == old_identity

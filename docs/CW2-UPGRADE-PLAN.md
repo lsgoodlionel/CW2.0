@@ -1302,3 +1302,5 @@ Chrome 实查当前第三方应用开发设置：“验证”打开“激活开�
 ### Stripe 接入准备
 
 先核测试环境账户、配置和只读探针，分别核对 Webhook、套餐币种及支付结果。Stripe 账户默认币种用于诊断，订单仍以 CW 已确认的币种为准。正式自动扣款保留关闭。Billing、Invoicing 与 Tax 的扩展方案待完成已限定沙盒和只读权限的官方规划验收。
+
+Stripe Sandbox 的 107 字符公开密钥暴露旧 PostgreSQL 的 80 字符列限制。升级仅将 `payment_configs.app_id` 从 `VARCHAR(80)` 扩展至 `VARCHAR(300)`。升级核验只放行该确切类型变化，既有表行指纹照常比较。
