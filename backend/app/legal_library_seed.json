@@ -9739,7 +9739,7 @@
     },
     {
       "path": "backend/app/auth_svc.py",
-      "sha256": "562f2310d2794aa4ff66f2c22ca8ff0d4320aa7b821263c07daf0241d02e6517",
+      "sha256": "28bd2e3616ae1f98a7b2a2a8756d5869a579d286998a1b00825f9eee7b84e501",
       "symbols": [
         {
           "name": "hash_password",
@@ -15049,7 +15049,7 @@
     },
     {
       "path": "backend/app/transaction_amend.py",
-      "sha256": "1f226cf654e7b2fb9ea3ae4e76053a7714e097914b04ef641a1cf3fbfd45e81b",
+      "sha256": "34fff82358a69972fb9b880e054d7ecad44971d6785add4c49d5c13c5141843a",
       "symbols": [
         {
           "name": "state",
@@ -15057,7 +15057,7 @@
         },
         {
           "name": "withdraw",
-          "line": 27
+          "line": 28
         }
       ],
       "usage_indices": [
@@ -16237,7 +16237,7 @@
     },
     {
       "path": "backend/app/voucher_approval.py",
-      "sha256": "e41f95b2ee55469dc932c165519c4b171edd64d745e5ec024edb93dc650407e1",
+      "sha256": "df0d5bf3994f3212f3b87c9c6c7bff297543fa24adc17393c5762a0d91e5ed3a",
       "symbols": [
         {
           "name": "ensure_defaults",

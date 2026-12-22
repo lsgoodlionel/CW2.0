@@ -1,8 +1,10 @@
 """全平台一致性数据+上传文件清单，RSA封装AES流式加密；恢复私钥不进入服务端设置。"""
 import base64
+import codecs
 import hashlib
 import json
 import os
+import re
 import struct
 import tempfile
 from datetime import date, datetime, timezone
@@ -42,6 +44,31 @@ def public_key(pem):
     if not isinstance(key,rsa.RSAPublicKey) or key.key_size<2048:raise ValueError('备份恢复公钥须为RSA 2048位或以上；请勿使用支付证书私钥')
     der=key.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
     return key,digest(der)
+
+
+def parse_public_key_text(raw: bytes):
+    """Recognize one RSA public key in PEM or Base64 DER, without accepting private material."""
+    if len(raw) > 20000:
+        raise ValueError('文件过大')
+    encoding = 'utf-16' if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
+    text = raw.decode(encoding).strip()
+    boundaries = re.findall(r'-----((?:BEGIN|END) [A-Z0-9 ]+)-----', text)
+    if boundaries:
+        if boundaries not in (['BEGIN PUBLIC KEY', 'END PUBLIC KEY'],
+                              ['BEGIN RSA PUBLIC KEY', 'END RSA PUBLIC KEY']):
+            raise ValueError('只允许单份公钥')
+        start, end = (f'-----{line}-----' for line in boundaries)
+        text = text.split(start, 1)[1].split(end, 1)[0]
+    der = base64.b64decode(''.join(text.split()), validate=True)
+    key = serialization.load_der_public_key(der)
+    if not isinstance(key, rsa.RSAPublicKey) or key.key_size < 2048:
+        raise ValueError('须使用 RSA 2048 位或以上恢复公钥')
+    spki = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    pkcs1 = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.PKCS1)
+    if der not in (spki, pkcs1):
+        raise ValueError('公钥文件含其他数据')
+    pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return pem.decode(), digest(spki), key.key_size
 
 
 def snapshot(engine, target, backup_root, max_bytes):

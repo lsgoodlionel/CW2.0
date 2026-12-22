@@ -184,3 +184,28 @@ def test_previous_schema_encrypted_archive_restores(configured,monkeypatch):
     recovery.restore(target,encrypted,keys[1],path/'restored')
     with target.connect() as conn:
         assert conn.scalar(select(models.Tenant.lifecycle_ref).where(models.Tenant.id==tenant_id))
+
+
+def test_upload_rsa2048_public_key_from_text_formats():
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = private_key.public_key()
+    pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    legacy_pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.PKCS1)
+    der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    bare = base64.b64encode(der)
+    expected = (pem.decode(), archive.digest(der), 2048)
+    for raw in (pem, legacy_pem, pem.decode().encode('utf-16'), bare, bare.decode().encode('utf-16')):
+        assert archive.parse_public_key_text(raw) == expected
+
+    private_der = private_key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                            serialization.NoEncryption())
+    certificate_marker = b'-----BEGIN CERTIFICATE-----\n' + bare + b'\n-----END CERTIFICATE-----'
+    small = rsa.generate_private_key(public_exponent=65537, key_size=1024).public_key()
+    small_pem = small.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    for raw in (pem + pem, certificate_marker, base64.b64encode(private_der), base64.b64encode(der + b'extra'), small_pem):
+        with pytest.raises(ValueError):
+            archive.parse_public_key_text(raw)

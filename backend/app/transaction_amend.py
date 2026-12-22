@@ -1,4 +1,4 @@
-"""未入账交易凭证撤回修改；保留旧审批，不撤销已登记账务。"""
+"""未入账凭证撤回修改；保留旧审批，不撤销已登记账务。"""
 from fastapi import HTTPException
 from sqlalchemy import select
 from . import models, auth_svc, transaction_service as svc
@@ -13,14 +13,15 @@ def state(db, voucher, user):
     from .voucher_corrections import empty_adjustment_link, origin_for
     origin = origin_for(db, voucher)
     inst = tenant_get(db, models.WorkflowInstance, voucher.workflow_instance_id) if voucher.workflow_instance_id else None
-    can_revise = generated and voucher.status == 'posted' and auth_svc.user_has(user, 'voucher', 'edit') and not internal(db, voucher.id)
+    can_revise = voucher.status == 'posted' and auth_svc.user_has(user, 'voucher', 'edit') and not internal(db, voucher.id)
+    needs_withdrawal = bool(inst or pending(db, voucher.id) or any(r.reviewed_at for r in rows))
     return dict(is_transaction=bool(rows), is_generated=generated, is_correction=bool(origin), origin_id=origin.id if origin else None, status=voucher.status,
         workflow_status=inst.status if inst else None, workflow_id=inst.id if inst else None,
         can_revise=can_revise, staged_files=list_staged(db, voucher.id, user.id) if can_revise else [],
         can_discard_empty=bool(origin and auth_svc.user_has(user, 'voucher', 'delete') and empty_adjustment_link(db, voucher)),
-        can_amend=bool((rows or origin) and voucher.status == 'draft' and auth_svc.user_has(user, 'voucher', 'edit')),
-        needs_withdrawal=bool(inst or pending(db, voucher.id) or any(r.reviewed_at for r in rows)),
-        explanation='未入账凭证可撤回修改，旧来源核对及业务审批保留，保存后重新核对和提交。'
+        can_amend=bool(voucher.status == 'draft' and needs_withdrawal and auth_svc.user_has(user, 'voucher', 'edit')),
+        needs_withdrawal=needs_withdrawal,
+        explanation='旧核对和审批记录保留；草稿保存后按凭证类型办理来源核对或提交入账审批。'
             if voucher.status == 'draft' else '已入账凭证可在原凭证编辑拟更正内容并提交审批。涉及记账的变动会保留关联的冲销和更正记录。')
 
 
@@ -33,8 +34,6 @@ def withdraw(db, voucher, user, reason, confirmed):
         models.Voucher.tenant_id == voucher.tenant_id).with_for_update().execution_options(populate_existing=True))
     from .transaction_review import sources
     rows = sources(db, voucher)
-    from .voucher_corrections import origin_for
-    if not rows and not origin_for(db,voucher): raise HTTPException(409, '本入口仅办理交易接口凭证或关联更正草稿')
     if voucher.status != 'draft': raise HTTPException(409, '已入账凭证不能撤回覆盖；审批已结束，请通过红字冲销或更正凭证处理')
     instances = list(db.scalars(select(models.WorkflowInstance).where(
         models.WorkflowInstance.biz_type.in_(('transaction_review', 'voucher')),

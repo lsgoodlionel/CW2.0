@@ -46,7 +46,7 @@ type RevisionEvidence = {
 
 function VoucherRevisionEvidence({ value, voucherId, pending }: { value: RevisionEvidence; voucherId: number | null; pending: boolean }) {
   return <Space direction="vertical" size={8} style={{ width: '100%' }}>
-    <Alert type={value.accounting ? 'warning' : 'info'} message="交易凭证更正对照"
+    <Alert type={value.accounting ? 'warning' : 'info'} message="凭证更正对照"
       description={value.accounting ? '审批通过后按所确认的归期留下冲销及更正记账记录。' : '审批通过后更新原凭证显示版本，保持原记账记录。'} />
     <div>更正原因：{value.reason}</div>
     {([['原申请前', value.before], ['拟更正后', value.after]] as const).map(([label, side], offset) =>
@@ -317,7 +317,7 @@ export default function ApprovalCenter() {
         <Form form={submitForm} layout="vertical">
           <Form.Item name="definition_id" label="选择流程" rules={[{ required: true }]}>
             <Select placeholder="选择审批流程"
-              options={defs.filter((d) => d.is_active).map((d) => ({ value: d.id, label: `${d.name} (${BIZ_TYPE_LABEL[d.biz_type] || d.biz_type})` }))} />
+              options={defs.filter((d) => d.is_active && !['voucher','voucher_large','transaction_review','voucher_counterparty','voucher_revision'].includes(d.biz_type)).map((d) => ({ value: d.id, label: `${d.name} (${BIZ_TYPE_LABEL[d.biz_type] || d.biz_type})` }))} />
           </Form.Item>
           <Form.Item name="title" label="标题" rules={[{ required: true }]}>
             <Input placeholder="如 报销差旅费 500 元" />

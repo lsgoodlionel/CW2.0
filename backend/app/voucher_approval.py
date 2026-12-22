@@ -124,8 +124,13 @@ def continue_entry(db,voucher,user,confirmed_posting=False,expected_fingerprint=
             from .routers.expense import sync_claim_for_voucher
             sync_claim_for_voucher(db,voucher)
     posted=voucher.status=='posted'
-    db.add(models.OperationLog(action_type='voucher',action='核对后连续入账' if posted else '核对后提交入账审批',method='POST',path=f'/api/vouchers/{voucher.id}/transaction-review/continue',entity_id=voucher.id,operator=user.username,
+    action = '提交入账审批'
+    operation = 'submit'
+    if rows:
+        action = '核对后连续入账' if posted else '核对后提交入账审批'
+        operation = 'transaction-review/continue'
+    db.add(models.OperationLog(action_type='voucher',action=action,method='POST',path=f'/api/vouchers/{voucher.id}/{operation}',entity_id=voucher.id,operator=user.username,
         summary='明确入账同意且预设同一审核人，复用来源核对' if reusable else '仅提交入账审核；未自动过账',status_code=200))
     db.flush()
     return dict(status='posted' if posted else 'pending_approval',existing=False,voucher_id=voucher.id,instance_id=inst.id,
-        message='本次来源核对与财务入账审核已连续完成，凭证已入账' if posted else '已自动提交入账审批，其他审核/大额授权步骤仍待指定人员处理')
+        message='本次来源核对与财务入账审核已连续完成，凭证已入账' if posted else '已提交入账审批，待指定人员完成审核')

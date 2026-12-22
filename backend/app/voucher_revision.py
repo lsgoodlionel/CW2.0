@@ -1,4 +1,4 @@
-"""自动交易凭证更正。业务视图读最新版本，记账与原件仍保留历史。"""
+"""原凭证更正。业务视图读最新版本，记账与原件仍保留历史。"""
 from datetime import date, datetime
 import json
 from decimal import Decimal
@@ -90,9 +90,11 @@ def stage(db, voucher, actor, *, kind, filename, mime, content):
     voucher = locked_original(db, voucher.id)
     if not voucher:
         raise HTTPException(404, '凭证不存在')
+    if voucher.status != 'posted' or internal(db, voucher.id):
+        raise HTTPException(409, '仅可从已入账的原凭证补充更正资料')
     rows, monthly = source(db, voucher)
-    if voucher.status != 'posted' or not (rows or monthly):
-        raise HTTPException(409, '仅可从已入账的原交易凭证补充更正资料')
+    if not rows and not monthly:
+        raise HTTPException(409, '手工凭证当前仅支持更正既有附件的显示范围')
     count = db.scalar(select(func.count()).select_from(TransactionDocument).where(
         TransactionDocument.tenant_id == voucher.tenant_id, TransactionDocument.kind == STAGED_FILE,
         TransactionDocument.business_ref == str(voucher.id), TransactionDocument.state == 'staged',
@@ -187,10 +189,8 @@ def plan(db, voucher, proposed, reason, attachment_ids=None, staged_file_ids=(),
     from .voucher_corrections import has_adjustment
 
     if not voucher or voucher.status != 'posted' or internal(db, voucher.id):
-        raise HTTPException(409, '仅可从已入账的原交易凭证发起此审批')
+        raise HTTPException(409, '仅可从已入账的原凭证发起此审批')
     transactions, monthly = source(db, voucher)
-    if not transactions and not monthly:
-        raise HTTPException(409, '此更正入口适用于交易接口生成的凭证')
     validate(db, voucher, proposed)
     prior = latest(db, voucher.id)
     previous = prior.counterparty_change if prior else None
@@ -221,7 +221,7 @@ def plan(db, voucher, proposed, reason, attachment_ids=None, staged_file_ids=(),
             raise HTTPException(409, '跨年度差错请由财务确定专门的更正分录及归期，系统不会套用本年度红蓝处理')
         if monthly:
             transaction_subscription.checked(db, voucher, monthly, proposed, revalidating=True)
-        else:
+        elif transactions:
             # Provider transaction amount, originals and linked accounting evidence remain authoritative.
             transaction.fingerprint(db, voucher, proposed)
         if not previous and has_adjustment(db, voucher.id):
@@ -236,7 +236,7 @@ def plan(db, voucher, proposed, reason, attachment_ids=None, staged_file_ids=(),
         item = tenant_get(db, models.Customer, part['customer_id']) if part['customer_id'] else None
         parties.append(item.name if item else '未填写')
     return dict(before=before, after=after, reason=reason.strip(), changed=changed,
-        accounting=accounting, fingerprint=source_stamp, previous=prior.id if prior else None,
+        accounting=accounting, has_transaction_source=bool(transactions or monthly), fingerprint=source_stamp, previous=prior.id if prior else None,
         account_labels=labels, account_codes=codes, party_labels=parties,
         book_voucher_id=previous['book_voucher_id'] if previous else voucher.id,
         attachment_uploader=actor_id, **evidences)
@@ -279,7 +279,7 @@ def submit(db, voucher, actor, proposed, reason, attachment_ids=None, staged_fil
         raise HTTPException(409, '请先匹配本企业的财务审核人员和其他授权岗位')
     instance = workflow_svc.create_instance(db, schemas.InstanceSubmit(
         definition_id=flow.id, biz_id=voucher.id, biz_type=KIND,
-        title=f'{voucher.voucher_no} · 交易凭证更正', applicant_employee_id=applicant,
+        title=f'{voucher.voucher_no} · 凭证更正', applicant_employee_id=applicant,
     ), flow)
     instance.counterparty_change = adjustment
     db.flush()
@@ -365,7 +365,7 @@ def apply(db, instance, actor):
             checked(db, original, monthly, target, revalidating=True)
         elif rows:
             transaction.fingerprint(db, original, target)
-        else:
+        elif value.get('has_transaction_source', True):
             raise HTTPException(409, '交易来源已变化，请重新核对')
         physical = tenant_get(db, models.Voucher, physical_id)
         today = datetime.now(ZoneInfo('Asia/Shanghai')).date()

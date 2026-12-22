@@ -193,12 +193,14 @@ def _build_step_chain(db: Session, inst: models.WorkflowInstance,
 
 @router.post("/instances", response_model=schemas.InstanceOut, status_code=201)
 def submit_instance(payload: schemas.InstanceSubmit, db: Session = Depends(get_db)):
-    if payload.biz_type in {'transaction_review', COUNTERPARTY_CHANGE, VOUCHER_REVISION}:raise HTTPException(409,'请由原凭证的对应入口发起审批')
+    if payload.biz_type in {'voucher', 'voucher_large', 'transaction_review', COUNTERPARTY_CHANGE, VOUCHER_REVISION}:raise HTTPException(409,'请由原凭证的对应入口发起审批')
     d = db.scalar(select(models.WorkflowDefinition)
                   .where(models.WorkflowDefinition.id == payload.definition_id)
                   .options(selectinload(models.WorkflowDefinition.steps)))
     if d is None:
         raise HTTPException(status_code=400, detail="流程定义不存在")
+    if d.biz_type in {'voucher', 'voucher_large', 'transaction_review', COUNTERPARTY_CHANGE, VOUCHER_REVISION}:
+        raise HTTPException(409, "请由原凭证的对应入口发起审批")
     if not d.steps:
         raise HTTPException(status_code=400, detail="流程未配置步骤")
     inst = workflow_svc.create_instance(db, payload, d)
