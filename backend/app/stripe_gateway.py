@@ -1,5 +1,5 @@
 """Stripe托管卡支付：固定官方API，CW不接收卡号；验签后仍核原订单金额。"""
-import hashlib,hmac,json,time
+import hashlib,hmac,re,time
 from datetime import timezone
 from urllib.parse import urlencode,quote,urlsplit
 from .payment_providers import transport,PaymentError
@@ -21,8 +21,13 @@ def call(material,method,path,data=None,key=None):
 def verify_account(config,material):
     account=call(material,'GET','/account')
     if account.get('id')!=config.merchant_id:raise PaymentError('Stripe账户与所填收款账户ID不一致')
-    if not account.get('charges_enabled'):raise PaymentError('Stripe收款账户尚未具备收款能力，请在官方平台补全开通信息')
-    return dict(ok=True,message='Stripe官方网关账户核对通过；未创建付款。Webhook密钥与真实支付仍须独立验收')
+    if account.get('charges_enabled') is not True:
+        raise PaymentError('Stripe收款账户尚未具备收款能力，请在官方平台补全开通信息')
+    country = account.get('country')
+    currency = account.get('default_currency')
+    return dict(ok=True, account_country=country if isinstance(country, str) and re.fullmatch('[A-Z]{2}', country) else '',
+        account_default_currency=currency.upper() if isinstance(currency, str) and re.fullmatch('[a-z]{3}', currency) else '',
+        message='Stripe只读账户核对通过。未创建付款；Webhook投递、套餐币种及真实付款仍需单独核验')
 
 
 def checkout(config,material,order):

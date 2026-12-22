@@ -137,3 +137,39 @@ def test_stripe_closed_unpaid_session_has_stable_identity():
     c=SimpleNamespace(environment='sandbox',merchant_id='acct_synthetic')
     result=stripe.normalized(c,dict(id='cs_expired',mode='payment',livemode=False,client_reference_id='CWexpired',payment_status='unpaid',status='expired',amount_total=500,currency='cny',payment_intent=None))
     assert result['trade_status']=='CLOSED' and result['trade_no']=='cs_expired' and result['paid_timestamp'] is None
+
+
+def test_stripe_sandbox_account_probe_is_read_only_and_bound_to_saved_configuration(ledger, monkeypatch):
+    from app import auth_svc
+    from app.payment_models import PaymentOrder
+    from tests.test_payments import http_app
+
+    db, _, actor, _ = ledger
+    settings = dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic', environment='sandbox',
+                    public_origin='https://billing.example.test:15008', encryption_mode='none', enabled=False)
+    cfg.save(db, 'stripe', settings, dict(stripe_secret_key='rk_test_synthetic',
+                                         stripe_webhook_secret='whsec_synthetic'))
+    calls = []
+
+    def account_read(material, method, path):
+        calls.append((method, path))
+        assert material['stripe_secret_key'].startswith('rk_test_')
+        return dict(id='acct_synthetic', charges_enabled=True, country='US', default_currency='usd',
+                    unrelated_private_profile='must-not-be-returned')
+
+    monkeypatch.setattr(stripe, 'call', account_read)
+    client = http_app(ledger, monkeypatch)
+    headers = {'Authorization': 'Bearer ' + auth_svc.make_token(actor.id)}
+    response = client.post('/api/platform/payments/stripe/test', headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['ok'] and result['account_country'] == 'US' and result['account_default_currency'] == 'USD'
+    assert len(result['diagnostic_id']) == 12 and result['elapsed_ms'] >= 0
+    assert 'unrelated_private_profile' not in response.text
+    assert calls == [('GET', '/account')] and db.query(PaymentOrder).count() == 0
+    assert not cfg.get_current(db, 'stripe').enabled
+    cfg.save(db, 'stripe', {'merchant_id': 'acct_different'})
+    assert cfg.get_current(db, 'stripe').connection_test == {}
+    bad = client.post('/api/platform/payments/stripe/test', headers=headers)
+    assert bad.status_code == 200 and not bad.json()['ok']
+    assert bad.json()['diagnostic_id'] != result['diagnostic_id']
