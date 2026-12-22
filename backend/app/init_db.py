@@ -228,6 +228,7 @@ def _migrate(bind) -> None:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
     _migrate_tenant_id(bind, inspector, existing_tables)
     _relax_attachment_voucher(bind, inspector)
+    _widen_payment_app_id(bind, inspector, existing_tables)
     _migrate_unique_constraints(bind, inspector)
     if 'users' in existing_tables:
         with bind.begin() as conn:
@@ -290,6 +291,16 @@ def _migrate_unique_constraints(bind, inspector) -> None:
             conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {new_name} UNIQUE {cols}"))
             # 保留单列普通索引以加速按编码/名称查找
             conn.execute(text(f'CREATE INDEX IF NOT EXISTS ix_{table}_{col} ON {table} ({col})'))
+
+
+def _widen_payment_app_id(bind, inspector, existing_tables):
+    """Preserve old payment configurations while accommodating long Stripe publishable keys."""
+    if bind.dialect.name != "postgresql" or "payment_configs" not in existing_tables:
+        return  # SQLite does not enforce the declared VARCHAR length.
+    column = next((item for item in inspector.get_columns("payment_configs") if item["name"] == "app_id"), None)
+    if column is not None and getattr(column["type"], "length", None) == 80:
+        with bind.begin() as conn:
+            conn.execute(text("ALTER TABLE payment_configs ALTER COLUMN app_id TYPE VARCHAR(300)"))
 
 
 def _relax_attachment_voucher(bind, inspector) -> None:

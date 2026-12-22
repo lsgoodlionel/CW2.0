@@ -92,10 +92,11 @@ def connection_test(provider:Provider,db:Session=Depends(get_db),_=Depends(requi
     try:
         if provider=='stripe':
             from .stripe_gateway import verify_account
-            config.connection_test={**verify_account(config,material),'at':service.now().isoformat()};db.commit();return config.connection_test
-        result=gateways.query(config,material,'CWPROBE'+uuid.uuid4().hex)
-        expected=result.get('sub_code')=='ACQ.TRADE_NOT_EXIST' if provider=='alipay' else result.get('code')=='ORDER_NOT_EXIST'
-        outcome=dict(ok=expected,message='官方网关响应验签通过，合成测试订单不存在（预期）；未创建真实付款、未更改套餐' if expected else '响应已验签，但返回非预期结果；请核对产品权限、环境与收款主体')
+            outcome=verify_account(config,material)
+        else:
+            result=gateways.query(config,material,'CWPROBE'+uuid.uuid4().hex)
+            expected=result.get('sub_code')=='ACQ.TRADE_NOT_EXIST' if provider=='alipay' else result.get('code')=='ORDER_NOT_EXIST'
+            outcome=dict(ok=expected,message='官方网关响应验签通过，合成测试订单不存在（预期）；未创建真实付款、未更改套餐' if expected else '响应已验签，但返回非预期结果；请核对产品权限、环境与收款主体')
     except gateways.PaymentError as exc:outcome=dict(ok=False,message=str(exc))
     outcome.update(diagnostic_id=diagnostic_id,elapsed_ms=int((time.monotonic()-started)*1000))
     logging.getLogger('uvicorn.error').info('payment_connection_test complete provider=%s diagnostic_id=%s ok=%s elapsed_ms=%s',provider,diagnostic_id,outcome['ok'],outcome['elapsed_ms'])

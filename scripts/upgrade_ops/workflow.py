@@ -1,5 +1,6 @@
 """固定制品到本机Compose的有界状态机；从不自动调用业务网关。"""
 import copy
+import hashlib
 import ipaddress
 from datetime import datetime,timezone
 import io
@@ -18,6 +19,9 @@ import urllib.request
 import urllib.error
 import zipfile
 from .core import Halt,Runner,atomic,sha,lock,release,download,fetch_json,DIGEST,bounded_read,registry_reference
+
+COMPOSE_OVERRIDE='docker-compose.override.yml'
+JOURNAL_TARGET='/data/deletion-journal'
 
 WORKERS={'cw-transaction-sync','cw-mail-outbox','cw-alipay-from-messages','platform-backup','subscription-renewal'}
 
@@ -55,6 +59,8 @@ class Workflow:
     def save(self):atomic(self.state_path,self.state)
     def dc(self,*args,envfile=None,override=None):
         cmd=['docker','compose','--project-directory',str(self.root),'-p',self.project,'--env-file',str(envfile or self.root/'.env'),'-f',str(self.root/'docker-compose.yml')]
+        local=self.compose_override()
+        if local:cmd+=['-f',str(local)]
         if override:cmd+=['-f',str(override)]
         return cmd+list(args)
     def run(self,args,op,**kwargs):return self.runner.run(args,op=op,**kwargs)
@@ -79,9 +85,78 @@ class Workflow:
     def envfile(self,path,values):
         if any('\n' in str(v) or '\r' in str(v) for v in values.values()):raise Halt('multiline_environment_not_supported')
         atomic(path,''.join(k+'='+str(v)+'\n' for k,v in values.items()))
+    def compose_override(self):
+        path=self.root/COMPOSE_OVERRIDE
+        if path.is_symlink():raise Halt('unsafe_compose_override')
+        if not path.exists():return None
+        info=path.stat()
+        if not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+            raise Halt('private_compose_override_required')
+        return path
+
+    def configuration_hashes(self):
+        names=['.env','docker-compose.yml']
+        if self.compose_override():names.append(COMPOSE_OVERRIDE)
+        if any((self.root/name).is_symlink() for name in names):raise Halt('unsafe_deployment_path')
+        return {name:sha(self.root/name) for name in names}
+
+    def journal_binding(self,backend):
+        env=dict(v.split('=',1) for v in backend['Config']['Env'])
+        target,anchor=(env.get(key,'') for key in ('CW_DELETION_JOURNAL_DIR','CW_DELETION_DEPLOYMENT_ID'))
+        mounts=[m for m in backend['Mounts'] if m['Destination']==JOURNAL_TARGET]
+        if not (target or anchor or mounts):return None
+        if target!=JOURNAL_TARGET or not anchor or not env.get('AUTH_SECRET') or len(mounts)!=1:
+            raise Halt('retention_journal_binding_missing')
+        mount=mounts[0]
+        volume=mount.get('Name')
+        if mount.get('Type')!='volume' or not volume or volume in (self.profile['uploads_volume'],self.profile['db_volume']):
+            raise Halt('retention_journal_requires_separate_named_volume')
+        return {'volume':volume,'target':target,'rw':bool(mount.get('RW')),
+                'anchor_fingerprint':hashlib.sha256(anchor.encode()).hexdigest(),
+                'auth_fingerprint':hashlib.sha256(env['AUTH_SECRET'].encode()).hexdigest()}
+
+    def guard_journal_compose(self,backend,config,binding):
+        service=config['services']['backend']
+        running=dict(v.split('=',1) for v in backend['Config']['Env'])
+        env=service.get('environment',{})
+        mounts=[m for m in service.get('volumes',[]) if m.get('target')==JOURNAL_TARGET]
+        fields=('CW_DELETION_JOURNAL_DIR','CW_DELETION_DEPLOYMENT_ID')
+        if not binding:
+            if mounts or any(env.get(k) for k in fields):
+                raise Halt('retention_journal_not_in_running_backend')
+            return
+        if any(env.get(k)!=running[k] for k in (*fields,'AUTH_SECRET')) or len(mounts)!=1:
+            raise Halt('retention_journal_not_in_resolved_compose')
+        mount=mounts[0]
+        volume=config.get('volumes',{}).get(mount.get('source'),{})
+        if mount.get('type')!='volume' or volume.get('name')!=binding['volume'] or bool(not mount.get('read_only'))!=binding['rw']:
+            raise Halt('retention_journal_mount_drift')
+
+    def journal_probe(self,copy_to_clone=False):
+        binding=self.state.get('journal')
+        if not binding:return None
+        self.run(['docker','volume','inspect',binding['volume']],'retention_volume_exists')
+        args=['docker','run','--rm','--pull','never','--network','none',
+              '--env-file',str(self.job/'probe.env'),'--mount',
+              f"type=volume,source={binding['volume']},target={JOURNAL_TARGET},readonly,volume-nocopy",
+              '-v',str(self.runtime)+':/upgrade-runtime.py:ro']
+        if copy_to_clone:
+            args+=['-v',self.prefix+'_journal:/clone-journal',
+                   '-v',str(self.job/'clone.env')+':/clone-journal.env:ro']
+        return self.js(args+[self.state['old']['backend']['Image'],'python','/upgrade-runtime.py',
+                            'journal-copy' if copy_to_clone else 'journal-inspect'],'retention_journal_probe')
+
+    def clone_journal_mount(self):
+        return ['-v',self.prefix+'_journal:'+JOURNAL_TARGET+':ro'] if self.state.get('journal') else []
+
+    def verify_journal_point(self):
+        if self.state.get('journal') and self.journal_probe()!=json.loads((self.job/'backup/journal-before.json').read_text()):
+            raise Halt('retention_journal_changed_since_backup')
+
     def clean_checkout(self):
         status=self.run(['git','status','--porcelain'],'git_status').stdout.decode().splitlines()
         owned={'.cw2-upgrade.json','.cw2-upgrade.lock','.cw2-launch.lock','.cw2-active-job','.upgrade-completed.json'}
+        if self.compose_override():owned.add(COMPOSE_OVERRIDE)
         if any(not (line.startswith('?? ') and line[3:] in owned) for line in status):raise Halt('dirty_deployment_checkout')
 
     def preflight(self,tag,allow_prerelease=False):
@@ -109,6 +184,8 @@ class Workflow:
             meta=self.js(['docker','image','inspect',old[service]['Image']],'old_image')[0]
             if meta['Config'].get('Labels',{}).get('org.opencontainers.image.revision')!=sha_old:raise Halt('old_image_revision_drift')
         config=self.js(self.dc('config','--format','json'),'compose_config')
+        binding=self.journal_binding(old['backend'])
+        self.guard_journal_compose(old['backend'],config,binding)
         for service in ('backend','db'):
             running=dict(v.split('=',1) for v in old[service]['Config']['Env'])
             if any(str(v)!=running.get(k) for k,v in config['services'][service].get('environment',{}).items()):raise Halt('runtime_environment_drift')
@@ -119,7 +196,7 @@ class Workflow:
         if shutil.disk_usage(self.root).free<minimum:raise Halt('insufficient_host_capacity')
         # Persist only operational metadata; container env/config goes to dedicated private files below.
         self.state.update(release=identity,images=images,old={s:{k:c[k] for k in ('Id','Image')} for s,c in old.items()},
-            network=next(iter(networks)),old_sha=sha_old,config_hashes={x:sha(self.root/x) for x in ('.env','docker-compose.yml')},
+            network=next(iter(networks)),old_sha=sha_old,config_hashes=self.configuration_hashes(),journal=binding,
             minimum_bytes=minimum)
         for s,c in old.items():
             for suffix,values in [('env',dict(v.split('=',1) for v in c['Config']['Env']))]:
@@ -127,6 +204,7 @@ class Workflow:
         backend_env=dict(v.split('=',1) for v in old['backend']['Config']['Env'])
         backend_env['ERROR_REPORT_ENABLED']='false';self.envfile(self.job/'probe.env',backend_env)
         atomic(self.job/'compose-private.json',config)
+        if binding:self.journal_probe()
         self.save()
         return {'tag':tag,'commit':identity['commit'],'ci':identity['ci'],'images':images,'minimum_free_bytes':minimum,'actual_free_bytes':shutil.disk_usage(self.root).free}
     def stage(self,name,fn):
@@ -292,6 +370,7 @@ class Workflow:
         try:
             self.probe(['snapshot'],output=backup/'database-before.json')
             self.probe(['files'],output=backup/'files-before.json')
+            if self.state.get('journal'):atomic(backup/'journal-before.json',self.journal_probe())
             # Reject unrelated direct PG writers in a claimed maintenance window.
             query='SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type=\'client backend\''
             p=self.run(['docker','exec',self.state['old']['db']['Id'],'sh','-c','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c '+__import__('shlex').quote(query)],'database_exclusive')
@@ -305,10 +384,15 @@ class Workflow:
             with zipfile.ZipFile(backup/'application.zip') as z:
                 if z.testzip():raise Halt('application_zip_corrupt')
             self.run(['docker','exec','-i',self.state['old']['db']['Id'],'pg_restore','--list'],'dump_catalog',stdin=backup/'database.dump')
-            for name in ('.env','docker-compose.yml','.deployed_sha','VERSION'):
+            config_hashes=self.configuration_hashes()
+            if config_hashes!=self.state['config_hashes']:raise Halt('backup_configuration_changed')
+            for name in (*config_hashes,'.deployed_sha','VERSION'):
                 atomic(backup/name,(self.root/name).read_text())
+            if any(sha(backup/name)!=value for name,value in config_hashes.items()):
+                raise Halt('backup_configuration_changed')
             self.probe(['snapshot'],output=self.job/'backup-after.json');self.probe(['files'],output=self.job/'backup-files-after.json')
             if json.loads((backup/'database-before.json').read_text())!=json.loads((self.job/'backup-after.json').read_text()) or json.loads((backup/'files-before.json').read_text())!=json.loads((self.job/'backup-files-after.json').read_text()):raise Halt('backup_concurrent_change')
+            self.verify_journal_point()
             checksums={p.name:sha(p) for p in backup.iterdir() if p.is_file()}
             atomic(backup/'complete.json',{'owner':self.profile['engine_id']+':'+self.project,'checksums':checksums,'restore_verified':False})
             self.state['backup_verified']=True;self.save()
@@ -316,12 +400,14 @@ class Workflow:
     def verify_backup(self):
         directory=self.job/'backup';meta=json.loads((directory/'complete.json').read_text())
         required={'database.dump','uploads.tar','application.zip','.env','docker-compose.yml','.deployed_sha','VERSION','database-before.json','files-before.json'}
+        if COMPOSE_OVERRIDE in self.state.get('config_hashes',{}):required.add(COMPOSE_OVERRIDE)
+        if self.state.get('journal'):required.add('journal-before.json')
         if set(meta['checksums'])!=required:raise Halt('backup_manifest_incomplete')
         if any((directory/n).is_symlink() or sha(directory/n)!=h for n,h in meta['checksums'].items()):raise Halt('backup_checksum_mismatch')
         return meta
     def clone_probe(self,action,**kwargs):return self.probe(action,clone=True,**kwargs)
     def clone_cleanup(self):
-        for kind,names in [('container',[self.prefix+'_api',self.prefix+'_db']),('volume',[self.prefix+'_pg',self.prefix+'_uploads']),('network',[self.prefix+'_net'])]:
+        for kind,names in [('container',[self.prefix+'_api',self.prefix+'_db']),('volume',[self.prefix+'_pg',self.prefix+'_uploads',self.prefix+'_journal']),('network',[self.prefix+'_net'])]:
             for name in names:
                 p=self.run(['docker',kind,'inspect',name],'clone_owned_inspect',check=False)
                 if p.returncode:continue
@@ -330,16 +416,24 @@ class Workflow:
                 args=['docker',kind,'rm']+(['-f'] if kind=='container' else [])+[name]
                 self.run(args,'cleanup_owned_clone',timeout=60)
     def clone(self):
-        self.verify_backup();self.clone_cleanup()
+        self.verify_backup();self.verify_journal_point();self.clone_cleanup()
         self.create_clone_network()
-        for name in ('pg','uploads'):self.run(['docker','volume','create','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_'+name],'isolated_volume')
+        for name in ('pg','uploads',*(['journal'] if self.state.get('journal') else [])):
+            self.run(['docker','volume','create','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_'+name],'isolated_volume')
         pw=secrets.token_hex(24);dbname='cw_upgrade_'+self.state['id']
         self.envfile(self.job/'clone-db.env',{'POSTGRES_USER':'cw_upgrade','POSTGRES_PASSWORD':pw,'POSTGRES_DB':dbname})
         values=dict(line.split('=',1) for line in (self.job/'probe.env').read_text().splitlines())
         values.update(DATABASE_URL=f'postgresql+psycopg://cw_upgrade:{pw}@db:5432/{dbname}',CW_UPGRADE_ISOLATED='1',CW_CLONE_API=self.prefix+'_api')
         values.pop('CW_BUILD_COMMIT',None)
         values['AUTH_SECRET']=secrets.token_urlsafe(48)
+        if self.state.get('journal'):
+            values['CW_DELETION_DEPLOYMENT_ID']='isolated-'+self.state['id']
         self.envfile(self.job/'clone.env',values)
+        if self.state.get('journal'):
+            copied=self.journal_probe(copy_to_clone=True)
+            if copied['source']!=json.loads((self.job/'backup/journal-before.json').read_text()):raise Halt('clone_journal_source_drift')
+            self.state['clone_journal']={'verified':True,'entries':copied['source']['entries']}
+            self.save()
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_db','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--network-alias','db','--env-file',str(self.job/'clone-db.env'),'-v',self.prefix+'_pg:/var/lib/postgresql/data',self.state['old']['db']['Image']],'clone_postgres')
         self.wait_postgres(dbname,'clone_pg_ready')
@@ -358,7 +452,7 @@ class Workflow:
         self.clone_probe(['files'],output=self.job/'guarded-files.json')
         target_api=['docker','run','-d','--pull','never','--name',self.prefix+'_api','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--env-file',str(self.job/'clone.env'),'-v',self.prefix+'_uploads:/data/uploads',
-            '-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['images']['backend']['config'],'python','/upgrade-runtime.py','serve']
+            *self.clone_journal_mount(),'-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['images']['backend']['config'],'python','/upgrade-runtime.py','serve']
         self.run(target_api,'clone_full_lifespan')
         self.wait_clone();self.state['migration']=self.clone_probe(['compare'],reference='guarded-before.json')
         baseline=self.clone_probe(['snapshot'])
@@ -377,7 +471,7 @@ class Workflow:
         prior=self.clone_probe(['snapshot'])
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_api','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--env-file',str(self.job/'clone.env'),'-v',self.prefix+'_uploads:/data/uploads',
-            '-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['old']['backend']['Image'],'python','/upgrade-runtime.py','serve'],'old_runtime_on_migrated_copy')
+            *self.clone_journal_mount(),'-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['old']['backend']['Image'],'python','/upgrade-runtime.py','serve'],'old_runtime_on_migrated_copy')
         self.wait_clone(old=True);time.sleep(35)
         if self.clone_probe(['snapshot'])!=prior:raise Halt('old_runtime_changes_migrated_data')
         self.run(['docker','rm','-f',self.prefix+'_api'],'replace_old_clone')
@@ -420,10 +514,13 @@ class Workflow:
     def switch(self):
         self.verify_backup()
         if not json.loads((self.job/'backup/complete.json').read_text())['restore_verified']:raise Halt('rehearsal_required')
-        if any(sha(self.root/n)!=h for n,h in self.state['config_hashes'].items()):raise Halt('precut_configuration_changed')
+        if self.configuration_hashes()!=self.state['config_hashes']:raise Halt('precut_configuration_changed')
+        if self.journal_binding(self.container('backend'))!=self.state.get('journal'):
+            raise Halt('precut_retention_journal_drift')
         self.stop_old()
         # Revalidate after stopping all source writers, immediately before any switch.
         if self.probe(['snapshot'])!=json.loads((self.job/'backup/database-before.json').read_text()) or self.probe(['files'])!=json.loads((self.job/'backup/files-before.json').read_text()):raise Halt('precut_data_delta_new_backup_required')
+        self.verify_journal_point()
         atomic(self.job/'precut.json',{'database_equal':True,'files_equal':True,'at':time.time()})
         self.probe(['marker','set',self.state['id']],rw=True)
         self.state['cut_intent']=True;self.save()
@@ -452,6 +549,8 @@ class Workflow:
             c=self.container(s)
             if c['Image']!=self.state['images'][s]['config'] or c['RestartCount'] or c['State']['OOMKilled']:raise Halt('target_runtime_identity')
         if self.container('db')['Id']!=self.state['old']['db']['Id']:raise Halt('database_container_changed')
+        if self.journal_binding(self.container('backend'))!=self.state.get('journal'):raise Halt('target_retention_journal_drift')
+        self.verify_journal_point()
         self.http('/api/auth/me',503)
         # Fixed runtime executes in the new image for exact migrations; old probe image remains read-only for snapshots.
         atomic(self.job/'production-before.json',json.loads((self.job/'backup/database-before.json').read_text()))
@@ -489,12 +588,17 @@ class Workflow:
             # No automatic DROP/schema overwrite: additive migration can remain for the old version if checked in clone.
             # Validate old-image start on migrated clone before this path is ever considered safe.
             if not self.state.get('old_on_migrated_verified'):raise Halt('old_version_migrated_schema_not_verified')
+            self.verify_journal_point()
+            overlay=self.compose_override()
+            if (sha(overlay) if overlay else None)!=self.state['config_hashes'].get(COMPOSE_OVERRIDE):
+                raise Halt('rollback_compose_override_changed')
             self.run(['git','checkout','--detach',self.state['old_sha']],'restore_old_checkout')
             atomic(self.root/'.env',(self.job/'backup/.env').read_text())
             atomic(self.root/'.deployed_sha',(self.job/'backup/.deployed_sha').read_text())
             self.probe(['marker','clear',self.state['id']],rw=True)
             override=self.job/'old-images.json';atomic(override,{'services':{s:{'image':self.state['old'][s]['Image']} for s in ('backend','frontend')}})
             self.run(self.dc('up','-d','--no-deps','--no-build','--pull','never','--force-recreate','backend','frontend',override=override),'safe_image_rollback')
+            if self.journal_binding(self.container('backend'))!=self.state.get('journal'):raise Halt('rollback_retention_journal_drift')
             self.state['cut_intent']=False
         elif self.state.get('source_stopped'):self.restart_old()
         self.state['status']='stopped_old_service_restored';self.save()
@@ -525,7 +629,7 @@ class Workflow:
             self.clean_checkout()
             if not self.state.get('cut_intent'):
                 if self.run(['git','rev-parse','HEAD'],'resume_head').stdout.decode().strip()!=self.state['old_sha']:raise Halt('resume_source_head_changed')
-                if any(sha(self.root/n)!=h for n,h in self.state['config_hashes'].items()):raise Halt('resume_configuration_changed')
+                if self.configuration_hashes()!=self.state['config_hashes']:raise Halt('resume_configuration_changed')
                 for service in ('backend','frontend','db'):
                     c=self.inspect(self.state['old'][service]['Id']) if self.state.get('source_stopped') and service!='db' else self.container(service)
                     if c['Id']!=self.state['old'][service]['Id'] or c['Image']!=self.state['old'][service]['Image']:raise Halt('resume_source_container_changed')
