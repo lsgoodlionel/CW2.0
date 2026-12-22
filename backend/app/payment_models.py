@@ -12,7 +12,7 @@ class PaymentConfig(Base):
     id: Mapped[str]=mapped_column(String(32),primary_key=True,default=ident)
     provider: Mapped[str]=mapped_column(String(20),index=True)
     environment: Mapped[str]=mapped_column(String(20),default='production')
-    app_id: Mapped[str]=mapped_column(String(80),default='')
+    app_id: Mapped[str]=mapped_column(String(300),default='')
     merchant_id: Mapped[str]=mapped_column(String(80),default='')
     signing_mode: Mapped[str]=mapped_column(String(30),default='certificate')
     encryption_mode: Mapped[str]=mapped_column(String(20),default='AES')

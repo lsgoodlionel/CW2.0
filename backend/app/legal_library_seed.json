@@ -11082,7 +11082,7 @@
     },
     {
       "path": "backend/app/init_db.py",
-      "sha256": "791de8ceb5753ae4355e0dcb87c97ec652efbb367b0a1f34aa6a815232ceab32",
+      "sha256": "918b89b6dd2470fcbe2ca94436b1b030e3919ee1cd5765b567917c6fb29371f5",
       "symbols": [
         {
           "name": "init_db",
@@ -11102,51 +11102,55 @@
         },
         {
           "name": "_migrate_tenant_id",
-          "line": 237
+          "line": 238
         },
         {
           "name": "_migrate_unique_constraints",
-          "line": 257
+          "line": 258
+        },
+        {
+          "name": "_widen_payment_app_id",
+          "line": 296
         },
         {
           "name": "_relax_attachment_voucher",
-          "line": 295
+          "line": 306
         },
         {
           "name": "_seed_accounts",
-          "line": 309
+          "line": 320
         },
         {
           "name": "_seed_company",
-          "line": 327
+          "line": 338
         },
         {
           "name": "_seed_super_admin",
-          "line": 333
+          "line": 344
         },
         {
           "name": "_seed_roles",
-          "line": 357
+          "line": 368
         },
         {
           "name": "_seed_subaccounts",
-          "line": 389
+          "line": 400
         },
         {
           "name": "_backfill_approval_perms",
-          "line": 416
+          "line": 427
         },
         {
           "name": "_seed_workflow",
-          "line": 442
+          "line": 453
         },
         {
           "name": "_backfill_employee_positions",
-          "line": 449
+          "line": 460
         },
         {
           "name": "_backfill_entry_sub_account_id",
-          "line": 469
+          "line": 480
         }
       ],
       "usage_indices": [
@@ -13086,7 +13090,7 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "76835002f7e144887cc5451ee4c68ea13ebdad1ea1bfa1bf37d4c8a1c78143de",
+      "sha256": "894965c41815697d9e83ae2bc7e3a86d0d9b91a967923b8dcb180f358c6d14b8",
       "symbols": [
         {
           "name": "bounded_body",
@@ -13118,67 +13122,67 @@
         },
         {
           "name": "platform_orders",
-          "line": 106
+          "line": 107
         },
         {
           "name": "platform_refresh",
-          "line": 110
+          "line": 111
         },
         {
           "name": "platform_order_detail",
-          "line": 117
+          "line": 118
         },
         {
           "name": "ManualResolution",
-          "line": 128
+          "line": 129
         },
         {
           "name": "manual_resolution",
-          "line": 134
+          "line": 135
         },
         {
           "name": "billing",
-          "line": 151
+          "line": 152
         },
         {
           "name": "QuoteIn",
-          "line": 164
+          "line": 165
         },
         {
           "name": "OrderIn",
-          "line": 167
+          "line": 168
         },
         {
           "name": "price_quote",
-          "line": 176
+          "line": 177
         },
         {
           "name": "order_create",
-          "line": 180
+          "line": 181
         },
         {
           "name": "order_read",
-          "line": 188
+          "line": 189
         },
         {
           "name": "ArchiveIn",
-          "line": 198
+          "line": 199
         },
         {
           "name": "archive_order",
-          "line": 203
+          "line": 204
         },
         {
           "name": "order_checkout",
-          "line": 210
+          "line": 211
         },
         {
           "name": "order_refresh",
-          "line": 215
+          "line": 216
         },
         {
           "name": "notify",
-          "line": 220
+          "line": 221
         }
       ],
       "usage_indices": [
@@ -14487,7 +14491,7 @@
     },
     {
       "path": "backend/app/stripe_gateway.py",
-      "sha256": "6719d81ffa66d57c3af7c2315e55cd178402d7ab3c0b3acdda43e53a61a79c9b",
+      "sha256": "dfa19f6a8d62cd22280103025314b1cd9a4c8d8c214bdc470cc4ac196177b2a9",
       "symbols": [
         {
           "name": "call",
@@ -14499,19 +14503,19 @@
         },
         {
           "name": "checkout",
-          "line": 28
+          "line": 33
         },
         {
           "name": "query",
-          "line": 47
+          "line": 52
         },
         {
           "name": "normalized",
-          "line": 54
+          "line": 59
         },
         {
           "name": "verified_event",
-          "line": 76
+          "line": 81
         }
       ],
       "usage_indices": [],

@@ -137,3 +137,91 @@ def test_stripe_closed_unpaid_session_has_stable_identity():
     c=SimpleNamespace(environment='sandbox',merchant_id='acct_synthetic')
     result=stripe.normalized(c,dict(id='cs_expired',mode='payment',livemode=False,client_reference_id='CWexpired',payment_status='unpaid',status='expired',amount_total=500,currency='cny',payment_intent=None))
     assert result['trade_status']=='CLOSED' and result['trade_no']=='cs_expired' and result['paid_timestamp'] is None
+
+
+def test_stripe_sandbox_account_probe_is_read_only_and_bound_to_saved_configuration(ledger, monkeypatch):
+    from app import auth_svc
+    from app.payment_models import PaymentOrder
+    from tests.test_payments import http_app
+
+    db, _, actor, _ = ledger
+    settings = dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic', environment='sandbox',
+                    public_origin='https://billing.example.test:15008', encryption_mode='none', enabled=False)
+    cfg.save(db, 'stripe', settings, dict(stripe_secret_key='rk_test_synthetic',
+                                         stripe_webhook_secret='whsec_synthetic'))
+    calls = []
+
+    def account_read(material, method, path):
+        calls.append((method, path))
+        assert material['stripe_secret_key'].startswith('rk_test_')
+        return dict(id='acct_synthetic', charges_enabled=True, country='US', default_currency='usd',
+                    unrelated_private_profile='must-not-be-returned')
+
+    monkeypatch.setattr(stripe, 'call', account_read)
+    client = http_app(ledger, monkeypatch)
+    headers = {'Authorization': 'Bearer ' + auth_svc.make_token(actor.id)}
+    response = client.post('/api/platform/payments/stripe/test', headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['ok'] and result['account_country'] == 'US' and result['account_default_currency'] == 'USD'
+    assert len(result['diagnostic_id']) == 12 and result['elapsed_ms'] >= 0
+    assert 'unrelated_private_profile' not in response.text
+    assert calls == [('GET', '/account')] and db.query(PaymentOrder).count() == 0
+    assert not cfg.get_current(db, 'stripe').enabled
+    cfg.save(db, 'stripe', {'merchant_id': 'acct_different'})
+    assert cfg.get_current(db, 'stripe').connection_test == {}
+    bad = client.post('/api/platform/payments/stripe/test', headers=headers)
+    assert bad.status_code == 200 and not bad.json()['ok']
+    assert bad.json()['diagnostic_id'] != result['diagnostic_id']
+
+
+def test_stripe_publishable_key_fits_old_postgresql_install_after_migration(ledger):
+    from sqlalchemy import inspect, text
+    from app.init_db import _widen_payment_app_id
+    from app.payment_models import PaymentConfig
+
+    db, _, _, engine = ledger
+    prior = cfg.get_current(db, 'alipay')
+    old_identity = (prior.id, prior.app_id, prior.encrypted_material)
+    alpha = 'pk_test_' + ('A' * 99)
+    values = dict(app_id=alpha, merchant_id='acct_synthetic', environment='sandbox',
+                  public_origin='https://billing.example.test', enabled=False)
+    materials = dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic')
+    db.commit()
+    if engine.dialect.name == 'postgresql':
+        import importlib.util
+        from pathlib import Path
+
+        from sqlalchemy.exc import DataError
+        from app.tenant import set_current_tenant
+        from app.workflow_presets import ensure_defaults
+
+        runtime_path = Path(__file__).resolve().parents[2] / 'scripts' / 'upgrade-runtime.py'
+        spec = importlib.util.spec_from_file_location('stripe_upgrade_fixture', runtime_path)
+        runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runtime)
+        tenant = ledger[1]
+        set_current_tenant(tenant.id)
+        ensure_defaults(db)
+        db.commit()
+        set_current_tenant(None)
+        with engine.begin() as conn:
+            conn.execute(text('ALTER TABLE payment_configs ALTER COLUMN app_id TYPE VARCHAR(80)'))
+        with pytest.raises(DataError):
+            cfg.save(db, 'stripe', values, materials)
+        db.rollback()
+        before = runtime.snapshot(engine)
+        for _ in range(2):
+            pg_schema = inspect(engine)
+            _widen_payment_app_id(engine, pg_schema, set(pg_schema.get_table_names()))
+        col = next(c for c in inspect(engine).get_columns('payment_configs') if c['name'] == 'app_id')
+        assert col['type'].length == 300
+        after = runtime.snapshot(engine)
+        assert runtime.expected(before, after, engine) == {'payment_configs.widened_columns':['app_id']}
+        assert before['tables']['payment_configs']['rows'] == after['tables']['payment_configs']['rows']
+
+    config = cfg.save(db, 'stripe', values, materials)
+    assert config['app_id'] == alpha and config['validation']['ready'] and not config['enabled']
+    db.expire_all()
+    previous = db.get(PaymentConfig, old_identity[0])
+    assert (previous.id, previous.app_id, previous.encrypted_material) == old_identity
