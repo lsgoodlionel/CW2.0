@@ -1,7 +1,6 @@
 """平台整站加密备份：排队、定时、可核验保留策略及只读下载。"""
 import json
 import os
-import re
 import shutil
 import tempfile
 import threading
@@ -128,18 +127,13 @@ def settings_view(db=Depends(get_db),_=Depends(require_super_admin)):return publ
 
 @router.post('/public-key')
 async def parse_public_key(file:UploadFile=File(...),_=Depends(require_super_admin)):
-    raw=await file.read(20001)
     try:
-        if len(raw)>20000:raise ValueError()
-        text=raw.decode('utf-8-sig')
-        if 'PRIVATE KEY' in text or 'CERTIFICATE' in text:raise ValueError()
-        found=re.findall(r'-----BEGIN (?:RSA )?PUBLIC KEY-----[\s\S]*?-----END (?:RSA )?PUBLIC KEY-----',text)
-        if len(found)!=1:raise ValueError()
-        key,fingerprint=archive.public_key(found[0])
-        from cryptography.hazmat.primitives import serialization
-        pem=key.public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-        return dict(public_key_pem=pem,fingerprint=fingerprint,message='已识别RSA恢复公钥；执行时仍核对部署负责人指纹')
-    except (ValueError,UnicodeError,TypeError):raise HTTPException(422,'未识别唯一有效RSA 2048位以上公钥；请上传仅含公钥的TXT、PEM或PUB文件，不能上传私钥或支付证书') from None
+        pem, fingerprint, key_size = archive.parse_public_key_text(await file.read(20001))
+    except (ValueError, TypeError):
+        raise HTTPException(422, '未能识别唯一有效的 RSA 2048 位以上恢复公钥。支持 PEM 或仅含 Base64 公钥正文的 TXT，不能上传私钥或支付证书') from None
+    return dict(public_key_pem=pem, fingerprint=fingerprint,
+                message=f'已识别 RSA {key_size} 位恢复公钥；保存后仍须核对部署负责人指纹')
+
 
 @router.put('')
 def save(payload:BackupSettingsIn,db=Depends(get_db),user=Depends(require_super_admin)):
