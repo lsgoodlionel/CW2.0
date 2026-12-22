@@ -619,6 +619,7 @@ python3 /fixed-release/scripts/safe-upgrade.py --app-dir /existing/CW2.0 --statu
 python3 /fixed-release/scripts/safe-upgrade.py --app-dir /existing/CW2.0 --resume --job /absolute/job</code></pre>
 <p>新任务可用 <code>--clone-subnet</code> 指定私有 IPv4 网段。恢复前会比对宿主路由表和所有 Docker 网络，冲突时停止。数据库须通过最终 TCP 连接对目标库连续查询成功才开始恢复。查看任务 logs 下的 stdout.jsonl 和 stderr.jsonl，可按同一诊断编号关联阶段、退出码、耗时及脱敏错误类别。</p>
 <p>--check/--dry-run 不拉镜像、不切源码/容器或写业务；--start 后台运行并使用互斥锁、原子 checkpoint、exit.json 和双流摘要日志。备份时停写，取得原生 PG、附件、私有配置及补充 ZIP 后及时恢复旧服务。新独占 internal 副本真实恢复，首 HTTP 前暂停复制的外发/自动备份/自动续费并撤销旧会话；完整五 worker 稳定与重启、旧 ID/字段及精确迁移全部验证后，最终停写重核增量，再切换。</p>
+<p>若正式环境使用独立留存卷，请保留私有 <code>docker-compose.override.yml</code>。升级、回切时校验覆盖文件、原卷、部署锚、认证密钥和指令摘要。隔离恢复使用新卷和新部署锚，首个请求前重放验证后的指令。普通备份只保存指令摘要，正式指令卷独立保管。</p>
 <p>维护闸门中校验镜像/版本、数据/文件、公开 HTTPS 请求确实命中目标后才开放业务；运行版本标记与最终完成标记分开。失败在能证明无业务增量且旧镜像兼容时安全回切，未知变化保留维护状态交人工，禁止自动覆盖新账。最新成功恢复点保留3份，失败现场及诊断日志保留。</p>
 <div class="warn">真实升级仍由运维窗口按本人授权执行。健康200、镜像存在、Release存在均不代表真实签约扣款、邮件/远程备份或本人财务签收通过。SaaS企业ZIP不能替代全站原生恢复。</div>
 
