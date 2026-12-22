@@ -41,7 +41,7 @@ def isolated_stack(tmp_path_factory):
         def probe(action):return json.loads(command(base()+['python','/workspace/scripts/upgrade-runtime.py',*action]).stdout)
         python("from app import main;from app.init_db import init_db;init_db()")
         # Simulate the pre-upgrade schema with original tenant and approval rows.
-        python("from app.database import engine;from sqlalchemy import text;\nwith engine.begin() as c:\n for n in ('renewal_cycles','subscription_renewals','registration_agreements','refund_settlements','data_lifecycle_requests'):c.execute(text('DROP TABLE '+n))\n for n in ('tenants','users'):c.execute(text('ALTER TABLE '+n+' DROP COLUMN lifecycle_ref'))\n c.execute(text('ALTER TABLE workflow_instances DROP COLUMN counterparty_change'))")
+        python("from app.database import engine;from sqlalchemy import text;\nwith engine.begin() as c:\n for n in ('renewal_cycles','subscription_renewals','registration_agreements','refund_settlements','data_lifecycle_requests'):c.execute(text('DROP TABLE '+n))\n for n in ('tenants','users'):c.execute(text('ALTER TABLE '+n+' DROP COLUMN lifecycle_ref'))\n c.execute(text('ALTER TABLE workflow_instances DROP COLUMN counterparty_change'))\n c.execute(text('ALTER TABLE payment_configs ALTER COLUMN app_id TYPE VARCHAR(80)'))")
         yield directory,prefix,base,python,probe,names
     finally:
         for name in names:command(['docker','rm','-f',name],check=False)
@@ -87,7 +87,7 @@ def test_guards_precede_first_http_and_revoke_copied_session(isolated_stack):
         'subscription_renewals':0,'renewal_cycles':0,'registration_agreements':0,
         'refund_settlements':0,'data_lifecycle_requests':0,
         'tenants.columns':['lifecycle_ref'],'users.columns':['lifecycle_ref'],
-        'workflow_instances.columns':['counterparty_change'],
+        'workflow_instances.columns':['counterparty_change'],'payment_configs.widened_columns':['app_id'],
     }
     assert probe(['session-test'])=={'synthetic_only':True,'old_session':401,'login':200,'new_session':200}
     baseline=probe(['snapshot']);time.sleep(35)
@@ -134,13 +134,14 @@ def test_docker_failure_injections_restore_service_and_block_cutover(isolated_st
     profile={'project':'synthetic','engine_id':'synthetic','uploads_volume':prefix+'_uploads'}
     workflow=Workflow(root,profile,job)
     image=json.loads(command(['docker','image','inspect',API_IMAGE]).stdout)[0]['Id']
-    workflow.state.update(minimum_bytes=1,old={'db':{'Id':prefix+'_db'},'backend':{'Id':source,'Image':image}},network=prefix+'_net',config_hashes={})
+    workflow.state.update(minimum_bytes=1,old={'db':{'Id':prefix+'_db'},'backend':{'Id':source,'Image':image}},network=prefix+'_net',config_hashes=workflow.configuration_hashes())
     atomic(job/'probe.env','DATABASE_URL=postgresql+psycopg://cw_upgrade:synthetic-only@db:5432/cw_upgrade_acceptance\nUPLOAD_DIR=/data/uploads\nDEPLOY_MODE=saas\nAUTH_SECRET=synthetic-upgrade-only\n')
     def live_probe(action,output=None,**kwargs):
         result=probe(action)
         if output:atomic(output,result);return
         return result
     monkeypatch.setattr(workflow,'probe',live_probe)
+    monkeypatch.setattr(workflow,'container',lambda s:json.loads(command(['docker','inspect',source]).stdout)[0])
     def stop():
         workflow.state['source_stopped']=True;workflow.save();command(['docker','stop',source])
     def restore():
@@ -161,3 +162,73 @@ def test_docker_failure_injections_restore_service_and_block_cutover(isolated_st
     workflow.recover()
     assert json.loads(command(['docker','inspect',source]).stdout)[0]['State']['Running']
     assert not (job/'completed.json').exists() and not workflow.state.get('cut_intent')
+
+
+def test_retention_overlay_switch_rollback_and_isolated_copy(tmp_path):
+    """Use distinct Docker volumes and the same Compose argument builder as production."""
+    from upgrade_ops.core import atomic
+    from upgrade_ops.workflow import Workflow
+
+    project='cwret'+secrets.token_hex(4)
+    source=project+'_source'
+    clone=project+'_clone'
+    target='/data/deletion-journal'
+    workflow=Workflow(tmp_path,{'project':project,'uploads_volume':'unrelated_uploads','db_volume':'unrelated_pg'},tmp_path/'job')
+    atomic(tmp_path/'.env','AUTH_SECRET=synthetic-source-only\n')
+    atomic(tmp_path/'docker-compose.yml',{
+        'services':{'backend':{'image':API_IMAGE,'network_mode':'none','working_dir':'/workspace/backend','command':['sleep','600']}}})
+    atomic(tmp_path/'docker-compose.override.yml',{
+        'services':{'backend':{'environment':{'AUTH_SECRET':'${AUTH_SECRET}',
+            'CW_DELETION_JOURNAL_DIR':target,'CW_DELETION_DEPLOYMENT_ID':'synthetic-source-anchor',
+            'CW_UPGRADE_APP_ROOT':'/workspace/backend','PYTHONPATH':'/workspace/backend','UPLOAD_DIR':'/data/uploads'},
+            'volumes':['journal:'+target,str(ROOT)+':/workspace:ro']}},
+        'volumes':{'journal':{'external':True,'name':source}}})
+    rollback=tmp_path/'rollback.json'
+    # A unique image reference forces Compose to resolve and honor a final rollback overlay.
+    old_ref=project+'-backend:rollback'
+    command(['docker','image','tag',API_IMAGE,old_ref])
+    atomic(rollback,{'services':{'backend':{'image':old_ref}}})
+    command(['docker','volume','create',source])
+    command(['docker','volume','create',clone])
+    try:
+        command(workflow.dc('up','-d','--pull','never'))
+        cid=command(workflow.dc('ps','-q','backend')).stdout.decode().strip()
+        seed=(
+            'from app import data_lifecycle as l;from pathlib import Path;import os;'
+            'p=Path(os.environ["CW_DELETION_JOURNAL_DIR"]);p.chmod(0o700);'
+            'marker=p/"deployment-id";marker.write_text(os.environ["CW_DELETION_DEPLOYMENT_ID"]);marker.chmod(0o600);'
+            'ident="d"*32;'
+            'l.write_intent(p/(ident+".json"),{"id":ident,"deployment":os.environ["CW_DELETION_DEPLOYMENT_ID"],"scope":"account"});'
+            'l.write_intent(p/(ident+".hold"),{"id":ident,"deployment":os.environ["CW_DELETION_DEPLOYMENT_ID"],"active":False})'
+        )
+        command(['docker','exec',cid,'python','-c',seed])
+        def inspect_container():
+            container=command(workflow.dc('ps','-q','backend')).stdout.decode().strip()
+            return json.loads(command(['docker','inspect',container]).stdout)[0]
+        before=workflow.journal_binding(inspect_container())
+        config=json.loads(command(workflow.dc('config','--format','json')).stdout)
+        workflow.guard_journal_compose(inspect_container(),config,before)
+        tool=['python','/workspace/scripts/upgrade-runtime.py']
+        original=json.loads(command(['docker','exec',cid,*tool,'journal-inspect']).stdout)
+        clone_env=tmp_path/'clone.env'
+        atomic(clone_env,'AUTH_SECRET=synthetic-clone-only\nCW_DELETION_DEPLOYMENT_ID=isolated-1111111111111111\n')
+        base=['docker','run','--rm','--pull','never','--network','none','-e','CW_UPGRADE_APP_ROOT=/workspace/backend',
+              '-e','UPLOAD_DIR=/data/uploads','-e','CW_DELETION_JOURNAL_DIR='+target,'-v',str(ROOT)+':/workspace:ro']
+        copy_args=[*base,'-e','AUTH_SECRET=synthetic-source-only','-e','CW_DELETION_DEPLOYMENT_ID=synthetic-source-anchor',
+                   '-v',source+':'+target+':ro','-v',clone+':/clone-journal',
+                   '-v',str(clone_env)+':/clone-journal.env:ro',API_IMAGE,*tool,'journal-copy']
+        assert json.loads(command(copy_args).stdout)['source']==original
+        clone_inspect=[*base,'--env-file',str(clone_env),'-v',clone+':'+target+':ro',API_IMAGE,*tool,'journal-inspect']
+        resealed=json.loads(command(clone_inspect).stdout)
+        assert resealed['entries']==original['entries']==2 and resealed['sha256']!=original['sha256']
+        assert command([*base,'--env-file',str(tmp_path/'.env'),'-e','CW_DELETION_DEPLOYMENT_ID=synthetic-source-anchor',
+                        '-v',clone+':'+target+':ro',API_IMAGE,*tool,'journal-inspect'],check=False).returncode==1
+        for overlay in (rollback,None):
+            command(workflow.dc('up','-d','--force-recreate','--pull','never',override=overlay))
+            current=inspect_container()
+            assert workflow.journal_binding(current)==before
+            assert json.loads(command(['docker','exec',current['Id'],*tool,'journal-inspect']).stdout)==original
+    finally:
+        command(workflow.dc('down'),check=False)
+        command(['docker','volume','rm',source,clone],check=False)
+        command(['docker','image','rm',old_ref],check=False)

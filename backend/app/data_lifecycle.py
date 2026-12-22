@@ -181,8 +181,13 @@ def purge_account(db,uid):
         count=db.scalar(select(func.count()).select_from(models.TenantMembership).join(models.User,models.User.id==models.TenantMembership.user_id).where(models.TenantMembership.tenant_id==member.tenant_id,models.TenantMembership.user_id!=uid,models.TenantMembership.is_active.is_(True),models.TenantMembership.is_tenant_admin.is_(True),models.User.is_active.is_(True)))
         if not count:raise ValueError('须先移交全部企业的最后管理员职责，不能注销')
     email=user.email
+    # Replaying a completed instruction must preserve the already-invalid login and row fingerprint.
+    already_deleted=(user.username=='deleted-'+str(uid) and not user.is_active
+                     and user.password_hash.startswith('!deleted-'))
     user.username='deleted-'+str(uid);user.display_name='已注销账号';user.email=None;user.email_verified_at=None;user.employee_id=None
-    user.password_hash='!deleted-'+secrets.token_hex(24);user.is_active=False;user.auth_version+=1
+    if not already_deleted:
+        user.password_hash='!deleted-'+secrets.token_hex(24);user.auth_version+=1
+    user.is_active=False
     db.execute(delete(models.TenantMembership).where(models.TenantMembership.user_id==uid))
     db.execute(delete(models.UserRole).where(models.UserRole.user_id==uid).execution_options(skip_tenant=True))
     if email:

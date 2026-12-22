@@ -61,6 +61,67 @@ def isolated(engine):
         raise ValueError('not isolated')
 
 
+def inspect_journal(destination=None, clone_env=None):
+    from app import data_lifecycle as lifecycle
+    from app.config import settings
+
+    source = lifecycle.journal_path()
+    if source.stat().st_mode & 0o777 != 0o700:
+        raise ValueError('journal directory permissions')
+    inputs = {}
+    checked = {}
+    for path in sorted(source.iterdir()):
+        if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
+            raise ValueError('unsafe journal entry')
+        raw = path.read_bytes()
+        inputs[path.name] = hashlib.sha256(raw).hexdigest()
+        if path.name != 'deployment-id':
+            if not re.fullmatch(r'[0-9a-f]{32}\.(json|hold)', path.name):
+                raise ValueError('unexpected journal entry')
+            checked[path.name] = lifecycle.read_directive(path)
+            if path.read_bytes() != raw:
+                raise ValueError('journal changed during inspection')
+    manifest = {'entries': len(checked), 'sha256': digest(inputs)}
+    if destination is None:
+        return manifest
+
+    values = dict(line.split('=', 1) for line in clone_env.read_text().splitlines())
+    clone_secret = values['AUTH_SECRET']
+    clone_anchor = values['CW_DELETION_DEPLOYMENT_ID']
+    if (not re.fullmatch(r'isolated-[0-9a-f]{16}', clone_anchor)
+            or clone_anchor == os.environ['CW_DELETION_DEPLOYMENT_ID']
+            or not clone_secret or clone_secret == settings.auth_secret
+            or destination.is_symlink() or source.samefile(destination) or any(destination.iterdir())):
+        raise ValueError('unsafe isolated journal')
+    destination.chmod(0o700)
+    owner = source.stat()
+    if os.geteuid() == 0:
+        os.chown(destination, owner.st_uid, owner.st_gid)
+    elif destination.stat().st_uid != owner.st_uid:
+        raise ValueError('isolated journal ownership')
+    fd = os.open(destination / 'deployment-id', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, 'w') as file:
+        file.write(clone_anchor + '\n')
+        file.flush()
+        os.fsync(file.fileno())
+    original = settings.auth_secret
+    try:
+        settings.auth_secret = clone_secret
+        for name, value in checked.items():
+            lifecycle.write_intent(destination / name, {**value, 'deployment': clone_anchor})
+    finally:
+        settings.auth_secret = original
+    if os.geteuid() == 0:
+        for path in destination.iterdir():
+            os.chown(path, owner.st_uid, owner.st_gid)
+    fd = os.open(destination, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return {'source': manifest}
+
+
 def guard(engine):
     from sqlalchemy import inspect, text
     isolated(engine);ins=inspect(engine);names=ins.get_table_names();counts={}
@@ -89,6 +150,18 @@ def guard(engine):
             from app.billing_models import PlatformBusinessConfig
             table=PlatformBusinessConfig.__table__
             rows=c.execute(table.select()).mappings().all()
+            for row in rows:
+                if row['key'] != 'data_retention':
+                    continue
+                value = row['value'] or {}
+                if not (value.get('deployment') or value.get('enabled')):
+                    continue
+                anchor = os.getenv('CW_DELETION_DEPLOYMENT_ID', '')
+                if not re.fullmatch(r'isolated-[0-9a-f]{16}', anchor):
+                    raise ValueError('missing isolated retention anchor')
+                c.execute(table.update().where(table.c.key == row['key']).values(
+                    value={**value, 'enabled': False, 'deployment': anchor}))
+                counts['retention_policy'] = 1
             for row in rows:
                 for col in table.columns:
                     value=row[col.name]
@@ -256,6 +329,8 @@ def tenant_matrix(engine):
 def main():
     action=sys.argv[1]
     if action=='files':return files()
+    if action=='journal-inspect':return inspect_journal()
+    if action=='journal-copy':return inspect_journal(Path('/clone-journal'), Path('/clone-journal.env'))
     if action=='marker':
         path=Path(os.environ['UPLOAD_DIR'])/'.cw2-maintenance';owner=sys.argv[3]
         if action=='marker' and sys.argv[2]=='set':
