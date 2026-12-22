@@ -203,3 +203,46 @@ def test_registry_timeout_uses_official_offline_and_resume_skips_same_pull(tmp_p
     assert json.loads(workflow.state_path.read_text())['pull_attempts']['backend'][0]['exit']==124
     workflow.acquire()
     assert operations.count('fixed_child_pull')==1 and operations.count('official_offline_load')==2
+
+
+def test_private_override_is_bound_at_each_compose_call(tmp_path, monkeypatch):
+    workflow=wf(tmp_path)
+    for name in ('.env','docker-compose.yml'):
+        atomic(workflow.root/name,'')
+    overlay=workflow.root/'docker-compose.override.yml'
+    atomic(overlay,'services: {}\n')
+    monkeypatch.setattr(workflow,'run',lambda *a,**k:subprocess.CompletedProcess([],0,b'?? docker-compose.override.yml\n'))
+    workflow.clean_checkout()
+    hashes=workflow.configuration_hashes()
+    rollback=workflow.job/'old-images.json'
+    args=workflow.dc('config',override=rollback)
+    assert [args[i+1] for i,x in enumerate(args) if x=='-f']==[
+        str(workflow.root/'docker-compose.yml'),str(overlay),str(rollback)]
+    atomic(overlay,'services: {backend: {}}\n')
+    assert workflow.configuration_hashes()!=hashes
+    overlay.chmod(0o644)
+    with pytest.raises(Halt,match='private_compose_override'):workflow.dc('config')
+    overlay.unlink();overlay.symlink_to(workflow.root/'docker-compose.yml')
+    with pytest.raises(Halt,match='unsafe_compose_override'):workflow.clean_checkout()
+
+
+def test_resolved_compose_must_preserve_running_retention_binding(tmp_path):
+    workflow=wf(tmp_path)
+    workflow.profile.update(uploads_volume='uploads',db_volume='pg')
+    target='/data/deletion-journal'
+    env={'CW_DELETION_JOURNAL_DIR':target,'CW_DELETION_DEPLOYMENT_ID':'synthetic-deployment','AUTH_SECRET':'synthetic-only'}
+    backend={'Config':{'Env':[f'{k}={v}' for k,v in env.items()]},
+             'Mounts':[{'Destination':target,'Name':'dedicated','Type':'volume','RW':True}]}
+    binding=workflow.journal_binding(backend)
+    mount={'source':'journal','target':target,'type':'volume'}
+    config={'services':{'backend':{'environment':dict(env),'volumes':[mount]}},
+            'volumes':{'journal':{'name':'dedicated','external':True}}}
+    workflow.guard_journal_compose(backend,config,binding)
+    for key in ('AUTH_SECRET','CW_DELETION_DEPLOYMENT_ID'):
+        config['services']['backend']['environment'][key]='drift'
+        with pytest.raises(Halt):workflow.guard_journal_compose(backend,config,binding)
+        config['services']['backend']['environment'][key]=env[key]
+    mount['read_only']=True
+    with pytest.raises(Halt,match='mount_drift'):workflow.guard_journal_compose(backend,config,binding)
+    backend['Mounts'][0]['Name']='uploads'
+    with pytest.raises(Halt,match='separate_named_volume'):workflow.journal_binding(backend)

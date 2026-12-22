@@ -184,6 +184,9 @@ def test_account_replay_follows_identity_after_ids_change(ledger,monkeypatch,tmp
     life.set_policy(life.RetentionPolicyIn(enabled=False,confirmed=True),db,operator)
     life.replay(db)
     assert user.is_active and not restored.is_active
+    completed = (restored.password_hash, restored.auth_version)
+    life.replay(db)
+    assert (restored.password_hash, restored.auth_version) == completed
 
 
 def test_retention_preserves_financial_log_and_expires_backup(ledger,monkeypatch,tmp_path):
