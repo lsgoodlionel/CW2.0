@@ -270,11 +270,16 @@ def session_sample(engine,action):
         with engine.begin() as conn:
             users=Table('users',MetaData(),autoload_with=conn)
             members=Table('tenant_memberships',MetaData(),autoload_with=conn)
-            user_id=conn.scalar(users.insert().values(
+            values=dict(
                 username='cw_upgrade_sample',email='cw-upgrade@example.invalid',
                 email_verified_at=datetime.now(timezone.utc).replace(tzinfo=None),
                 auth_version=0,display_name='',password_hash=auth_svc.hash_password(password),
-                is_super_admin=True,is_active=True).returning(users.c.id))
+                is_super_admin=True,is_active=True)
+            if 'lifecycle_ref' in users.c:
+                # A reflected column does not carry the ORM's UUID default.
+                # Put the clone-only identity in the baseline before startup backfills old rows.
+                values['lifecycle_ref']=secrets.token_hex(16)
+            user_id=conn.scalar(users.insert().values(**values).returning(users.c.id))
             # Reflect the source schema: target model columns need not exist before migration.
             conn.execute(members.insert().values(user_id=user_id,tenant_id=1,is_active=False,is_tenant_admin=False))
         token=auth_svc.make_token(user_id,None)
