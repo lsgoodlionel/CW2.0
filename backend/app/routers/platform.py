@@ -373,7 +373,7 @@ def create_plan(payload: PlanIn, db: Session = Depends(get_db), actor: models.Us
 
 
 @router.put("/plans/{code}")
-def save_plan(code: str, payload: PlanIn, db: Session = Depends(get_db), _: models.User = Depends(require_super_admin)):
+def save_plan(code: str, payload: PlanIn, db: Session = Depends(get_db), actor: models.User = Depends(require_super_admin)):
     import re
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,19}", code):
         raise HTTPException(400, "套餐编码须为小写字母开头的20位以内字母数字、横线或下划线")
@@ -388,7 +388,10 @@ def save_plan(code: str, payload: PlanIn, db: Session = Depends(get_db), _: mode
     if not row.name:
         raise HTTPException(400, "套餐名称不能为空")
     db.commit()
-    return next(p for p in plan_catalog(db) if p["code"] == code)
+    from ..stripe_product_setup import sync_after_plan_change
+    message = sync_after_plan_change(db, row, actor)
+    result = next(p for p in plan_catalog(db) if p["code"] == code)
+    return {**result, "stripe_price_sync": message} if message else result
 
 
 class PlatformUserCreateIn(BaseModel):

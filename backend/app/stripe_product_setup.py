@@ -1,6 +1,7 @@
 """Stripe 沙盒业务配置核对与租户原单商业账单读取。"""
+import hashlib
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from .billing_models import PlatformBusinessConfig
 from .payment_providers import PaymentError
 
 PRICE_MAP_KEY = 'stripe_billing_prices'
+CHECKOUT_DOC_KEY = 'stripe_checkout_documents'
 CYCLES = {'month', 'year'}
 
 
@@ -23,9 +25,12 @@ def sandbox_config(db):
 
 
 def plan_amount(plan):
-    if not plan or not plan.is_active or plan.billing_cycle not in CYCLES or plan.price <= 0:
+    if not plan or not plan.is_active or plan.billing_cycle not in CYCLES:
         raise HTTPException(409, '仅可绑定已启用、有价格的月付或年付套餐')
-    return int(plan.price * 100)
+    amount = plan.price * 100
+    if not 1 <= amount <= 100000000 or amount != int(amount):
+        raise HTTPException(409, '周期价格须为 0.01 至 100 万元内的人民币金额')
+    return int(amount)
 
 
 def mapping_overview(db):
@@ -36,7 +41,7 @@ def mapping_overview(db):
     plans = db.scalars(select(models.PlatformPlan).order_by(models.PlatformPlan.code))
     for plan in plans:
         entry = entries.get(plan.code)
-        eligible = plan.is_active and plan.billing_cycle in CYCLES and plan.price > 0
+        eligible = plan.is_active and plan.billing_cycle in CYCLES and 1 <= plan.price * 100 <= 100000000
         if not eligible and not entry:
             continue
         current = bool(entry and eligible and config and config.environment == 'sandbox'
@@ -44,45 +49,55 @@ def mapping_overview(db):
             and entry['interval'] == plan.billing_cycle)
         result.append(dict(code=plan.code, name=plan.name, interval=plan.billing_cycle,
             amount=int(plan.price * 100), currency='CNY', eligible=eligible,
-            price_id=entry['price_id'] if entry else None, mapping_current=current))
+            price_id=entry['price_id'] if entry else None, managed=bool(entry and entry.get('managed')), mapping_current=current))
     return dict(revision=row.revision if row else 0, plans=result)
 
 
+def require_price(price, price_id, amount, interval):
+    recurring = price.get('recurring')
+    if (price.get('object') != 'price' or price.get('id') != price_id
+        or not isinstance(price_id, str) or not re.fullmatch(r'price_[A-Za-z0-9]{1,190}', price_id)
+        or price.get('livemode') is not False or price.get('active') is not True
+        or price.get('type') != 'recurring' or price.get('billing_scheme') != 'per_unit'
+        or price.get('transform_quantity') is not None or price.get('currency') != 'cny'
+        or type(price.get('unit_amount')) is not int or price['unit_amount'] != amount
+        or not isinstance(recurring, dict) or recurring.get('usage_type') != 'licensed'
+        or recurring.get('interval') != interval or recurring.get('interval_count') != 1):
+        raise PaymentError('周期价格须为沙盒中启用的固定金额价格，且币种、金额、月付或年付周期与 CW 套餐一致')
+
+
 def save_mapping(db, plan_code, price_id, revision, actor):
-    if price_id:
-        plan = db.get(models.PlatformPlan, plan_code)
-        amount = plan_amount(plan)
-        interval = plan.billing_cycle
-        config, material = sandbox_config(db)
-        config_id = config.id
-        price = stripe_gateway.call(material, 'GET', '/prices/' + price_id)
-        recurring = price.get('recurring')
-        if (price.get('object') != 'price' or price.get('id') != price_id
-            or price.get('livemode') is not False or price.get('active') is not True
-            or price.get('type') != 'recurring' or price.get('billing_scheme') != 'per_unit'
-            or price.get('transform_quantity') is not None
-            or price.get('currency') != 'cny' or type(price.get('unit_amount')) is not int
-            or price['unit_amount'] != amount or not isinstance(recurring, dict)
-            or recurring.get('usage_type') != 'licensed'
-            or recurring.get('interval') != interval or recurring.get('interval_count') != 1):
-            raise PaymentError('周期价格须为沙盒中启用的固定金额价格，且币种、金额、月付或年付周期与 CW 套餐一致')
-        db.rollback()  # Release the original read snapshot before checking for concurrent edits.
+    if not price_id:
+        return persist_mapping(db, plan_code, revision, actor, None)
+    plan = db.get(models.PlatformPlan, plan_code)
+    amount = plan_amount(plan)
+    interval = plan.billing_cycle
+    config, material = sandbox_config(db)
+    config_id = config.id
+    price = stripe_gateway.call(material, 'GET', '/prices/' + price_id)
+    require_price(price, price_id, amount, interval)
+    db.rollback()
+    return persist_mapping(db, plan_code, revision, actor,
+        dict(price_id=price_id, config_id=config_id, amount=amount, interval=interval))
+
+
+def persist_mapping(db, plan_code, revision, actor, entry):
     payment_service.lock(db)
     row = db.scalar(select(PlatformBusinessConfig).where(
         PlatformBusinessConfig.key == PRICE_MAP_KEY).with_for_update())
     if revision != (row.revision if row else 0):
         raise HTTPException(409, '周期价格映射已更新，请刷新')
     entries = dict(row.value) if row else {}
-    if price_id:
+    if entry:
         current = payment_config.get_current(db, 'stripe')
         plan = db.get(models.PlatformPlan, plan_code)
-        if (not current or current.id != config_id or plan_amount(plan) != amount
-            or plan.billing_cycle != interval):
+        if (not current or current.id != entry['config_id'] or plan_amount(plan) != entry['amount']
+            or plan.billing_cycle != entry['interval']):
             raise HTTPException(409, '套餐或 Stripe 连接已变更，请重新核对')
-        if any(code != plan_code and entry['config_id'] == config_id and entry['price_id'] == price_id
-               for code, entry in entries.items()):
+        if any(code != plan_code and other['config_id'] == entry['config_id'] and other['price_id'] == entry['price_id']
+               for code, other in entries.items()):
             raise HTTPException(409, '该周期价格已绑定另一套餐')
-        entries[plan_code] = dict(price_id=price_id, config_id=config_id, amount=amount, interval=interval)
+        entries[plan_code] = entry
     elif plan_code in entries:
         entries.pop(plan_code)
     else:
@@ -101,6 +116,107 @@ def save_mapping(db, plan_code, price_id, revision, actor):
         db.rollback()
         raise HTTPException(409, '周期价格映射已更新，请刷新') from None
     return mapping_overview(db)
+
+
+def sync_managed_price(db, plan_code, revision, actor):
+    row = db.get(PlatformBusinessConfig, PRICE_MAP_KEY)
+    if revision != (row.revision if row else 0):
+        raise HTTPException(409, '周期价格映射已更新，请刷新')
+    plan = db.get(models.PlatformPlan, plan_code)
+    amount = plan_amount(plan)
+    interval = plan.billing_cycle
+    config, material = sandbox_config(db)
+    config_id = config.id
+    version = hashlib.sha256(f'{config.merchant_id}:{plan_code}:cny:{amount}:{interval}'.encode()).hexdigest()
+    lookup_key = 'cw2_' + version
+    result = stripe_gateway.call(material, 'GET', '/prices?' + urlencode({'lookup_keys[0]': lookup_key, 'limit': 2}))
+    prices = result.get('data')
+    if result.get('object') != 'list' or not isinstance(prices, list) or len(prices) > 1 or result.get('has_more'):
+        raise PaymentError('Stripe 周期价格目录返回冲突，未更新映射')
+    if prices:
+        price = prices[0]
+    else:
+        price = stripe_gateway.call(material, 'POST', '/prices', {
+            'currency': 'cny', 'unit_amount': amount, 'recurring[interval]': interval,
+            'product_data[name]': 'CW2.0 ' + plan_code, 'lookup_key': lookup_key,
+            'metadata[cw_plan_code]': plan_code,
+        }, key=lookup_key)
+    if not isinstance(price, dict) or price.get('lookup_key') != lookup_key:
+        raise PaymentError('Stripe 周期价格与本次 CW 套餐版本不一致')
+    price_id = price.get('id')
+    require_price(price, price_id, amount, interval)
+    db.rollback()
+    return persist_mapping(db, plan_code, revision, actor,
+        dict(price_id=price_id, config_id=config_id, amount=amount, interval=interval, managed=True))
+
+
+def sync_after_plan_change(db, plan, actor):
+    row = db.get(PlatformBusinessConfig, PRICE_MAP_KEY)
+    entry = row.value.get(plan.code) if row else None
+    if not entry or not entry.get('managed'):
+        return None
+    if not plan.is_active or plan.billing_cycle not in CYCLES or plan.price <= 0:
+        return '套餐不再符合周期价格条件，原映射已不可用'
+    if entry['amount'] == int(plan.price * 100) and entry['interval'] == plan.billing_cycle:
+        return None
+    current = payment_config.get_current(db, 'stripe')
+    if not current or current.id != entry['config_id'] or current.environment != 'sandbox':
+        return 'Stripe 沙盒配置已变更，请到支付管理重新确认同步'
+    try:
+        sync_managed_price(db, plan.code, row.revision, actor)
+    except (HTTPException, PaymentError):
+        db.rollback()
+        return 'CW 套餐已保存，Stripe 沙盒价格同步未完成，请在支付管理重试'
+    return 'CW 套餐已保存，Stripe 沙盒周期价格已同步'
+
+
+def checkout_documents(db, config=None):
+    if config is None:
+        config = payment_config.get_current(db, 'stripe')
+    row = db.get(PlatformBusinessConfig, CHECKOUT_DOC_KEY)
+    return dict(invoice_creation=bool(row and config and config.environment == 'sandbox'
+        and row.value.get('config_id') == config.id and row.value.get('invoice_creation') is True),
+        revision=row.revision if row else 0)
+
+
+def save_checkout_documents(db, revision, invoice_creation):
+    config = payment_config.get_current(db, 'stripe')
+    if not config or config.environment != 'sandbox':
+        raise PaymentError('仅可为 Stripe 沙盒配置一次性付款的商业账单')
+    payment_service.lock(db)
+    row = db.scalar(select(PlatformBusinessConfig).where(
+        PlatformBusinessConfig.key == CHECKOUT_DOC_KEY).with_for_update())
+    if revision != (row.revision if row else 0):
+        raise HTTPException(409, '商业账单设置已变更，请刷新')
+    if not row:
+        row = PlatformBusinessConfig(key=CHECKOUT_DOC_KEY, revision=0, value={})
+        db.add(row)
+    row.value = dict(config_id=config.id, invoice_creation=invoice_creation)
+    row.revision += 1
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '商业账单设置已变更，请刷新') from None
+    return checkout_documents(db, config)
+
+
+def operator_tax_address(db):
+    row = db.get(PlatformBusinessConfig, 'operator')
+    return str(row.value.get('registered_address') or '').strip() if row else ''
+
+
+def update_tax_head_office(config, material, address):
+    if config.environment != 'sandbox':
+        raise PaymentError('总部地址同步仅支持 Stripe 沙盒')
+    payload = {f'head_office[address][{key}]': value for key, value in address.items() if value}
+    result = stripe_gateway.call(material, 'POST', '/tax/settings', payload)
+    office = result.get('head_office')
+    actual = office.get('address') if isinstance(office, dict) else None
+    if (result.get('object') != 'tax.settings' or result.get('livemode') is not False
+        or not isinstance(actual, dict) or any(actual.get(key) != value for key,value in address.items() if value)):
+        raise PaymentError('Stripe 未确认沙盒总部地址，请在官方网关核对')
+    return dict(address_saved=True, tax_settings_active=result.get('status') == 'active')
 
 
 def tax_config_check(config, material, profile):

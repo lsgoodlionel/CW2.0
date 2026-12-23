@@ -120,6 +120,78 @@ class StripePriceMappingIn(BaseModel):
     expected_revision: int = Field(ge=0, strict=True)
 
 
+class StripeManagedPriceIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    plan_code: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,19}$')
+    expected_revision: int = Field(ge=0, strict=True)
+    confirmed: Literal[True]
+
+
+class StripeHeadOfficeIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    country: str = Field(pattern=r'^[A-Z]{2}$')
+    line1: str = Field(min_length=1, max_length=200)
+    city: str = Field(min_length=1, max_length=100)
+    state: str = Field(default='', max_length=100)
+    postal_code: str = Field(default='', max_length=20)
+    use_operator_address: bool = False
+    confirmed: Literal[True]
+
+
+@router.post('/api/platform/payments/stripe/sync-price')
+def stripe_sync_price(payload: StripeManagedPriceIn, db: Session = Depends(get_db), actor=Depends(require_super_admin)):
+    from .stripe_product_setup import sync_managed_price
+    try:
+        return sync_managed_price(db, payload.plan_code, payload.expected_revision, actor)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.get('/api/platform/payments/stripe/tax-head-office')
+def stripe_tax_head_office_source(db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import operator_tax_address
+    return dict(operator_address=operator_tax_address(db))
+
+
+@router.put('/api/platform/payments/stripe/tax-head-office')
+def stripe_tax_head_office_update(payload: StripeHeadOfficeIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import operator_tax_address, sandbox_config, update_tax_head_office
+    address = payload.model_dump(exclude={'confirmed','use_operator_address'})
+    if payload.use_operator_address:
+        source = operator_tax_address(db)
+        if not source or payload.line1 != source:
+            raise HTTPException(409,'运营方地址未配置或已变动，请重载后确认')
+        if len(source)>200:
+            raise HTTPException(422,'运营方地址较长，请手动拆分填写后核对')
+    try:
+        config, material = sandbox_config(db)
+        return update_tax_head_office(config, material, address)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+class StripeCheckoutDocumentsIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    invoice_creation: bool = Field(strict=True)
+    expected_revision: int = Field(ge=0, strict=True)
+    confirmed: Literal[True]
+
+
+@router.get('/api/platform/payments/stripe/checkout-documents')
+def stripe_checkout_documents_read(db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import checkout_documents
+    return checkout_documents(db)
+
+
+@router.put('/api/platform/payments/stripe/checkout-documents')
+def stripe_checkout_documents_save(payload: StripeCheckoutDocumentsIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import save_checkout_documents
+    try:
+        return save_checkout_documents(db, payload.expected_revision, payload.invoice_creation)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 class StripeTaxCheckIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     seller_country: str = Field(pattern=r'^[A-Z]{2}$')

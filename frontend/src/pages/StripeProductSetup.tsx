@@ -1,10 +1,10 @@
 import {useEffect,useState} from 'react'
-import {Alert,Button,Card,Descriptions,Form,Input,Select,Space,Table,Tag,message} from 'antd'
+import {Alert,Button,Card,Descriptions,Form,Input,Modal,Select,Space,Table,Tag,message} from 'antd'
 import {http} from '../api'
 
 type PricePlan = {
  code:string;name:string;amount:number;currency:string;interval:string;eligible:boolean
- price_id:string|null;mapping_current:boolean
+ price_id:string|null;managed:boolean;mapping_current:boolean
 }
 type PriceMappings = {revision:number;plans:PricePlan[]}
 type TaxResult = {ok:boolean;checks:{label:string;ok:boolean}[]}
@@ -14,11 +14,19 @@ const prefix = '/platform/payments/stripe'
 export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;configId?:string}){
  const [mappings,setMappings]=useState<PriceMappings>()
  const [tax,setTax]=useState<TaxResult>()
+ const [documents,setDocuments]=useState<{invoice_creation:boolean;revision:number}>()
  const [busy,setBusy]=useState(false)
  const [priceForm]=Form.useForm<{plan_code:string;price_id:string}>()
  const [taxForm]=Form.useForm()
+ const [headOffice]=Form.useForm()
+ const [operatorAddress,setOperatorAddress]=useState('')
+ const [useOperator,setUseOperator]=useState(false)
+ useEffect(()=>{if(sandbox)void http.get<{operator_address:string}>(prefix+'/tax-head-office')
+   .then(({data})=>setOperatorAddress(data.operator_address)).catch(()=>undefined)},[sandbox,configId])
  async function load(){const {data}=await http.get<PriceMappings>(prefix+'/price-mappings');setMappings(data)}
- useEffect(()=>{setTax(undefined);void load().catch(()=>undefined)},[configId])
+ useEffect(()=>{setTax(undefined);void load().catch(()=>undefined)
+   void http.get(prefix+'/checkout-documents').then(({data})=>setDocuments(data)).catch(()=>undefined)
+ },[configId])
  async function save(plan_code:string,price_id:string|null){
   if(!mappings)return
   setBusy(true)
@@ -27,6 +35,15 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
    setMappings(data);message.success(price_id?'沙盒周期价格映射已保存':'周期价格映射已移除')
   }catch(e:any){if(e?.response?.status===409)await load().catch(()=>undefined)}
   finally{setBusy(false)}
+ }
+ function sync(plan:PricePlan){
+  if(!mappings)return
+  Modal.confirm({title:'同步此套餐的 Stripe 沙盒周期价格？',
+   content:'只创建或复用沙盒周期价格。此套餐以后更改金额或周期时，将在同一沙盒更新映射；不建立订阅或付款。',
+   onOk:async()=>{setBusy(true);try{
+    const {data}=await http.post<PriceMappings>(prefix+'/sync-price',{plan_code:plan.code,expected_revision:mappings.revision,confirmed:true})
+    setMappings(data);message.success('Stripe 沙盒周期价格已同步')
+   }finally{setBusy(false)}}})
  }
  return <Space direction="vertical" style={{width:'100%',marginTop:16}}>
   <Alert showIcon type="info" message="配置与核验不会开始订阅或启用自动计税"/>
@@ -44,9 +61,43 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
     {title:'套餐',dataIndex:'name'},
     {title:'套餐价格与周期',render:(_,p)=><>{p.currency} {(p.amount/100).toFixed(2)} · {cycleNames[p.interval]||p.interval}</>},
     {title:'周期价格 ID',dataIndex:'price_id',render:v=>v||'未绑定'},
-    {title:'映射状态',render:(_,p)=><Tag color={p.mapping_current?'green':'default'}>{p.mapping_current?'与当前 CW 配置匹配':p.price_id?'需重新核对':'未设置'}</Tag>},
-    {title:'操作',render:(_,p)=>p.price_id&&<Button size="small" disabled={busy} onClick={()=>void save(p.code,null)}>移除映射</Button>},
+    {title:'映射状态',render:(_,p)=><><Tag color={p.mapping_current?'green':'default'}>{p.mapping_current?'与当前 CW 配置匹配':p.price_id?'需重新核对':'未设置'}</Tag>{p.managed&&<Tag>随套餐更新</Tag>}</>},
+    {title:'操作',render:(_,p)=><Space>{p.eligible&&<Button size="small" disabled={busy||!sandbox} onClick={()=>sync(p)}>同步沙盒价格</Button>}{p.price_id&&<Button size="small" disabled={busy} onClick={()=>void save(p.code,null)}>移除映射</Button>}</Space>},
    ]}/>
+  </Card>
+  <Card size="small" title="Invoicing 商业账单">
+   <Space wrap><Tag>{documents?.invoice_creation?'沙盒商业账单已启用':'沙盒商业账单未启用'}</Tag>
+   <Button disabled={!sandbox||!documents||busy} onClick={()=>{
+    if(!documents)return
+    const next=!documents.invoice_creation
+    Modal.confirm({title:next?'为后续沙盒 Checkout 启用商业账单？':'关闭后续沙盒商业账单？',
+     content:'仅影响之后新建的一次性沙盒订单。不会下单、付款、补开旧账单或修改正式收款设置。',
+     onOk:async()=>{setBusy(true);try{
+      const {data}=await http.put(prefix+'/checkout-documents',{invoice_creation:next,expected_revision:documents.revision,confirmed:true})
+      setDocuments(data)
+     }finally{setBusy(false)}}})
+   }}>{documents?.invoice_creation?'关闭沙盒商业账单':'启用沙盒商业账单'}</Button></Space>
+   <p>费用已支付且 Stripe 已为该笔收款生成商业账单时，租户管理员可在本租户订阅订单详情按原单查看。一次性 Checkout 须在建立会话时显式启用账单生成，周期订阅则由 Stripe Billing 生成各期账单。现有历史一次性订单不会补开。</p>
+  </Card>
+  <Card size="small" title="Tax 沙盒总部地址">
+   <Form form={headOffice} layout="vertical" disabled={!sandbox||busy} onFinish={values=>Modal.confirm({
+    title:'更新 Stripe 沙盒总部地址？',
+    content:'只更新沙盒的总部地址。不会创建税务登记或开启自动计税。',
+    onOk:async()=>{setBusy(true);try{
+     const {data}=await http.put(prefix+'/tax-head-office',{...values,use_operator_address:useOperator,confirmed:true})
+     message.success(data.tax_settings_active?'地址已保存，Stripe Tax 设置有效':'地址已保存，Stripe Tax 尚有其他配置待核对')
+    }finally{setBusy(false)}}
+   })}>
+    <Button disabled={!operatorAddress||!sandbox||busy} onClick={()=>{headOffice.setFieldValue('line1',operatorAddress);setUseOperator(true)}}>引用平台运营企业地址</Button>
+    <Space wrap style={{marginTop:12}}>
+     <Form.Item label="总部国家代码" name="country" rules={[{required:true,pattern:/^[A-Z]{2}$/}]}><Input placeholder="两位大写国家代码"/></Form.Item>
+     <Form.Item label="城市" name="city" rules={[{required:true}]}><Input/></Form.Item>
+     <Form.Item label="州／省" name="state"><Input/></Form.Item>
+     <Form.Item label="邮编" name="postal_code"><Input/></Form.Item>
+     <Form.Item label="街道及门牌" name="line1" rules={[{required:true,max:200}]}><Input onChange={()=>setUseOperator(false)}/></Form.Item>
+    </Space>
+    <Button htmlType="submit">确认并更新沙盒地址</Button>
+   </Form>
   </Card>
   <Card size="small" title="Tax 指定登记配置校验">
    <Form form={taxForm} layout="vertical" disabled={!sandbox||busy} onFinish={async values=>{

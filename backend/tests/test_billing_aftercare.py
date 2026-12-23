@@ -425,3 +425,115 @@ def test_stripe_commercial_invoice_is_read_from_the_tenant_original_order(ledger
     session['invoice']=None
     assert client.get(url,headers=headers(tenant.id)).json()['status']=='not_issued'
     assert all(m=='GET' for m,_ in calls) and db.query(SubscriptionGrant).count()==0
+
+
+def test_stripe_managed_price_sync_reuses_version_and_follows_plan_changes(ledger, monkeypatch):
+    from app import auth_svc
+    from app.payment_models import PaymentOrder
+    from app.routers.platform import PlanIn, save_plan
+    from tests.test_payments import http_app
+    from urllib.parse import parse_qs, urlsplit
+
+    db, _, actor, _ = ledger
+    cfg.save(db, 'stripe', dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic',
+             environment='sandbox', public_origin='https://billing.example.test', enabled=False),
+             dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic'))
+    seen, catalog = [], {}
+    def route(material, method, path, data=None, key=None):
+        seen.append((method, path))
+        if path == '/account':
+            return dict(id='acct_synthetic', charges_enabled=False)
+        if method == 'GET':
+            lookup = parse_qs(urlsplit(path).query)['lookup_keys[0]'][0]
+            return dict(object='list',data=[catalog[lookup]] if lookup in catalog else [],has_more=False)
+        assert (method,path)==('POST','/prices') and key==data['lookup_key']
+        price=dict(object='price',id=f'price_Synthetic{len(catalog)}', lookup_key=key,
+                   livemode=False,active=True,type='recurring',currency='cny',unit_amount=data['unit_amount'],
+                   billing_scheme='per_unit',recurring=dict(interval=data['recurring[interval]'],interval_count=1,usage_type='licensed'))
+        assert key not in catalog
+        catalog[key]=price
+        return price
+
+    monkeypatch.setattr(stripe,'call',route)
+    client=http_app(ledger,monkeypatch)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(actor.id)}
+    url='/api/platform/payments/stripe/sync-price'
+    payload=dict(plan_code='standard',expected_revision=0,confirmed=True)
+    assert client.post(url,json=payload,headers=headers).status_code==200
+    assert len(catalog)==1
+    again=client.post(url,json={**payload,'expected_revision':1},headers=headers)
+    assert again.status_code==200 and len(catalog)==1
+    saved=save_plan('standard',PlanIn(name='合成新版套餐',price='120.00',billing_cycle='year'),db,actor)
+    assert saved['stripe_price_sync']=='CW 套餐已保存，Stripe 沙盒周期价格已同步'
+    assert len(catalog)==2
+    overview=client.get('/api/platform/payments/stripe/price-mappings',headers=headers).json()
+    assert overview['plans'][0]['mapping_current'] and overview['plans'][0]['price_id']=='price_Synthetic1'
+    assert all(method=='GET' or path=='/prices' for method,path in seen)
+    assert db.query(PaymentOrder).count()==db.query(SubscriptionGrant).count()==0
+    assert not cfg.get_current(db,'stripe').enabled
+
+
+def test_stripe_tax_head_office_uses_admin_confirmed_operator_address(ledger, monkeypatch):
+    from app import auth_svc
+    from app.billing_models import PlatformBusinessConfig
+    from tests.test_payments import http_app
+
+    db, _, actor, _=ledger
+    db.add(PlatformBusinessConfig(key='operator',value={'registered_address':'合成运营地址'}));db.commit()
+    cfg.save(db,'stripe',dict(app_id='pk_test_synthetic',merchant_id='acct_synthetic',environment='sandbox',
+             public_origin='https://billing.example.test',enabled=False),
+             dict(stripe_secret_key='rk_test_synthetic',stripe_webhook_secret='whsec_synthetic'))
+    calls=[]
+    def route(material,method,path,data=None):
+        calls.append((method,path,data))
+        if method=='GET':return dict(id='acct_synthetic',charges_enabled=False)
+        return dict(object='tax.settings',livemode=False,status='active',head_office=dict(address=dict(country='CN',city='合成城市',line1='合成运营地址')))
+    monkeypatch.setattr(stripe,'call',route)
+    client=http_app(ledger,monkeypatch)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(actor.id)}
+    url='/api/platform/payments/stripe/tax-head-office'
+    assert client.get(url,headers=headers).json()=={'operator_address':'合成运营地址'}
+    payload=dict(country='CN',city='合成城市',line1='旧地址',use_operator_address=True,confirmed=True)
+    assert client.put(url,json=payload,headers=headers).status_code==409 and calls==[]
+    r=client.put(url,json={**payload,'line1':'合成运营地址'},headers=headers)
+    assert r.status_code==200,r.text
+    assert r.json()=={'address_saved':True,'tax_settings_active':True}
+    assert calls[-1]==('POST','/tax/settings',{'head_office[address][country]':'CN',
+                         'head_office[address][city]':'合成城市','head_office[address][line1]':'合成运营地址'})
+    assert '合成运营地址' not in r.text and not cfg.get_current(db,'stripe').enabled
+
+
+def test_stripe_checkout_documents_are_opt_in_and_never_requested_in_live_mode(ledger, monkeypatch):
+    from app import auth_svc
+    from app.payment_models import PaymentOrder
+    from tests.test_payments import http_app
+
+    db, _, actor, _=ledger
+    cfg.save(db,'stripe',dict(app_id='pk_test_synthetic',merchant_id='acct_synthetic',environment='sandbox',
+             public_origin='https://billing.example.test',enabled=False),
+             dict(stripe_secret_key='rk_test_synthetic',stripe_webhook_secret='whsec_synthetic'))
+    headers={'Authorization':'Bearer '+auth_svc.make_token(actor.id)}
+    client=http_app(ledger,monkeypatch)
+    path='/api/platform/payments/stripe/checkout-documents'
+    calls=[]
+    def route(material,method,path,data=None,key=None):
+        calls.append((method,path,data))
+        if method=='GET':return dict(id='acct_synthetic',charges_enabled=True)
+        return dict(id='cs_synthetic',url='https://checkout.stripe.com/pay/synthetic',livemode=live)
+    monkeypatch.setattr(stripe,'call',route)
+    assert client.get(path,headers=headers).json()=={'invoice_creation':False,'revision':0}
+    response=client.put(path,json=dict(invoice_creation=True,expected_revision=0,confirmed=True),headers=headers)
+    assert response.status_code==200 and response.json()['invoice_creation']
+    assert calls==[] and db.query(PaymentOrder).count()==0
+    config=cfg.get_current(db,'stripe')
+    mock_order=SimpleNamespace(order_no='CWsynthetic',amount_fen=300,currency='CNY',
+        plan_snapshot=dict(name='合成订阅',stripe_invoice_creation=True),expires_at=payments.now())
+    live=False
+    stripe.checkout(config,{},mock_order)
+    assert calls[-1][2]['invoice_creation[enabled]']=='true'
+    assert calls[-1][2]['customer_creation']=='always'
+    assert calls[-1][2]['invoice_creation[invoice_data][metadata][cw_order_no]']==mock_order.order_no
+    live=True
+    stripe.checkout(SimpleNamespace(environment='production',public_origin=config.public_origin,merchant_id=config.merchant_id),{},mock_order)
+    assert 'invoice_creation[enabled]' not in calls[-1][2]
+    assert db.query(PaymentOrder).count()==0 and not config.enabled

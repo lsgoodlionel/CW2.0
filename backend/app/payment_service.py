@@ -80,8 +80,13 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     company=db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id==tenant.id))
     buyer_identity={'company_name':company.name.strip()[:200] if company else '',
                     'tenant_name':tenant.name[:200], 'source':'下单时本企业资料快照'}
+    stripe_options = {}
+    if provider == 'stripe' and config.environment == 'sandbox':
+        from .stripe_product_setup import checkout_documents
+        if checkout_documents(db, config)['invoice_creation']:
+            stripe_options['stripe_invoice_creation'] = True
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
-        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(q['requires_replace_confirmation'] and accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
+        amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],**stripe_options,'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(q['requires_replace_confirmation'] and accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
         tenant_snapshot=q['current'],expires_at=now()+timedelta(minutes=30),idempotency_key=idempotency_key,replaces_order_no=replacement_for)
     db.add(order);db.commit();return order
 
