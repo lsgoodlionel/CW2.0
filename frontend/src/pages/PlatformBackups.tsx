@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Checkbox,Form,Input,InputNumber,Select,Space,Switch,Table,Tag,Upload,message,Collapse} from 'antd'
 import {http} from '../api'
+import PlatformBackupRecovery from './PlatformBackupRecovery'
 
 const MODES=[{value:'none',label:'仅本地备份'},{value:'s3',label:'S3兼容对象存储'},{value:'webdav',label:'WebDAV'},{value:'sftp',label:'SFTP'}]
 const STATES:Record<string,string>={queued:'排队',running:'进行中',completed:'已核验完成',partial:'本地已核验，远程或轮换待处理',failed:'失败',cancelled:'已取消',retained_history:'已按保留策略轮换',archived:'恢复前历史记录'}
@@ -30,6 +31,7 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
   <Card size="small" title="一键备份与存储校验" extra={<Button onClick={()=>void loadJobs()}>刷新任务</Button>}>
    <Space wrap><Button type="primary" loading={busy} disabled={!state?.revision} onClick={()=>void action('run')}>立即备份整个平台</Button><Button loading={busy} disabled={!state?.revision} onClick={()=>void action('test')}>测试已保存的存储设置</Button><span>{state?.config?.verification?.message||'请先保存设置并完成存储读写校验'}</span>{state?.config?.verification?.targets?.map((v:any)=><Tag key={v.mode} color={v.ok?'success':'error'}>{MODES.find(x=>x.value===v.mode)?.label}：{v.message}</Tag>)}</Space>
   </Card>
+  <PlatformBackupRecovery />
   <Collapse defaultActiveKey={['settings']} items={[{key:'settings',label:'自动备份、保存位置与恢复公钥',children:<Form form={form} layout="vertical" onFinish={()=>void save()}>
    <Space wrap align="start"><Form.Item name="enabled" label="自动备份" valuePropName="checked"><Switch/></Form.Item><Form.Item name="time" label="每日触发时间"><Input type="time"/></Form.Item><Form.Item name="timezone" label="时区"><Select style={{width:180}} options={[{value:'Asia/Shanghai',label:'北京时间'},{value:'UTC',label:'UTC'}]}/></Form.Item><Form.Item name="weekdays" label="执行星期"><Select mode="multiple" style={{minWidth:320}} options={['一','二','三','四','五','六','日'].map((v,i)=>({value:i,label:'周'+v}))}/></Form.Item></Space>
    <Space wrap align="start"><Form.Item name="local_directory" label="本地保存目录（服务器根目录内的子目录）"><Input style={{width:310}} placeholder="例如 daily"/></Form.Item><Form.Item name="keep_local" valuePropName="checked" label="保留本地副本"><Switch/></Form.Item><Form.Item name="retention" label="本目标保留最近成功份数"><InputNumber min={1} max={30}/></Form.Item><Form.Item name="max_megabytes" label="单次原始数据上限（MB）"><InputNumber min={16} max={2048}/></Form.Item></Space>
