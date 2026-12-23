@@ -16,6 +16,7 @@ from . import payment_crypto as crypto
 from .config import settings, is_saas
 from .database import SessionLocal, get_db
 from .routers.platform import require_super_admin
+from .recovery_origin import proxy_origin
 from .identity_models import PlatformAudit
 from .platform_backup_models import PlatformBackupSettings, PlatformBackupJob
 from . import platform_backup_archive as archive, platform_backup_remote as remote
@@ -43,7 +44,11 @@ def directory(config):
 def public(db):
     row=db.get(PlatformBackupSettings,1);config={**DEFAULTS,**(row.config if row else {})}
     pem=config.get('public_key_pem');fingerprint=archive.public_key(pem)[1] if pem else ''
-    return dict(revision=row.revision if row else 0,config=config,key_fingerprint=fingerprint,
+    try:
+        recovery_url = proxy_origin(os.getenv('CW_RESTORE_PORTAL_ORIGIN', '')) + '/'
+    except ValueError:
+        recovery_url = None
+    return dict(recovery_url=recovery_url,revision=row.revision if row else 0,config=config,key_fingerprint=fingerprint,
         owner_key_fingerprint=os.getenv('CW_PLATFORM_BACKUP_RECOVERY_KEY_FINGERPRINT',''),require_owner_anchor=is_saas(),
         has_credentials=bool(row and row.encrypted_credentials),storage_root=str(root()),capabilities=remote.capabilities(),
         scope='整个平台所有租户、账号、财务数据、平台业务配置、附件及加密配置恢复材料；不展示备份内租户数据，不能用企业ZIP代替')

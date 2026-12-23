@@ -1,12 +1,16 @@
-"""Local, one-archive browser entry point for an isolated recovery rehearsal."""
+"""Single-archive isolated recovery, via loopback or a protected HTTPS proxy."""
 import argparse
 import getpass
 import hmac
 import os
+import secrets
 import shutil
+import sys
+from time import monotonic
 import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -15,6 +19,12 @@ from starlette.concurrency import run_in_threadpool
 
 from app.platform_backup_restore import restore
 from app.version import APP_VERSION
+
+if __package__:
+    from app.recovery_origin import proxy_origin
+else:
+    # The same-version backend remains on PYTHONPATH when using this script with older backups.
+    from recovery_origin import proxy_origin
 
 PORT = 18742
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -60,9 +70,13 @@ button.addEventListener('click', async () => {
 });"""
 
 
-def create_app(destination, private_key, access_code):
+def create_app(destination, private_key, access_code, *, public_origin=None):
     if os.getenv("CW_PLATFORM_RESTORE_ISOLATED") != "1":
         raise ValueError("请先显式启用本机隔离恢复")
+    origin = proxy_origin(public_origin) if public_origin is not None else ORIGIN
+    remote = public_origin is not None
+    host = urlsplit(origin).netloc
+    expires_at = monotonic() + 1800 if remote else None
     target = Path(destination).expanduser().resolve()
     key = Path(private_key).expanduser()
     if target.exists():
@@ -72,13 +86,16 @@ def create_app(destination, private_key, access_code):
     if not access_code.isascii() or len(access_code) < 16 or not all(33 <= ord(char) <= 126 for char in access_code):
         raise ValueError("本机访问口令至少 16 位，使用可见英文字符且不要含空格")
 
+    if remote and len(access_code) < 32:
+        raise ValueError("代理模式须使用本次启动生成的临时口令")
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     gate = threading.Lock()
 
     @app.middleware("http")
-    async def local_only(request, call_next):
-        if request.headers.get("host") != f"127.0.0.1:{PORT}":
-            return HTMLResponse("仅允许从本机 127.0.0.1 打开", status_code=403)
+    async def exact_host(request, call_next):
+        if request.headers.getlist("host") != [host]:
+            return HTMLResponse("请通过此工具配置的恢复地址打开", status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -86,11 +103,12 @@ def create_app(destination, private_key, access_code):
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return PAGE.replace("<h1>CW2.0 本机隔离恢复</h1>", f"<h1>CW2.0 v{APP_VERSION} 本机隔离恢复</h1>")
+        page = PAGE.replace("<h1>CW2.0 本机隔离恢复</h1>", f"<h1>CW2.0 v{APP_VERSION} 本机隔离恢复</h1>")
+        return page.replace("本机", "独立恢复主机") if remote else page
 
     @app.get("/restore.js")
     async def script():
-        return HTMLResponse(SCRIPT, media_type="text/javascript")
+        return HTMLResponse(SCRIPT.replace("本机", "独立恢复主机") if remote else SCRIPT, media_type="text/javascript")
 
     def recover(source):
         target.mkdir(mode=0o700)
@@ -114,10 +132,13 @@ def create_app(destination, private_key, access_code):
 
     @app.post("/restore")
     async def upload(request: Request):
-        if request.headers.get("origin") != ORIGIN or request.headers.get("content-type") != "application/octet-stream":
-            raise HTTPException(403, "请使用本机恢复页面上传")
-        if not hmac.compare_digest(request.headers.get("x-cw-restore-code", "").encode(), access_code.encode()):
-            raise HTTPException(403, "本机访问口令不正确")
+        if request.headers.getlist("origin") != [origin] or request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(403, "请通过同一恢复页面上传")
+        codes = request.headers.getlist("x-cw-restore-code")
+        if len(codes) != 1 or not hmac.compare_digest(codes[0].encode(), access_code.encode()):
+            raise HTTPException(403, "恢复访问口令不正确")
+        if expires_at is not None and monotonic() >= expires_at:
+            raise HTTPException(403, "临时口令已过期，请由部署负责人重启隔离恢复工具")
         size = request.headers.get("content-length", "")
         if not size.isdecimal() or not 0 < int(size) <= LIMIT:
             raise HTTPException(413, "备份文件为空或超过 3 GiB 上限")
@@ -148,17 +169,25 @@ def create_app(destination, private_key, access_code):
 
 
 def cli():
-    parser = argparse.ArgumentParser(description="启动仅限本机回环地址的隔离恢复上传页面")
+    parser = argparse.ArgumentParser(description="启动只监听回环地址的隔离恢复上传工具，可由独立 HTTPS 站点代理")
     parser.add_argument("--destination", required=True, help="尚未创建的本机恢复目录")
     parser.add_argument("--private-key", required=True, help="由负责人保管的本机私钥文件路径")
+    parser.add_argument("--public-origin", help="独立恢复域名的 HTTPS 根地址，由受控代理转发到本机回环端口")
     args = parser.parse_args()
     import uvicorn
 
+    if args.public_origin and not sys.stdout.isatty():
+        raise SystemExit("代理模式须在受控交互终端启动，避免临时口令进入服务日志")
     try:
-        app = create_app(args.destination, args.private_key, getpass.getpass("设置本机恢复访问口令（至少 16 位）: "))
+        code = secrets.token_urlsafe(32) if args.public_origin else getpass.getpass("设置本机恢复访问口令（至少 16 位）: ")
+        app = create_app(args.destination, args.private_key, code, public_origin=args.public_origin)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    print(f"请打开 {ORIGIN}，结束后按 Ctrl+C 关闭本机恢复工具。", flush=True)
+    if args.public_origin:
+        print(f"请打开 {proxy_origin(args.public_origin)}。临时恢复口令（30 分钟内使用）：{code}", flush=True)
+    else:
+        print(f"请打开 {ORIGIN}。", flush=True)
+    print("恢复结束后按 Ctrl+C 关闭工具。", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=PORT, proxy_headers=False, access_log=False)
 
 

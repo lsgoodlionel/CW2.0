@@ -1603,7 +1603,7 @@ Stripe 公开密钥兼容超过 80 字符的标准值。旧 PostgreSQL 升级只
 
 ### 平台加密备份下载后的恢复
 
-在「平台管理 → 平台备份 → 恢复加密备份」可选取下载的文件，在当前浏览器检查文件头。请使用后端记录的备份摘要核对文件来源和完整下载。实际上传在部署负责人启动的本机隔离恢复页完成。
+在「平台管理 → 平台备份 → 恢复加密备份」可选取下载的文件，在当前浏览器检查文件头。若部署负责人已配置独立 HTTPS 恢复域名，点击「打开独立恢复上传页」。只有在同一台电脑运行恢复工具时，才展开本机入口并连接 127.0.0.1。请使用后端记录的备份摘要核对文件来源和完整下载。
 
 在受控电脑上，使用备份对应版本的 CW2.0 后端环境，从 `backend` 目录运行：
 
@@ -1614,6 +1614,40 @@ CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui \
 ```
 
 按终端提示设置本机访问口令，打开 [本机恢复上传页](http://127.0.0.1:18742/)，输入同一口令并选择加密备份。工具只监听回环地址，只在新目录生成 SQLite 数据库、附件和受限恢复设置。选定文件在本机解密并校验，旧会话失效，外发暂停。退出时关闭本机工具；私钥不经 HTTP 上传。恢复到新 PostgreSQL 部署仍使用 `app.platform_backup_restore` 离线命令和受控切换流程。测试所恢复的数据库、附件及恢复设置包含敏感数据，按正式备份同等保管。
+
+#### 远程用户通过受控域名上传
+
+在**独立恢复主机**准备与备份同版本的源码、依赖、离线私钥（权限 600）及一个未创建的目标目录。该主机无需连接生产数据库，也不挂载生产上传或留存卷。通过 VPN、身份代理或独立反代认证限制访问，使用专用 HTTPS 域名，避免与平台站点共用主机名。在受控交互终端的 backend 目录运行：
+
+```bash
+CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui \
+  --destination "/隔离磁盘/新的恢复目录" --private-key "/受控路径/恢复私钥.pem" \
+  --public-origin https://restore.example.com
+```
+
+工具仍只监听同一主机的 `127.0.0.1:18742`。终端显示本次生成的访问口令，30 分钟内可发起上传，结束后停止工具。在该隔离主机的独立 Nginx HTTPS 站点内配置以下转发，TLS 证书、认证文件、入口访问控制由部署负责人维护：
+
+```nginx
+server_name restore.example.com;
+auth_basic "CW recovery";
+auth_basic_user_file /etc/nginx/cw-recovery.htpasswd;
+access_log off;
+client_max_body_size 3g;
+
+location ~ ^/(?:restore(?:\.js)?)?$ {
+    proxy_pass http://127.0.0.1:18742;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie "";
+    proxy_request_buffering off;
+    proxy_read_timeout 900s;
+}
+location / { return 404; }
+```
+
+保留浏览器的原始 `Origin`，不要在代理中伪造该头。若上层代理限制单次上传大小或处理时长，归档超过上限时使用离线恢复命令。验证代理、TLS 和空目录恢复后，可通过平台部署的受控 Compose 覆盖给 **backend** 注入 `CW_RESTORE_PORTAL_ORIGIN=https://restore.example.com`，平台备份页只展示这条 HTTPS 链接。该配置不创建 DNS、TLS 或代理规则，无需把工具加入正式 Compose。
+
 
 如果备份对应的旧版尚无上传工具，从该旧版的 `backend` 目录运行新版的独立入口：
 
