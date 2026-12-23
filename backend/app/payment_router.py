@@ -103,6 +103,16 @@ def connection_test(provider:Provider,db:Session=Depends(get_db),_=Depends(requi
     config.connection_test={**outcome,'at':service.now().isoformat()};db.commit()
     return config.connection_test
 
+@router.post('/api/platform/payments/stripe/product-readiness')
+def stripe_product_readiness(db:Session=Depends(get_db),_=Depends(require_super_admin)):
+    from .stripe_gateway import product_readiness
+
+    config, material = service.current_config(db, 'stripe', enabled=False)
+    try:
+        return product_readiness(config, material)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
 @router.get('/api/platform/payments/orders')
 def platform_orders(db:Session=Depends(get_db),_=Depends(require_super_admin)):
     return [service.order_out(o) for o in db.scalars(select(PaymentOrder).order_by(PaymentOrder.created_at.desc()).limit(200))]
