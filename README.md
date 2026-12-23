@@ -1588,6 +1588,29 @@ Chrome 实查当前第三方应用开发设置：“验证”打开“激活开�
 
 Stripe 公开密钥兼容超过 80 字符的标准值。旧 PostgreSQL 升级只拓宽平台支付配置的公开标识列；已有收款配置、密文、订单和其他资料仍按逐行指纹核对。
 
+### 平台加密备份下载后的恢复
+
+在「平台管理 → 平台备份 → 恢复加密备份」可选取下载的文件，在当前浏览器检查文件头。请使用后端记录的备份摘要核对文件来源和完整下载。实际上传在部署负责人启动的本机隔离恢复页完成。
+
+在受控电脑上，使用备份对应版本的 CW2.0 后端环境，从 `backend` 目录运行：
+
+```bash
+CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui \
+  --destination "/未创建的本机恢复目录" \
+  --private-key "/离线恢复私钥.pem"
+```
+
+按终端提示设置本机访问口令，打开 [本机恢复上传页](http://127.0.0.1:18742/)，输入同一口令并选择加密备份。工具只监听回环地址，只在新目录生成 SQLite 数据库、附件和受限恢复设置。选定文件在本机解密并校验，旧会话失效，外发暂停。退出时关闭本机工具；私钥不经 HTTP 上传。恢复到新 PostgreSQL 部署仍使用 `app.platform_backup_restore` 离线命令和受控切换流程。测试所恢复的数据库、附件及恢复设置包含敏感数据，按正式备份同等保管。
+
+如果备份对应的旧版尚无上传工具，从该旧版的 `backend` 目录运行新版的独立入口：
+
+```bash
+CW_PLATFORM_RESTORE_ISOLATED=1 PYTHONPATH=. \
+  python /新版CW2.0/backend/app/platform_backup_restore_ui.py \
+  --destination "/未创建的本机恢复目录" --private-key "/离线恢复私钥.pem"
+```
+
+此时页面程序仍调用备份对应旧版的模型与恢复逻辑。
 
 ### 可配置的数据留存规则
 

@@ -76,6 +76,33 @@ def test_wrong_key_or_modified_ciphertext_does_not_leave_plaintext(configured):
     assert not (path/'must-not-remain.zip').exists()
 
 
+def test_recovery_browser_upload_binds_to_local_origin_and_new_directory(configured, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import platform_backup_restore_ui as browser
+
+    _, _, _, _, keys, path = configured
+    payload = Path(run(configured).local_path).read_bytes()
+    private = path / 'local-private.pem'
+    private.touch(mode=0o600)
+    private.write_bytes(keys[1])
+    target = path / 'browser-recovery'
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED', '1')
+    code = 'synthetic-restore-code'
+    client = TestClient(browser.create_app(target, private, code), base_url=browser.ORIGIN)
+    headers = {'origin': browser.ORIGIN, 'content-type': 'application/octet-stream', 'x-cw-restore-code': code}
+    assert client.get('/').status_code == 200
+    for overrides in ({'host': 'other.invalid'}, {'origin': 'https://other.invalid'}, {'x-cw-restore-code': 'wrong'}):
+        assert client.post('/restore', headers={**headers, **overrides}, content=payload).status_code == 403
+    assert client.post('/restore', headers=headers, content=payload[:-1]).status_code == 422
+    assert not target.exists()
+    result = client.post('/restore', headers=headers, content=payload)
+    assert result.status_code == 200
+    assert result.json()['external_delivery_paused']
+    assert set(result.json()) == {'tables', 'rows', 'files', 'external_delivery_paused'}
+    assert (target / 'platform.sqlite3').stat().st_mode & 0o077 == 0
+    assert client.post('/restore', headers=headers, content=payload).status_code == 409
+
+
 def test_retention_only_runs_after_success_and_keeps_newest(configured):
     db,t,u,e,keys,path=configured
     record=db.get(PlatformBackupSettings,1);record.config={**record.config,'retention':1};db.commit()

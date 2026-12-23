@@ -49,7 +49,7 @@ export default function DataRetentionRules({ policy, revision, journalReady, onS
       })}>{policy.enabled ? '暂停定时清理' : '启用定时清理'}</Button>
     </Space>
   }>
-    <Form form={form} layout="vertical" onFinish={values => Modal.confirm({
+    <Form name="data-retention-rules" form={form} layout="vertical" onFinish={values => Modal.confirm({
       title: '保存留存规则？',
       content: '已生成的个案期限会保留。后续期限按新规则计算；如果定时清理已开启，下一轮将按新期限判断哪些记录已到期。',
       onOk: () => save(policy.enabled, values),

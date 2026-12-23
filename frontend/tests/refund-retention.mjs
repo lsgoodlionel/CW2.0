@@ -19,13 +19,13 @@ try{
    if(route.request().method()==='POST')posts.push(route.request().postDataJSON())
    else if(path.endsWith('refund-quote'))data={quote_digest:'a'.repeat(64),calculation:{start:'2026-12-01',end:'2026-12-31',amount_fen:6774,total_days:31,unused_days:21,previous_refunded_fen:0}}
    else if(path.endsWith('aftercare'))data={refunds:[],invoices:[]}
-   else if(path.endsWith('data-lifecycle'))data={policy:{enabled:false},journal_ready:false,requests:[]}
+   else if(path.endsWith('data-lifecycle'))data={policy:{enabled:false,response_workdays:15,business_days:30,backup_days:90,security_log_days:180,email_challenge_days:30},policy_revision:0,journal_ready:false,requests:[]}
    else throw Error('unexpected request '+path)
    await route.fulfill({json:data})
  })
  await page.route('**/fixture',route=>route.fulfill({contentType:'text/html',body:'<div id="entry"></div><script type="module" src="/fixture.jsx"></script>'}))
  await page.goto(server.resolvedUrls.local[0]+'fixture')
- assert(await page.getByRole('button',{name:'启用已确认的留存策略'}).isDisabled())
+ assert(await page.getByRole('button',{name:'启用定时清理'}).isDisabled())
  await page.getByRole('button',{name:/申请退款：/}).click()
  await page.getByText('本次拟退 ¥67.74',{exact:true}).waitFor()
  await page.getByRole('textbox',{name:'退款原因'}).fill('合成申请核算未使用服务期')
