@@ -113,6 +113,47 @@ def stripe_product_readiness(db:Session=Depends(get_db),_=Depends(require_super_
     except gateways.PaymentError as exc:
         raise HTTPException(409, str(exc)) from None
 
+class StripePriceMappingIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    plan_code: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,19}$')
+    price_id: str | None = Field(default=None, pattern=r'^price_[A-Za-z0-9]{1,190}$')
+    expected_revision: int = Field(ge=0, strict=True)
+
+
+class StripeTaxCheckIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    seller_country: str = Field(pattern=r'^[A-Z]{2}$')
+    registration_country: str = Field(pattern=r'^[A-Z]{2}$')
+    registration_id: str = Field(pattern=r'^taxreg_[A-Za-z0-9]{1,190}$')
+    tax_code: str = Field(pattern=r'^txcd_[0-9]{8}$')
+    tax_behavior: Literal['inclusive', 'exclusive']
+
+
+@router.get('/api/platform/payments/stripe/price-mappings')
+def stripe_price_mappings(db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import mapping_overview
+    return mapping_overview(db)
+
+
+@router.put('/api/platform/payments/stripe/price-mappings')
+def stripe_price_mapping_save(payload: StripePriceMappingIn, db: Session = Depends(get_db), actor=Depends(require_super_admin)):
+    from .stripe_product_setup import save_mapping
+    try:
+        return save_mapping(db, payload.plan_code, payload.price_id, payload.expected_revision, actor)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post('/api/platform/payments/stripe/tax-check')
+def stripe_tax_check(payload: StripeTaxCheckIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import sandbox_config, tax_config_check
+    try:
+        config, material = sandbox_config(db)
+        return tax_config_check(config, material, payload)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.get('/api/platform/payments/orders')
 def platform_orders(db:Session=Depends(get_db),_=Depends(require_super_admin)):
     return [service.order_out(o) for o in db.scalars(select(PaymentOrder).order_by(PaymentOrder.created_at.desc()).limit(200))]
@@ -205,6 +246,17 @@ def order_read(number:str,db:Session=Depends(get_db),tenant=Depends(tenant_admin
         refunds=[refund_out(r) for r in db.scalars(select(PaymentRefund).where(PaymentRefund.order_no==number,PaymentRefund.tenant_id==tenant.id))],
         invoices=[invoice_out(r) for r in db.scalars(select(SubscriptionInvoice).where(SubscriptionInvoice.order_no==number,SubscriptionInvoice.tenant_id==tenant.id))],
         agreements=order.plan_snapshot.get('agreements',{}))
+
+@router.get('/api/billing/orders/{number}/stripe-invoice')
+def stripe_order_invoice(number: str, db: Session = Depends(get_db), tenant=Depends(tenant_admin)):
+    from .stripe_product_setup import invoice_for_order
+    order = order_for(db, number, tenant)
+    try:
+        result = invoice_for_order(db, order)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
 
 class ArchiveIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
