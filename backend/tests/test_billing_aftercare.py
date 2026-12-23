@@ -225,3 +225,91 @@ def test_stripe_publishable_key_fits_old_postgresql_install_after_migration(ledg
     db.expire_all()
     previous = db.get(PaymentConfig, old_identity[0])
     assert (previous.id, previous.app_id, previous.encrypted_material) == old_identity
+
+
+def test_stripe_pending_verification_is_distinct_from_bad_credentials(monkeypatch):
+    config = SimpleNamespace(merchant_id='acct_synthetic', environment='sandbox')
+    account = dict(id=config.merchant_id, charges_enabled=False, details_submitted=False,
+                   requirements=dict(disabled_reason='requirements.pending_verification',
+                                     currently_due=[], past_due=[], pending_verification=[]))
+    monkeypatch.setattr(stripe, 'call', lambda *args: account)
+    result = stripe.verify_account(config, {})
+    assert result['account_connected'] and not result['ok'] and not result['charges_enabled']
+    assert result['disabled_reason'] == 'requirements.pending_verification'
+    assert '接口未列出待补' in result['message']
+
+    account['requirements']['currently_due'] = ['private.field']
+    account['requirements']['disabled_reason'] = 'do-not-echo'
+    result = stripe.verify_account(config, {})
+    assert result['requirement_counts']['currently_due'] == 1
+    assert result['disabled_reason'] is None
+    assert 'private.field' not in str(result) and 'do-not-echo' not in str(result)
+    account['id'] = 'acct_other'
+    with pytest.raises(gateway.PaymentError, match='账户ID不一致'):
+        stripe.verify_account(config, {})
+
+
+def test_stripe_product_probe_is_sandbox_only_stateless_and_super_admin_only(ledger, monkeypatch):
+    from app import auth_svc
+    from app.payment_models import PaymentOrder
+    from tests.test_payments import http_app
+
+    db, tenant, actor, _ = ledger
+    cfg.save(db, 'stripe', dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic',
+             environment='sandbox', public_origin='https://billing.example.test', enabled=False),
+             dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic'))
+    calls = []
+    tax_settings = dict(object='tax.settings', livemode=False, status='active')
+
+    def request_read(material, method, path):
+        calls.append((method, path))
+        if path == '/account':
+            return dict(id='acct_synthetic', charges_enabled=False)
+        if path.startswith('/prices?'):
+            return dict(object='list', data=[dict(livemode=False, product='hidden-product')])
+        if path.startswith('/invoices?'):
+            raise gateway.PaymentError('do not echo upstream')
+        if path == '/tax/settings':
+            return tax_settings
+        if path.startswith('/tax/registrations?'):
+            return dict(object='list', data=[])
+        pytest.fail('Unexpected Stripe request')
+
+    monkeypatch.setattr(stripe, 'call', request_read)
+    client = http_app(ledger, monkeypatch)
+    url = '/api/platform/payments/stripe/product-readiness'
+    assert client.post(url).status_code == 401
+    from app.models import TenantMembership, User
+    member = User(username='synthetic-non-operator', password_hash=actor.password_hash, is_active=True)
+    db.add(member)
+    db.flush()
+    db.add(TenantMembership(user_id=member.id, tenant_id=tenant.id, is_tenant_admin=True))
+    db.commit()
+    tenant_headers = {'Authorization': 'Bearer ' + auth_svc.make_token(member.id, tenant.id)}
+    assert client.post(url, headers=tenant_headers).status_code == 403
+    assert calls == []
+    headers = {'Authorization': 'Bearer ' + auth_svc.make_token(actor.id)}
+    response = client.post(url, headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert not result['account']['ok']
+    assert {name: value['status'] for name, value in result['products'].items()} == {
+        'billing': 'present', 'invoicing': 'unavailable', 'tax': 'missing',
+    }
+    assert 'hidden-product' not in response.text and 'do not echo upstream' not in response.text
+    assert len(calls) == 5 and all(method == 'GET' for method, _ in calls)
+    config = cfg.get_current(db, 'stripe')
+    assert not config.enabled and config.connection_test == {}
+    assert db.query(PaymentOrder).count() == 0
+    assert db.query(SubscriptionGrant).count() == 0
+    with pytest.raises(gateway.PaymentError, match='仅支持'):
+        stripe.product_readiness(SimpleNamespace(environment='production'), {})
+    assert len(calls) == 5
+
+    tax_settings.update(status='pending', status_details={'pending': {'missing_fields': ['head_office', 'hidden']}})
+    calls.clear()
+    response = client.post(url, headers=headers)
+    assert response.status_code == 200
+    assert '尚缺总部地址' in response.json()['products']['tax']['message']
+    assert 'hidden' not in response.text
+    assert len(calls) == 4 and all('/tax/registrations' not in path for _, path in calls)

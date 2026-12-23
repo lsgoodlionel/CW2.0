@@ -1,5 +1,6 @@
 """Stripe托管卡支付：固定官方API，CW不接收卡号；验签后仍核原订单金额。"""
 import hashlib,hmac,re,time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timezone
 from urllib.parse import urlencode,quote,urlsplit
 from .payment_providers import transport,PaymentError
@@ -18,16 +19,95 @@ def call(material,method,path,data=None,key=None):
     return result
 
 
-def verify_account(config,material):
-    account=call(material,'GET','/account')
-    if account.get('id')!=config.merchant_id:raise PaymentError('Stripe账户与所填收款账户ID不一致')
-    if account.get('charges_enabled') is not True:
-        raise PaymentError('Stripe收款账户尚未具备收款能力，请在官方平台补全开通信息')
-    country = account.get('country')
-    currency = account.get('default_currency')
-    return dict(ok=True, account_country=country if isinstance(country, str) and re.fullmatch('[A-Z]{2}', country) else '',
+_ACCOUNT_REASONS = {
+    'requirements.pending_verification': 'Stripe 正在核验账户',
+    'requirements.past_due': 'Stripe 账户有逾期验证要求',
+    'requirements.fields_needed': 'Stripe 账户需要补充验证资料',
+    'under_review': 'Stripe 正在审查账户',
+}
+
+
+def verify_account(config, material):
+    account = call(material, 'GET', '/account')
+    if account.get('id') != config.merchant_id:
+        raise PaymentError('Stripe账户与所填收款账户ID不一致')
+    requirements = account.get('requirements')
+    requirements = requirements if isinstance(requirements, dict) else {}
+    reason = requirements.get('disabled_reason')
+    reason = reason if isinstance(reason, str) and reason in _ACCOUNT_REASONS else None
+    counts = {}
+    for field in ('currently_due', 'past_due', 'pending_verification'):
+        entries = requirements.get(field)
+        counts[field] = len(entries) if isinstance(entries, list) else None
+    charges_enabled = account.get('charges_enabled') is True
+    message = 'Stripe只读账户核对通过。未创建付款；Webhook投递、套餐币种及真实付款仍需单独核验'
+    if not charges_enabled:
+        message = 'Stripe账户连接正常，收款尚未启用。' + _ACCOUNT_REASONS.get(reason, '请在官方控制台查看账户状态')
+        if reason and all(counts[field] == 0 for field in counts):
+            message += '，接口未列出待补或待核验字段'
+        message += '。未创建付款。'
+    capabilities = account.get('capabilities')
+    card_payments = capabilities.get('card_payments') if isinstance(capabilities, dict) else None
+    country, currency = account.get('country'), account.get('default_currency')
+    return dict(ok=charges_enabled, account_connected=True, charges_enabled=charges_enabled,
+        details_submitted=account.get('details_submitted') is True, disabled_reason=reason,
+        requirement_counts=counts,
+        card_payments=card_payments if card_payments in ('active', 'inactive', 'pending') else None,
+        account_country=country if isinstance(country, str) and re.fullmatch('[A-Z]{2}', country) else '',
         account_default_currency=currency.upper() if isinstance(currency, str) and re.fullmatch('[a-z]{3}', currency) else '',
-        message='Stripe只读账户核对通过。未创建付款；Webhook投递、套餐币种及真实付款仍需单独核验')
+        message=message)
+
+
+def product_readiness(config, material):
+    """Only probe the selected sandbox. A readable product never authorizes collection."""
+    if config.environment != 'sandbox':
+        raise PaymentError('产品只读检查仅支持已保存的 Stripe 沙盒配置')
+    account = verify_account(config, material)
+
+    def exists(path):
+        response = call(material, 'GET', path)
+        if response.get('object') != 'list' or not isinstance(response.get('data'), list):
+            raise PaymentError('Stripe列表响应无法核对')
+        if any(not isinstance(item, dict) or item.get('livemode') is not False for item in response['data']):
+            raise PaymentError('Stripe产品响应环境无法确认')
+        return bool(response['data'])
+
+    def billing():
+        found = exists('/prices?active=true&type=recurring&limit=1')
+        return dict(status='present' if found else 'missing',
+                    message='发现启用的周期价格，仍需绑定 CW 套餐、币种和周期' if found else '沙盒没有启用的周期价格')
+
+    def invoicing():
+        found = exists('/invoices?limit=1')
+        return dict(status='readable', message='商业账单读取权限通过；未验证开具、发送或收款',
+                    existing_invoice=found)
+
+    def tax():
+        settings = call(material, 'GET', '/tax/settings')
+        if settings.get('object') != 'tax.settings' or settings.get('livemode') is not False:
+            raise PaymentError('Stripe Tax设置环境无法确认')
+        if settings.get('status') != 'active':
+            message = 'Stripe Tax 设置尚未启用'
+            details = settings.get('status_details')
+            pending = details.get('pending') if isinstance(details, dict) else None
+            missing = pending.get('missing_fields') if isinstance(pending, dict) else None
+            if isinstance(missing, list) and 'head_office' in missing:
+                message += '，Stripe 尚缺总部地址'
+            return dict(status='missing', message=message)
+        registered = exists('/tax/registrations?status=active&limit=1')
+        return dict(status='present' if registered else 'missing',
+                    message='有生效的税务登记，仍需核对适用地区、商品税码和价格税务行为'
+                    if registered else 'Stripe Tax 设置已启用，但未发现生效税务登记')
+
+    def probe(check):
+        try:
+            return check()
+        except PaymentError:
+            return dict(status='unavailable', message='无法读取，请核对沙盒密钥权限或连接，再查官方控制台')
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        checks = dict(zip(('billing', 'invoicing', 'tax'), pool.map(probe, (billing, invoicing, tax))))
+    return dict(account=account, products=checks)
 
 
 def checkout(config,material,order):

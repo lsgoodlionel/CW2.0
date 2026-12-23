@@ -13090,7 +13090,7 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "894965c41815697d9e83ae2bc7e3a86d0d9b91a967923b8dcb180f358c6d14b8",
+      "sha256": "df2a1959a9fd3d3a84dad77c2d4eac7bf690c652f701b5cbb687cef217d4d930",
       "symbols": [
         {
           "name": "bounded_body",
@@ -13121,68 +13121,72 @@
           "line": 88
         },
         {
-          "name": "platform_orders",
+          "name": "stripe_product_readiness",
           "line": 107
         },
         {
+          "name": "platform_orders",
+          "line": 117
+        },
+        {
           "name": "platform_refresh",
-          "line": 111
+          "line": 121
         },
         {
           "name": "platform_order_detail",
-          "line": 118
+          "line": 128
         },
         {
           "name": "ManualResolution",
-          "line": 129
+          "line": 139
         },
         {
           "name": "manual_resolution",
-          "line": 135
+          "line": 145
         },
         {
           "name": "billing",
-          "line": 152
+          "line": 162
         },
         {
           "name": "QuoteIn",
-          "line": 165
+          "line": 175
         },
         {
           "name": "OrderIn",
-          "line": 168
+          "line": 178
         },
         {
           "name": "price_quote",
-          "line": 177
+          "line": 187
         },
         {
           "name": "order_create",
-          "line": 181
+          "line": 191
         },
         {
           "name": "order_read",
-          "line": 189
-        },
-        {
-          "name": "ArchiveIn",
           "line": 199
         },
         {
+          "name": "ArchiveIn",
+          "line": 209
+        },
+        {
           "name": "archive_order",
-          "line": 204
+          "line": 214
         },
         {
           "name": "order_checkout",
-          "line": 211
+          "line": 221
         },
         {
           "name": "order_refresh",
-          "line": 216
+          "line": 226
         },
         {
           "name": "notify",
-          "line": 221
+          "line": 231
         }
       ],
       "usage_indices": [
@@ -14491,31 +14495,35 @@
     },
     {
       "path": "backend/app/stripe_gateway.py",
-      "sha256": "dfa19f6a8d62cd22280103025314b1cd9a4c8d8c214bdc470cc4ac196177b2a9",
+      "sha256": "e34cba150bb18ca6efb921c4e9dbe7eaaba9a4aea67a69e91d0ca293e7f77a05",
       "symbols": [
         {
           "name": "call",
-          "line": 11
+          "line": 12
         },
         {
           "name": "verify_account",
-          "line": 21
+          "line": 30
+        },
+        {
+          "name": "product_readiness",
+          "line": 61
         },
         {
           "name": "checkout",
-          "line": 33
+          "line": 113
         },
         {
           "name": "query",
-          "line": 52
+          "line": 132
         },
         {
           "name": "normalized",
-          "line": 59
+          "line": 139
         },
         {
           "name": "verified_event",
-          "line": 81
+          "line": 161
         }
       ],
       "usage_indices": [],

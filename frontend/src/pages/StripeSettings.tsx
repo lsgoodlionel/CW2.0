@@ -1,8 +1,18 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Descriptions,Form,Input,message,Select,Space,Switch,Tag,Typography} from 'antd'
 import {http} from '../api'
+
+type ProductCheck = { status: 'present'|'missing'|'readable'|'unavailable'; message: string }
+type StripeReadiness = {
+ account: { message: string }
+ products: Record<'billing'|'invoicing'|'tax',ProductCheck>
+}
+const products = { billing: 'Billing 周期价格', invoicing: 'Invoicing 商业账单', tax: 'Tax 设置和登记' } as const
+const statusLabels = { present: '已发现', missing: '待配置', readable: '可读取', unavailable: '待核对' } as const
+
 export default function StripeSettings({settings,reload}:{settings:any;reload:()=>Promise<any>}){
  const [form]=Form.useForm(),[busy,setBusy]=useState(false)
+ const [readiness,setReadiness]=useState<StripeReadiness>()
  const origin=Form.useWatch('public_origin',form)
  const checked=settings?.connection_test
  let notifyPreview=''
@@ -11,7 +21,7 @@ export default function StripeSettings({settings,reload}:{settings:any;reload:()
   if(url.protocol==='https:'&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash)
    notifyPreview=url.origin+'/api/payments/stripe/notify'
  } catch { /* Show the instruction until the entered origin is valid. */ }
- useEffect(()=>{form.resetFields();form.setFieldsValue(settings||{
+ useEffect(()=>{setReadiness(undefined);form.resetFields();form.setFieldsValue(settings||{
   environment:'sandbox',enabled:false,public_origin:window.location.protocol==='https:'?window.location.origin:'',
  })},[settings,form])
  return <Card title="Stripe 国际银行卡 / 信用卡" extra={<Tag>{settings?.enabled?'已启用':'未启用'}</Tag>}>
@@ -30,8 +40,28 @@ export default function StripeSettings({settings,reload}:{settings:any;reload:()
  </Form>
  <Descriptions size="small" column={1} style={{marginTop:12}}>{(settings?.validation?.checks||[]).map((v:any)=><Descriptions.Item key={v.label} label={v.label}><Tag color={v.ok?'green':'orange'}>{v.ok?'通过':'待完善'}</Tag>{v.message}</Descriptions.Item>)}<Descriptions.Item label="Webhook地址">{settings?.notify_url||'保存公网地址后生成'}</Descriptions.Item><Descriptions.Item label="在线账户核对">{checked?.message||'尚未验证'}</Descriptions.Item>
  {checked?.account_country&&<Descriptions.Item label="Stripe 账户地区代码">{checked.account_country}</Descriptions.Item>}
+ {checked?.account_connected&&<Descriptions.Item label="收款资格">
+  <Tag color={checked.charges_enabled?'green':'orange'}>{checked.charges_enabled?'Stripe 已启用':'Stripe 尚未启用'}</Tag>
+  {checked.card_payments&&<span>卡支付能力：{({active:'可用',inactive:'未启用',pending:'待验证'} as Record<string,string>)[checked.card_payments]}</span>}
+ </Descriptions.Item>}
  {checked?.account_default_currency&&<Descriptions.Item label="Stripe 账户默认币种">{checked.account_default_currency}</Descriptions.Item>}
  {checked?.diagnostic_id&&<Descriptions.Item label="核对诊断">{checked.diagnostic_id} · {checked.elapsed_ms} 毫秒</Descriptions.Item>}
  </Descriptions>
+ <Card size="small" title="Stripe 产品接入检查" style={{marginTop:16}}>
+  <Space direction="vertical" style={{width:'100%'}}>
+   <Typography.Text>检查使用已保存的沙盒密钥，仅查看周期价格、商业账单读取权限和税务登记。现有收银台仍使用一次性 Checkout。</Typography.Text>
+   <Button loading={busy} disabled={settings?.environment!=='sandbox'||!settings?.validation?.ready} onClick={async()=>{
+    setBusy(true);setReadiness(undefined)
+    try {const {data}=await http.post<StripeReadiness>('/platform/payments/stripe/product-readiness');setReadiness(data)}
+    finally {setBusy(false)}
+   }}>只读检查沙盒产品</Button>
+   {readiness&&<Descriptions size="small" column={1} title={readiness.account.message}>
+    {Object.entries(products).map(([key,label])=>{
+     const item=readiness.products[key as keyof typeof products]
+     return <Descriptions.Item key={key} label={label}><Tag color={item.status==='readable'||item.status==='present'?'green':'orange'}>{statusLabels[item.status]}</Tag>{item.message}</Descriptions.Item>
+    })}
+   </Descriptions>}
+  </Space>
+ </Card>
  </Card>
 }
