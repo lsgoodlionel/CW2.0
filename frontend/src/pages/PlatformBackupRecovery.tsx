@@ -4,7 +4,16 @@ import { Alert, Button, Card, Space, Upload } from 'antd'
 const localRecovery = 'http://127.0.0.1:18742/'
 const limit = 3 * 1024 ** 3
 
-export default function PlatformBackupRecovery() {
+export default function PlatformBackupRecovery({recoveryUrl}: {recoveryUrl?: string | null}) {
+  let remoteUrl: string | undefined
+  try {
+    const candidate = new URL(recoveryUrl || '')
+    if (candidate.protocol === 'https:' && candidate.hostname !== window.location.hostname &&
+        !candidate.username && !candidate.password && candidate.pathname === '/' && !candidate.search && !candidate.hash) {
+      remoteUrl = candidate.href
+    }
+  } catch { /* 未配置时保留本机恢复说明。 */ }
+
   const [selection, setSelection] = useState<{ error: boolean; text: string }>()
   const [checking, setChecking] = useState(false)
 
@@ -18,7 +27,7 @@ export default function PlatformBackupRecovery() {
           headerSize < 1 || headerSize > 16384 || file.size <= 10 + headerSize + 16) {
         setSelection({ error: true, text: '未识别到完整的 CW 全平台加密备份文件头' })
       } else if (file.size > limit) {
-        setSelection({ error: true, text: '备份文件超过本机上传工具的 3 GiB 上限，请使用离线命令恢复' })
+        setSelection({ error: true, text: '备份文件超过隔离上传工具的 3 GiB 上限，请使用离线命令恢复' })
       } else {
         setSelection({ error: false, text: `${file.name}：文件头已识别，尚未解密或验证内容。` })
       }
@@ -32,16 +41,20 @@ export default function PlatformBackupRecovery() {
   return <Card size="small" title="恢复加密备份">
     <Space direction="vertical">
       <Alert showIcon type="info" message="先在本机检查文件，再上传至隔离恢复工具"
-        description="这里选取的文件只在浏览器检查文件头。部署负责人在本机启动恢复工具后，打开它的上传页，选择同一个加密文件。私钥只由本机工具读取，恢复目标为新目录。" />
+        description="这里选取的文件只在浏览器检查文件头。部署负责人先启动恢复工具，再在独立上传页面选择同一个加密文件。恢复私钥由工具从受控主机读取，恢复目标为新目录。" />
       <Space wrap>
         <Upload showUploadList={false} beforeUpload={file => { void inspect(file); return false }} disabled={checking}>
           <Button loading={checking}>选择加密备份检查</Button>
         </Upload>
-        <Button href={localRecovery} target="_blank" rel="noopener noreferrer">打开本机恢复上传页</Button>
+        {remoteUrl && <Button href={remoteUrl} target="_blank" rel="noopener noreferrer">打开独立恢复上传页</Button>}
       </Space>
+      {!remoteUrl && <Alert showIcon type="warning" message="尚未配置独立恢复域名"
+        description="远程访问本平台不会启动你电脑上的恢复工具。由部署负责人启用受控 HTTPS 恢复站后使用独立上传入口，或在运行了恢复工具的电脑上使用本机入口。" />}
       {selection && <Alert showIcon type={selection.error ? 'error' : 'info'} message={selection.text} />}
       <details>
-        <summary>如何启动本机隔离恢复工具</summary>
+        <summary>在运行恢复工具的电脑上打开本机入口</summary>
+        <p>127.0.0.1 指当前打开浏览器的电脑。先在同一台电脑运行命令，再打开下方链接。</p>
+        <Button href={localRecovery} target="_blank" rel="noopener noreferrer">工具已启动，打开本机恢复上传页</Button>
         <p>在部署负责人的受控电脑上，用备份对应版本的 CW2.0 源码及后端依赖，从 backend 目录运行：</p>
         <pre>CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui{' \\\n'}
           {'  --destination "/未创建的本机恢复目录" --private-key "/离线恢复私钥.pem"'}</pre>

@@ -236,3 +236,49 @@ def test_upload_rsa2048_public_key_from_text_formats():
     for raw in (pem + pem, certificate_marker, base64.b64encode(private_der), base64.b64encode(der + b'extra'), small_pem):
         with pytest.raises(ValueError):
             archive.parse_public_key_text(raw)
+
+
+@pytest.mark.parametrize('origin',[
+    'http://recover.example.test', 'https://127.0.0.1', 'https://127.1',
+    'https://recover.example.test/path', 'https://recover.example.test?token=x',
+    'https://user@recover.example.test', 'https://recover.example.test:0',
+    'https://recover.example.test#x', 'https://local.localhost',
+])
+def test_proxy_recovery_origin_requires_a_dedicated_https_hostname(origin):
+    from app.recovery_origin import proxy_origin
+    with pytest.raises(ValueError, match='HTTPS'):
+        proxy_origin(origin)
+
+
+def test_proxy_recovery_checks_external_host_origin_and_expiring_token(configured, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import platform_backup_restore_ui as browser
+
+    db, _, _, _, keys, path = configured
+    origin = 'https://recover.example.test:8443'
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED', '1')
+    monkeypatch.setenv('CW_RESTORE_PORTAL_ORIGIN', origin + '/')
+    assert backup.public(db)['recovery_url'] == origin + '/'
+    monkeypatch.setenv('CW_RESTORE_PORTAL_ORIGIN', 'http://127.0.0.1:18742')
+    assert backup.public(db)['recovery_url'] is None
+
+    payload = Path(run(configured).local_path).read_bytes()
+    private = path / 'proxy-private.pem'
+    private.touch(mode=0o600)
+    private.write_bytes(keys[1])
+    target = path / 'proxy-recovery'
+    code = 'synthetic-ephemeral-access-code-ABC1234'
+    clock = iter([100, 1900, 100])
+    monkeypatch.setattr(browser, 'monotonic', lambda: next(clock, 100))
+    client = TestClient(browser.create_app(target, private, code, public_origin=origin), base_url=origin)
+    headers = {'origin': origin, 'content-type': 'application/octet-stream', 'x-cw-restore-code': code}
+    assert '独立恢复主机' in client.get('/').text
+    assert client.get('/', headers={'host': '127.0.0.1:18742', 'x-forwarded-host': 'recover.example.test:8443'}).status_code == 403
+    assert client.post('/restore', headers={**headers, 'origin': 'https://cw.example.test'}, content=payload).status_code == 403
+    assert client.post('/restore', headers={**headers, 'x-cw-restore-code': 'wrong'}, content=payload).status_code == 403
+    assert '已过期' in client.post('/restore', headers=headers, content=payload).json()['detail']
+    assert not target.exists()
+    restored = client.post('/restore', headers=headers, content=payload)
+    assert restored.status_code == 200 and restored.json()['external_delivery_paused']
+    assert 'no-store' in restored.headers['cache-control']
+    assert client.post('/restore', headers=headers, content=payload).status_code == 409
