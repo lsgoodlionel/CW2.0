@@ -5,7 +5,7 @@ from app import models,auth_svc
 from app.config import settings
 from app.tenant import set_current_tenant
 from app.routers import platform,company,about
-from app import platform_ops
+from app import data_lifecycle,platform_ops
 from tests.test_payments import ledger,keys,http_app
 
 def client_for(ledger,monkeypatch):
@@ -43,6 +43,23 @@ def test_tenant_admin_keeps_own_company_but_no_platform(ledger,monkeypatch):
     client=client_for(ledger,monkeypatch);headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
     assert client.get('/api/company',headers=headers).status_code==200
     assert client.get('/api/platform/overview',headers=headers).status_code==403
+
+def test_tenant_can_read_periods_without_changing_platform_rules(ledger,monkeypatch):
+    db,t,u,_=ledger
+    u.is_super_admin=False
+    db.add(models.TenantMembership(user_id=u.id,tenant_id=t.id,is_tenant_admin=True))
+    db.commit()
+    client=client_for(ledger,monkeypatch)
+    client.app.include_router(data_lifecycle.router)
+    headers={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
+    public_path='/api/privacy/retention-periods'
+    admin_path='/api/platform/data-lifecycle'
+    assert client.get(public_path).status_code==401
+    result=client.get(public_path,headers=headers)
+    assert result.status_code==200
+    assert result.json()=={key:data_lifecycle.POLICY[key] for key in data_lifecycle.PERIOD_LABELS}
+    assert client.get(admin_path,headers=headers).status_code==403
+    assert client.put(admin_path,headers=headers,json={'enabled':False,'confirmed':True}).status_code==403
 
 def test_private_super_admin_retains_local_business(ledger,monkeypatch):
     _,t,u,_=ledger;add_company(ledger);monkeypatch.setattr(settings,'deploy_mode','private')

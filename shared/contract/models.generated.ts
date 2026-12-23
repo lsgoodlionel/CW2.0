@@ -2343,6 +2343,13 @@ export interface RetainedChange {
 export interface RetentionPolicyIn {
   enabled: boolean
   confirmed?: boolean
+  expected_revision?: number | null
+  reason?: string | null
+  business_days?: number | null
+  backup_days?: number | null
+  security_log_days?: number | null
+  email_challenge_days?: number | null
+  response_workdays?: number | null
 }
 
 export interface RetireLegacyIn {

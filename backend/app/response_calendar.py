@@ -28,12 +28,12 @@ def is_workday(day: date) -> bool:
     return day.weekday() < 5 and not any(start <= code <= end for start, end in holidays)
 
 
-def response_target(at: datetime):
+def response_target(at: datetime, workdays: int = 15):
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
     local = at.astimezone(SHANGHAI)
     cursor = local
-    remaining = 15
+    remaining = workdays
     decision = {"version": VERSION, "submitted_local": local.isoformat(), "status": "confirmed"}
     while remaining:
         cursor += timedelta(days=1)

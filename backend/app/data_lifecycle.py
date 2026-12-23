@@ -21,12 +21,24 @@ from .tenant import TenantMixin
 from .payment_service import lock
 
 router=APIRouter(tags=['data-lifecycle'])
-POLICY=dict(enabled=False,business_days=30,backup_days=90,security_log_days=180,response_workdays=15)
+POLICY=dict(enabled=False,business_days=30,backup_days=90,security_log_days=180,response_workdays=15,email_challenge_days=30)
+PERIOD_LABELS={
+    'response_workdays':'答复工作日',
+    'business_days':'在线清理天数',
+    'backup_days':'受管备份天数',
+    'security_log_days':'一般安全日志天数',
+    'email_challenge_days':'过期邮箱验证天数',
+}
 
 def now():return datetime.now(timezone.utc).replace(tzinfo=None)
 def policy(db):
     row=db.get(PlatformBusinessConfig,'data_retention')
     return {**POLICY,**(row.value if row else {})}
+
+@router.get('/api/privacy/retention-periods')
+def retention_periods(db=Depends(get_db),_=Depends(current_user)) -> dict[str,int]:
+    value=policy(db)
+    return {key:value[key] for key in PERIOD_LABELS}
 
 def journal_path():
     value=os.environ.get('CW_DELETION_JOURNAL_DIR','')
@@ -224,8 +236,10 @@ def request(payload:PrivacyRequestIn,db=Depends(get_db),actor=Depends(current_us
         if not member:raise HTTPException(403,'仅本企业管理员可申请企业资料退出')
     existing=db.scalar(select(DataRequest).where(DataRequest.user_id==actor.id,DataRequest.scope==payload.scope,DataRequest.tenant_id==tid,DataRequest.state.in_(('requested','verified','held','failed','files_pending'))))
     if existing:return out(existing)
-    due,calendar=response_target(now())
-    row=DataRequest(user_id=actor.id,tenant_id=tid,scope=payload.scope,reason=payload.reason,reply_due_at=due,evidence={'reply_calendar':calendar})
+    workdays=policy(db)['response_workdays']
+    due,calendar=response_target(now(),workdays)
+    row=DataRequest(user_id=actor.id,tenant_id=tid,scope=payload.scope,reason=payload.reason,reply_due_at=due,
+                    evidence={'reply_calendar':{**calendar,'workdays':workdays}})
     db.add(row);db.commit();return out(row)
 
 @router.get('/api/privacy/requests')
@@ -236,7 +250,10 @@ def own_requests(db=Depends(get_db),actor=Depends(current_user)):
 def admin_read(db=Depends(get_db),_=Depends(require_super_admin)):
     try:journal_path();journal_ready=True
     except ValueError:journal_ready=False
-    return dict(policy=policy(db),journal_ready=journal_ready,requests=[out(r) for r in db.scalars(select(DataRequest).order_by(DataRequest.created_at.desc()).limit(200))])
+    row=db.get(PlatformBusinessConfig,'data_retention')
+    value=policy(db)
+    return dict(policy={key:value[key] for key in POLICY},policy_revision=row.revision if row else 0,
+                journal_ready=journal_ready,requests=[out(r) for r in db.scalars(select(DataRequest).order_by(DataRequest.created_at.desc()).limit(200))])
 
 class PrivacyDecisionIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -251,6 +268,7 @@ class PrivacyDecisionIn(BaseModel):
 def decide(ident:str,payload:PrivacyDecisionIn,db=Depends(get_db),actor=Depends(require_super_admin)):
     lock(db)
     db.scalar(select(PlatformBusinessConfig).where(PlatformBusinessConfig.key=='data_retention').with_for_update())
+    rules=policy(db)
     row=db.scalar(select(DataRequest).where(DataRequest.id==ident).with_for_update())
     if not row:raise HTTPException(404,'请求不存在')
     if row.state=='completed':return out(row)
@@ -264,12 +282,16 @@ def decide(ident:str,payload:PrivacyDecisionIn,db=Depends(get_db),actor=Depends(
         if row.state=='held' and not payload.no_legal_hold:
             raise HTTPException(409,'须确认留存限制已解除并记录解除依据')
         if row.state=='held' and journal_required(db):save_hold(db,row,False)
-        row.state='verified';row.delete_due_at=row.delete_due_at or now()+timedelta(days=30);row.evidence={**row.evidence,'identity_verified_at':now().isoformat(),'verified_by':actor.id,'verification_reason':payload.reason}
+        verified_at=now()
+        if row.delete_due_at is None:
+            row.delete_due_at=verified_at+timedelta(days=rules['business_days'])
+            row.evidence={**row.evidence,'business_days':rules['business_days']}
+        row.state='verified';row.evidence={**row.evidence,'identity_verified_at':verified_at.isoformat(),'verified_by':actor.id,'verification_reason':payload.reason}
     else:
         if row.state not in ('verified','failed','files_pending'):raise HTTPException(409,'须先完成身份核验，存在留存限制时不得清理')
         if not all((payload.confirmed,payload.archive_return_confirmed,payload.no_legal_hold)):raise HTTPException(422,'须明确确认已完成返还/归档、无未解除留存限制及不可逆清理')
         try:
-            if not policy(db)['enabled']:raise ValueError('须先开启并核对数据留存策略和独立指令持久卷')
+            if not rules['enabled']:raise ValueError('须先开启并核对数据留存策略和独立指令持久卷')
             journal_path()
             other_hold=select(DataRequest.id).where(DataRequest.state=='held',DataRequest.id!=ident)
             if db.scalar(other_hold.where((DataRequest.user_id==row.user_id)|(DataRequest.tenant_id==row.tenant_id)).limit(1)):
@@ -294,10 +316,12 @@ def decide(ident:str,payload:PrivacyDecisionIn,db=Depends(get_db),actor=Depends(
                 record_directive(row)
                 row.state='files_pending'
                 row.message='主库已清理，正在核对附件和备份清除'
-                row.backup_due_at=row.backup_due_at or now()+timedelta(days=90)
+                if row.backup_due_at is None:
+                    row.backup_due_at=now()+timedelta(days=rules['backup_days'])
+                    row.evidence={**row.evidence,'backup_days':rules['backup_days']}
             db.commit()
             for raw in business_files(db,None,paths) if paths else []:safe_attachment(raw).unlink(missing_ok=True)
-            row.state='completed';row.message='主库及在线附件已清理，法定交易证据限制保留；备份按90天期限清除';row.evidence={**row.evidence,'online_completed_at':now().isoformat()}
+            row.state='completed';row.message='主库及在线附件已清理，法定交易证据限制保留；备份清除期限见本申请';row.evidence={**row.evidence,'online_completed_at':now().isoformat()}
         except Exception as exc:
             db.rollback();row=db.get(DataRequest,ident)
             if row.state!='files_pending':row.state='failed'
@@ -353,39 +377,60 @@ def replay(db):
 
 
 def tick(db,at=None):
-    if not policy(db)['enabled']:return
+    row=db.get(PlatformBusinessConfig,'data_retention',populate_existing=True,with_for_update=True)
+    rules=policy(db)
+    if row is None or not rules['enabled']:return
+    revision=row.revision
     journal_path();at=at or now()
     # Minimal security logs only; financial, payment and agreement evidence never swept by age.
-    cutoff=at-timedelta(days=180)
+    cutoff=at-timedelta(days=rules['security_log_days'])
     held={r.tenant_id for r in db.scalars(select(DataRequest).where(DataRequest.state=='held'))}
     stmt=delete(models.OperationLog).where(models.OperationLog.created_at<cutoff,models.OperationLog.path.in_(('/api/auth/login','/api/auth/me','/api/auth/switch-tenant')))
     if None in held:return
     if held:stmt=stmt.where(models.OperationLog.tenant_id.not_in(list(held)))
     db.execute(stmt)
-    db.execute(delete(EmailChallenge).where(EmailChallenge.expires_at<at-timedelta(days=30)))
+    db.execute(delete(EmailChallenge).where(EmailChallenge.expires_at<at-timedelta(days=rules['email_challenge_days'])))
     db.commit()
     from . import platform_backups
-    platform_backups.expire_by_age(db,at,90)
+    platform_backups.expire_by_age(db,at,rules['backup_days'],policy_revision=revision)
 
 
 class RetentionPolicyIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     enabled:bool
     confirmed:bool=False
+    expected_revision:int|None=Field(default=None,ge=0)
+    reason:str|None=Field(default=None,max_length=300)
+    business_days:int|None=Field(default=None,strict=True,ge=1,le=3650)
+    backup_days:int|None=Field(default=None,strict=True,ge=1,le=3650)
+    security_log_days:int|None=Field(default=None,strict=True,ge=1,le=3650)
+    email_challenge_days:int|None=Field(default=None,strict=True,ge=1,le=3650)
+    response_workdays:int|None=Field(default=None,strict=True,ge=1,le=365)
 
 @router.put('/api/platform/data-lifecycle')
 def set_policy(payload:RetentionPolicyIn,db=Depends(get_db),actor=Depends(require_super_admin)):
     if not payload.confirmed:raise HTTPException(422,'请确认已核对分类留存与独立持久卷，法定证据不按年龄自动删除')
+    lock(db)
+    row=db.scalar(select(PlatformBusinessConfig).where(PlatformBusinessConfig.key=='data_retention').with_for_update())
+    current=policy(db)
+    revision=row.revision if row else 0
+    changed={key:getattr(payload,key) for key in PERIOD_LABELS
+             if getattr(payload,key) is not None and getattr(payload,key)!=current[key]}
+    if (changed or payload.expected_revision is not None) and payload.expected_revision!=revision:
+        raise HTTPException(409,'留存规则已更新，请刷新后重新修改')
+    reason=(payload.reason or '').strip()
+    if changed and len(reason)<8:
+        raise HTTPException(422,'请填写至少8字的留存规则变更依据')
     if payload.enabled:
         try:journal_path()
         except ValueError as exc:raise HTTPException(409,str(exc)) from None
-    lock(db)
-    row=db.scalar(select(PlatformBusinessConfig).where(PlatformBusinessConfig.key=='data_retention').with_for_update())
-    if payload.enabled:
+    if payload.enabled and not current['enabled']:
         for held in db.scalars(select(DataRequest).where(DataRequest.state=='held')):
             save_hold(db,held,True)
-    value={**POLICY,'enabled':payload.enabled,'deployment':(row.value.get('deployment') if row else None) or os.getenv('CW_DELETION_DEPLOYMENT_ID')}
+    value={**current,**changed,'enabled':payload.enabled,'deployment':current.get('deployment') or os.getenv('CW_DELETION_DEPLOYMENT_ID')}
     if row:row.value=value;row.revision+=1
     else:db.add(PlatformBusinessConfig(key='data_retention',value=value))
-    db.add(PlatformAudit(actor_id=actor.id,actor=actor.username,action='更新分类留存策略',reason='已确认30/90/180天及15工作日答复；启用='+str(payload.enabled),method='PUT',path='/api/platform/data-lifecycle',status_code=200))
+    changes='；'.join(f'{PERIOD_LABELS[key]} {current[key]} → {value[key]}' for key in changed)
+    audit_reason='；'.join(part for part in (changes,reason,'定时清理启用='+str(payload.enabled)) if part)
+    db.add(PlatformAudit(actor_id=actor.id,actor=actor.username,action='更新分类留存策略',reason=audit_reason,method='PUT',path='/api/platform/data-lifecycle',status_code=200))
     db.commit();return admin_read(db,actor)

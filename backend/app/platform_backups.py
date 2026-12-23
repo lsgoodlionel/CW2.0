@@ -338,13 +338,17 @@ def start():
     worker=threading.Thread(target=loop,name='platform-backup',daemon=True);worker.start();return stop,worker
 
 
-def expire_by_age(db,at,days=90):
+def expire_by_age(db,at,days=90,*,policy_revision=None):
     """Age bound applies even if automatic backups are disabled; failures remain visible."""
-    from .data_lifecycle import DataRequest
+    from .data_lifecycle import DataRequest,PlatformBusinessConfig
     if db.scalar(select(DataRequest.id).where(DataRequest.state=='held').limit(1)):return
     cutoff=at-timedelta(days=days)
     current=db.get(PlatformBackupSettings,1)
     for job in db.scalars(select(PlatformBackupJob).where(PlatformBackupJob.created_at<cutoff,PlatformBackupJob.state.in_(('completed','partial','failed'))).with_for_update(skip_locked=True)):
+        if policy_revision is not None:
+            rules=db.get(PlatformBusinessConfig,'data_retention',populate_existing=True,with_for_update=True)
+            if rules is None or rules.revision!=policy_revision or not rules.value.get('enabled'):return
+            if db.scalar(select(DataRequest.id).where(DataRequest.state=='held').limit(1)):return
         try:
             records=job.summary.get('remote_results',[])
             if job.summary.get('cleanup_target'):
@@ -368,7 +372,7 @@ def expire_by_age(db,at,days=90):
                 path=Path(job.local_path)
                 if path.is_symlink() or root() not in path.resolve().parents or path.name!=job.filename:raise ValueError('历史本地备份路径越界')
                 path.unlink(missing_ok=True)
-            job.local_path='';job.remote_key='';job.state='retained_history';job.message='超过90天，已清除受管本地与远程备份，保留最小任务证明'
+            job.local_path='';job.remote_key='';job.state='retained_history';job.message=f'超过{days}天，已清除受管本地与远程备份，保留最小任务证明'
             job.summary={k:v for k,v in job.summary.items() if k!='cleanup_target'}
-        except Exception as exc:job.message='备份清除未完成，须处理90天留存期限；错误类别：'+type(exc).__name__
+        except Exception as exc:job.message=f'备份清除未完成，须处理{days}天留存期限；错误类别：'+type(exc).__name__
         db.commit()

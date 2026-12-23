@@ -1,4 +1,4 @@
-from datetime import datetime,date
+from datetime import datetime,date,timedelta
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -215,6 +215,78 @@ def test_retention_preserves_financial_log_and_expires_backup(ledger,monkeypatch
     assert not local.exists() and job.state=='retained_history'
     assert '/api/vouchers' in db.scalars(select(models.OperationLog.path)).all()
     assert '/api/auth/login' not in db.scalars(select(models.OperationLog.path)).all()
+
+
+def test_configured_retention_targets_and_revision(ledger,monkeypatch,tmp_path):
+    db,tenant,operator,_=ledger
+    actor=models.User(username='retention-requester',password_hash='!')
+    db.add(actor);db.flush()
+    actor_id=actor.id
+    at=datetime(2026,12,21,12)
+    monkeypatch.setattr(life,'now',lambda:at)
+    custom=dict(response_workdays=2,business_days=12,backup_days=35,security_log_days=360,email_challenge_days=18)
+    saved=life.set_policy(life.RetentionPolicyIn(enabled=False,confirmed=True,expected_revision=0,
+                                                reason='合成运营留存规则变更依据',**custom),db,operator)
+    assert saved['policy']==dict(enabled=False,**custom)
+    assert life.retention_periods(db,actor)==custom
+    request=life.PrivacyRequestIn(scope='account',reason='合成账户权利请求',confirmed=True)
+    first=life.request(request,db,actor)
+    assert first['reply_local_at'].startswith('2026-12-23T20:00')
+    case_id=first['id']
+    verify=life.PrivacyDecisionIn(action='verify',reason='已核对合成账号申请身份',identity_verified=True)
+    assert life.decide(case_id,verify,db,operator)['delete_due_at']==at+timedelta(days=12)
+    update=dict(enabled=False,confirmed=True,reason='合成再次调整运营留存期限',response_workdays=3,business_days=8)
+    with pytest.raises(HTTPException) as exc:
+        life.set_policy(life.RetentionPolicyIn(expected_revision=0,**update),db,operator)
+    assert exc.value.status_code==409
+    db.rollback()
+    life.set_policy(life.RetentionPolicyIn(expected_revision=saved['policy_revision'],**update),db,operator)
+    assert life.policy(db)['backup_days']==35
+    assert life.request(request,db,db.get(models.User,actor_id))['reply_due_at']==first['reply_due_at']
+    assert life.decide(case_id,verify,db,operator)['delete_due_at']==at+timedelta(days=12)
+    journal=tmp_path/'journal'
+    journal.mkdir(mode=0o700);(journal/'deployment-id').write_text('fixture-policy')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(journal))
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','fixture-policy')
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True),db,operator)
+    execute=life.PrivacyDecisionIn(action='execute',reason='返还合成资料并核实清理范围',
+        confirmed=True,archive_return_confirmed=True,no_legal_hold=True)
+    result=life.decide(case_id,execute,db,operator)
+    assert result['state']=='completed'
+    assert result['backup_due_at']==at+timedelta(days=35)
+
+
+def test_worker_uses_all_configured_age_rules(ledger,monkeypatch,tmp_path):
+    from app.identity_models import EmailChallenge
+    from app.platform_backup_models import PlatformBackupJob
+    db,tenant,operator,_=ledger
+    journal=tmp_path/'journal'
+    journal.mkdir(mode=0o700);(journal/'deployment-id').write_text('fixture-sweep')
+    monkeypatch.setenv('CW_DELETION_JOURNAL_DIR',str(journal))
+    monkeypatch.setenv('CW_DELETION_DEPLOYMENT_ID','fixture-sweep')
+    root=tmp_path/'backups';root.mkdir()
+    monkeypatch.setenv('CW_PLATFORM_BACKUP_ROOT',str(root))
+    life.set_policy(life.RetentionPolicyIn(enabled=True,confirmed=True,expected_revision=0,
+        reason='合成自动清理边界核对',backup_days=35,security_log_days=200,email_challenge_days=18),db,operator)
+    at=datetime(2026,12,23)
+    frozen=[]
+    for days in (199,201):
+        record=models.OperationLog(tenant_id=tenant.id,created_at=at-timedelta(days=days),
+                                   path='/api/auth/login',method='POST',action_type='user',action='合成测试')
+        db.add(record);frozen.append(record)
+    for days in (17,19):
+        db.add(EmailChallenge(email=f'fixture-{days}@example.invalid',purpose='verify',
+                              token_digest=f'token-{days}',code_digest='fixture',ip_digest='fixture',
+                              expires_at=at-timedelta(days=days)))
+    for days in (34,36):
+        local=root/f'fixture-{days}.cwb';local.write_bytes(b'synthetic-regression')
+        db.add(PlatformBackupJob(id=f'{days:032x}',config_revision=1,actor='fixture',state='completed',created_at=at-timedelta(days=days),
+                                 filename=local.name,local_path=str(local)))
+    db.commit()
+    life.tick(db,at)
+    assert db.scalars(select(models.OperationLog.id)).all()==[frozen[0].id]
+    assert db.scalars(select(EmailChallenge.email)).all()==['fixture-17@example.invalid']
+    assert (root/'fixture-34.cwb').exists() and not (root/'fixture-36.cwb').exists()
 
 
 @pytest.mark.parametrize(('submitted', 'expected_local', 'pending'), [
