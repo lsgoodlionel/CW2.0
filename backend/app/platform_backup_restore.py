@@ -34,6 +34,13 @@ def order_tables(tables):
     return out
 
 
+class RestoreReadbackMismatch(ValueError):
+    def __init__(self, table, column):
+        super().__init__('恢复后的数据表内容不一致')
+        self.table = table
+        self.column = column
+
+
 def restore(engine, source, private_pem, upload_root):
     if os.getenv('CW_PLATFORM_RESTORE_ISOLATED')!='1':raise ValueError('恢复仅允许显式标记的新空隔离环境')
     # 只注册模型和路由，不进入lifespan，不启动外发或其他worker。
@@ -61,13 +68,17 @@ def restore(engine, source, private_pem, upload_root):
                 expected.remove('counterparty_change')
             if expected!=stored:raise ValueError('备份与当前程序数据列不同，未开始恢复')
         sequence=order_tables(tables)
-        Base.metadata.create_all(engine)
         try:
             with engine.begin() as conn,ZipFile(plain) as z:
+                Base.metadata.create_all(conn)
                 if any(conn.scalar(select(func.count()).select_from(table)) for table in tables.values()):raise ValueError('目标数据库必须为空，禁止覆盖现有平台或租户')
                 deferred=[]
+                expected_rows={}
                 for table in sequence:
                     if legacy and table.name not in archived:continue
+                    primary_keys=tuple(table.primary_key.columns.keys())
+                    onupdate_columns=tuple(column for column in table.columns if column.onupdate is not None)
+                    expected_rows[table.name]={}
                     for raw in archived[table.name]['rows']:
                         values={column.name:value_for(column,raw[column.name]) for column in table.columns if column.name in archived[table.name]['columns']}
                         for key in ('stored_path',):
@@ -82,16 +93,22 @@ def restore(engine, source, private_pem, upload_root):
                         if table.name=='platform_backup_settings':values['config']={**values['config'],'enabled':False,'verification':{}}
                         if table.name=='platform_backup_jobs':values.update(state='archived',local_path='',message='恢复前备份任务历史；未恢复旧备份文件，不会重试或外发')
                         # 恢复默认暂停一切外发；原配置值只在原加密归档中保留。
-                        if table.name in ('platform_mail_config','alipay_merchant_application','llm_settings') and 'enabled' in values:values['enabled']=False
+                        if table.name in ('payment_configs','platform_mail_config','alipay_merchant_application','llm_settings') and 'enabled' in values:values['enabled']=False
                         if table.name=='transaction_connections':
                             values.update(enabled=False,auto_sync=False,auto_draft=False)
                             if 'lease_until' in values:values['lease_until']=None
                         if table.name=='mail_outbox' and values.get('state') in ('queued','retry','sending','pending'):values['state']='cancelled'
                         if table.name=='provider_messages' and values.get('state') in ('pending','processing','queued'):values['state']='cancelled'
-                        later={c.name:values[c.name] for c in table.columns if c.nullable and c.foreign_keys and values[c.name] is not None}
+                        later={c.name:values[c.name] for c in table.columns if c.nullable and c.foreign_keys and values.get(c.name) is not None}
                         identity={c.name:values[c.name] for c in table.primary_key.columns}
+                        expected_rows[table.name][tuple(identity[k] for k in primary_keys)]=values
                         conn.execute(insert(table).values(**{**values,**{key:None for key in later}}))
-                        if later:deferred.append((table,identity,later))
+                        if later:
+                            # 显式赋值阻止 SQLAlchemy onupdate 覆盖历史值。
+                            # 已兼容的旧归档若缺列，则自赋值保留插入后的值。
+                            for column in onupdate_columns:
+                                later[column.name]=values.get(column.name,column)
+                            deferred.append((table,identity,later))
                 for table,identity,values in deferred:
                     stmt=update(table)
                     for key,value in identity.items():stmt=stmt.where(table.c[key]==value)
@@ -99,6 +116,22 @@ def restore(engine, source, private_pem, upload_root):
                 for name in manifest['files']:
                     path=root/PurePosixPath(name);path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                     path.write_bytes(z.read('files/'+name));path.chmod(0o600);created.append(path)
+                    if archive.file_digest(path)!=manifest['files'][name]['sha256']:
+                        raise ValueError('恢复后的附件摘要不一致')
+                for name,expected in expected_rows.items():
+                    table=tables[name]
+                    primary_keys=tuple(table.primary_key.columns.keys())
+                    seen=0
+                    for restored in conn.execute(select(table)).mappings():
+                        value=expected.get(tuple(restored[k] for k in primary_keys))
+                        if value is None:
+                            raise RestoreReadbackMismatch(name, 'primary_key')
+                        for k,v in value.items():
+                            if restored[k]!=v:
+                                raise RestoreReadbackMismatch(name, k)
+                        seen+=1
+                    if seen!=len(expected):
+                        raise ValueError('恢复后的数据表行数不一致')
                 if engine.dialect.name=='postgresql':
                     for table in tables.values():
                         for col in table.primary_key.columns:

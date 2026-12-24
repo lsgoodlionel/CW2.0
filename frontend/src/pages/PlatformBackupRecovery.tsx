@@ -40,13 +40,13 @@ export default function PlatformBackupRecovery({recoveryUrl}: {recoveryUrl?: str
 
   return <Card size="small" title="恢复加密备份">
     <Space direction="vertical">
-      <Alert showIcon type="info" message="先在本机检查文件，再上传至隔离恢复工具"
-        description="这里选取的文件只在浏览器检查文件头。部署负责人先启动恢复工具，再在独立上传页面选择同一个加密文件。恢复私钥由工具从受控主机读取，恢复目标为新目录。" />
+      <Alert showIcon type="info" message="在目标站的独立恢复页选择备份和恢复私钥"
+        description="下载已经核验的加密备份后，直接打开独立恢复页。恢复工具自动核对备份中的公钥指纹，再向部署负责人指定的隔离空库及新附件目录写入。这里的文件头检查可选。" />
       <Space wrap>
+        {remoteUrl && <Button type="primary" href={remoteUrl} target="_blank" rel="noopener noreferrer">打开独立恢复上传页</Button>}
         <Upload showUploadList={false} beforeUpload={file => { void inspect(file); return false }} disabled={checking}>
-          <Button loading={checking}>选择加密备份检查</Button>
+          <Button loading={checking}>可选：检查加密备份文件头</Button>
         </Upload>
-        {remoteUrl && <Button href={remoteUrl} target="_blank" rel="noopener noreferrer">打开独立恢复上传页</Button>}
       </Space>
       {!remoteUrl && <Alert showIcon type="warning" message="尚未配置独立恢复域名"
         description="远程访问本平台不会启动你电脑上的恢复工具。由部署负责人启用受控 HTTPS 恢复站后使用独立上传入口，或在运行了恢复工具的电脑上使用本机入口。" />}
@@ -57,8 +57,8 @@ export default function PlatformBackupRecovery({recoveryUrl}: {recoveryUrl?: str
         <Button href={localRecovery} target="_blank" rel="noopener noreferrer">工具已启动，打开本机恢复上传页</Button>
         <p>在部署负责人的受控电脑上，用备份对应版本的 CW2.0 源码及后端依赖，从 backend 目录运行：</p>
         <pre>CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui{' \\\n'}
-          {'  --destination "/未创建的本机恢复目录" --private-key "/离线恢复私钥.pem"'}</pre>
-        <p>按提示设置本机访问口令，然后在上传页输入同一口令。新目录包含 SQLite 数据库和附件，用于本机演练。恢复至新的 PostgreSQL 部署请选择离线命令及受控切换流程。</p>
+          {'  --destination "/未创建的本机恢复目录"'}</pre>
+        <p>按提示设置本机访问口令，然后在上传页选择加密备份和恢复私钥。新目录包含 SQLite 数据库和附件，用于本机演练。新的 PostgreSQL 空库由部署负责人预先绑定到独立恢复工具。</p>
         <p>如果备份对应的旧版尚无上传工具，可从该旧版 backend 目录运行新版工具文件：</p>
         <pre>CW_PLATFORM_RESTORE_ISOLATED=1 PYTHONPATH=. python /新版CW2.0/backend/app/platform_backup_restore_ui.py{' \\\n'}
           {'  --destination "/未创建的本机恢复目录" --private-key "/离线恢复私钥.pem"'}</pre>

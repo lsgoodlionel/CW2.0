@@ -13,6 +13,7 @@ from .payment_providers import PaymentError
 
 PRICE_MAP_KEY = 'stripe_billing_prices'
 CHECKOUT_DOC_KEY = 'stripe_checkout_documents'
+TAX_VERIFICATION_KEY = 'stripe_tax_verifications'
 CYCLES = {'month', 'year'}
 US_REGISTRATION_TYPE_LABELS = {
     'state_sales_tax': '州级销售税',
@@ -223,7 +224,24 @@ def update_tax_head_office(config, material, address):
     return dict(address_saved=True, tax_settings_active=result.get('status') == 'active')
 
 
-def tax_config_check(config, material, profile):
+def tax_head_office(settings):
+    office = settings.get('head_office')
+    address = office.get('address') if isinstance(office, dict) else None
+    if not isinstance(address, dict):
+        return {}
+    return {key: address[key] for key in ('country','state','city','postal_code','line1','line2')
+            if isinstance(address.get(key), str) and 0 < len(address[key]) <= 250}
+
+
+def read_tax_head_office(db):
+    _, material = sandbox_config(db)
+    settings = stripe_gateway.call(material, 'GET', '/tax/settings')
+    if settings.get('object') != 'tax.settings' or settings.get('livemode') is not False:
+        raise PaymentError('Stripe 总部地址响应并非已配置的沙盒')
+    return dict(head_office=tax_head_office(settings), tax_settings_active=settings.get('status') == 'active')
+
+
+def tax_config_check(config, material, profile, *, include_head_office=False):
     settings = stripe_gateway.call(material, 'GET', '/tax/settings')
     registration = stripe_gateway.call(material, 'GET', '/tax/registrations/' + profile.registration_id)
     sandbox = (config.environment == 'sandbox' and settings.get('livemode') is False
@@ -232,10 +250,8 @@ def tax_config_check(config, material, profile):
     if not sandbox:
         raise PaymentError('Stripe Tax 响应与沙盒配置或登记编号不一致')
     defaults = settings.get('defaults')
-    office = settings.get('head_office')
-    address = office.get('address') if isinstance(office, dict) else None
+    address = tax_head_office(settings)
     defaults = defaults if isinstance(defaults, dict) else {}
-    address = address if isinstance(address, dict) else {}
     checks = [
         ('Stripe Tax 设置', settings.get('status') == 'active'),
         ('总部地址国家', address.get('country') == profile.seller_country),
@@ -267,7 +283,118 @@ def tax_config_check(config, material, profile):
                             and re.fullmatch(r'[A-Za-z0-9_-]{1,40}', jurisdiction) else '未返回有效城市辖区')
             results.append(dict(label='城市辖区', ok=jurisdiction == profile.city_jurisdiction,
                                 detail=f'预期 {profile.city_jurisdiction}，Stripe 返回 {checked_city}'))
-    return dict(ok=all(check['ok'] for check in results), checks=results)
+    result = dict(ok=all(check['ok'] for check in results), checks=results)
+    if include_head_office:
+        result['head_office'] = address
+    return result
+
+
+def tax_verifications(db):
+    row = db.get(PlatformBusinessConfig, TAX_VERIFICATION_KEY)
+    config = payment_config.get_current(db, 'stripe')
+    return [dict(record, connection_matches=bool(config and config.environment == 'sandbox'
+        and config.id == record['config_id'])) for record in (row.value.get('records', []) if row else [])]
+
+
+def save_tax_verification(db, config, material, profile, actor):
+    result = tax_config_check(config, material, profile, include_head_office=True)
+    if not result['ok']:
+        return dict(result, saved=False)
+    payment_service.lock(db)
+    current = payment_config.get_current(db, 'stripe')
+    if not current or current.id != config.id:
+        raise HTTPException(409, 'Stripe 连接已变化，请重新核对后保存')
+    row = db.scalar(select(PlatformBusinessConfig).where(
+        PlatformBusinessConfig.key == TAX_VERIFICATION_KEY).with_for_update())
+    if row is None:
+        row = PlatformBusinessConfig(key=TAX_VERIFICATION_KEY, revision=0, value={})
+        db.add(row)
+    values = profile.model_dump()
+    record = dict(profile=values, checks=result['checks'], head_office=result['head_office'], config_id=config.id,
+                  checked_at=payment_service.now().isoformat() + 'Z')
+    previous = row.value.get('records', [])
+    row.value = {'records': [record, *(r for r in previous if
+        (r['config_id'], r['profile']['registration_id']) != (config.id, profile.registration_id))][:30]}
+    row.revision += 1
+    from .identity_models import PlatformAudit
+    db.add(PlatformAudit(actor_id=actor.id, actor=actor.username, action='保存 Stripe 沙盒税务登记核验记录',
+                         reason=profile.registration_id, method='POST',
+                         path='/api/platform/payments/stripe/tax-verifications', status_code=200))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '税务核验记录已更新，请刷新后重试') from None
+    return dict(result, saved=True, records=tax_verifications(db))
+
+
+def invoice_amount_details(invoice):
+    subtotal = invoice.get('total_excluding_tax')
+    if type(subtotal) is not int:
+        subtotal = invoice.get('subtotal_excluding_tax')
+    if type(subtotal) is not int:
+        subtotal = invoice.get('subtotal')
+    taxes = invoice.get('total_taxes', invoice.get('total_tax_amounts'))
+    details = []
+    if isinstance(taxes, list):
+        for row in taxes:
+            if not isinstance(row, dict) or type(row.get('amount')) is not int:
+                return dict(subtotal=subtotal if type(subtotal) is int else None, tax_amount=None, taxes=[])
+            base, reason = row.get('taxable_amount'), row.get('taxability_reason')
+            details.append(dict(amount=row['amount'], taxable_amount=base if type(base) is int else None,
+                reason=reason if isinstance(reason, str) and re.fullmatch(r'[a-z_]{1,60}', reason) else None))
+    return dict(subtotal=subtotal if type(subtotal) is int else None,
+        tax_amount=sum(row['amount'] for row in details) if isinstance(taxes, list) else None, taxes=details)
+
+
+def preview_sandbox_invoice(db, price_id, customer_id, subscription_id):
+    _, material = sandbox_config(db)
+    price = stripe_gateway.call(material, 'GET', '/prices/' + price_id)
+    currency, recurring = price.get('currency'), price.get('recurring')
+    if (price.get('object') != 'price' or price.get('id') != price_id
+        or price.get('livemode') is not False or price.get('active') is not True
+        or price.get('type') != 'recurring' or price.get('billing_scheme') != 'per_unit'
+        or price.get('transform_quantity') is not None
+        or type(price.get('unit_amount')) is not int or price['unit_amount'] <= 0
+        or not isinstance(currency, str) or not re.fullmatch(r'[a-z]{3}', currency)
+        or not isinstance(recurring, dict) or recurring.get('usage_type') != 'licensed'
+        or recurring.get('interval') not in CYCLES or recurring.get('interval_count') != 1):
+        raise PaymentError('账单预览须使用同一沙盒内启用的固定月付或年付价格')
+    params = {'customer': customer_id, 'automatic_tax[enabled]': 'true'}
+    if subscription_id:
+        params.update(subscription=subscription_id, preview_mode='recurring')
+    else:
+        params.update({'subscription_details[items][0][price]': price_id,
+            'subscription_details[items][0][quantity]': 1})
+    invoice = stripe_gateway.call(material, 'POST', '/invoices/create_preview', params)
+    invoice_id = invoice.get('id')
+    tax = invoice.get('automatic_tax')
+    lines = invoice.get('lines')
+    rows = lines.get('data') if isinstance(lines, dict) else None
+    if (invoice.get('object') != 'invoice' or invoice.get('livemode') is not False
+        or not isinstance(invoice_id, str) or not invoice_id.startswith('upcoming_in_')
+        or invoice.get('customer') != customer_id or invoice.get('currency') != currency
+        or type(invoice.get('total')) is not int or not isinstance(tax, dict)
+        or tax.get('enabled') is not True or tax.get('status') != 'complete'
+        or not isinstance(rows, list) or len(rows) != 1 or lines.get('has_more') is not False
+        or not isinstance(rows[0], dict)):
+        raise PaymentError('Stripe 未返回完整的同一沙盒客户单行预览和计税结果')
+    line = rows[0]
+    pricing = line.get('pricing')
+    price_details = pricing.get('price_details') if isinstance(pricing, dict) else None
+    legacy_price = line.get('price')
+    returned_price = price_details.get('price') if isinstance(price_details, dict) else (
+        legacy_price.get('id') if isinstance(legacy_price, dict) else None)
+    period = line.get('period')
+    if (returned_price != price_id or line.get('quantity') != 1 or not isinstance(period, dict)
+        or type(period.get('start')) is not int or type(period.get('end')) is not int
+        or not 0 < period['start'] < period['end'] <= 253402300799):
+        raise PaymentError('账单预览与指定周期价格、单份数量或服务期不一致')
+    details = invoice_amount_details(invoice)
+    if details['tax_amount'] is None or details['subtotal'] is None:
+        raise PaymentError('Stripe 未返回可核对的账单税额明细')
+    return dict(kind='renewal' if subscription_id else 'initial', currency=currency.upper(),
+        amount=invoice['total'], period_start=period['start'], period_end=period['end'], **details)
 
 
 def invoice_for_order(db, order):
@@ -316,4 +443,4 @@ def invoice_for_order(db, order):
             pass
     return dict(status=state, number=number if isinstance(number, str) and len(number) <= 80 else None,
                 amount=invoice['total'], currency=order.currency, pdf_url=safe_pdf,
-                sandbox=not is_live)
+                sandbox=not is_live, **invoice_amount_details(invoice))

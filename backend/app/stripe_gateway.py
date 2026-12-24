@@ -114,7 +114,7 @@ def checkout(config,material,order):
     account=call(material,'GET','/account')
     if account.get('id')!=config.merchant_id or not account.get('charges_enabled'):raise PaymentError('Stripe收款账户身份或收款权限已变化')
     params={
-        'mode':'payment','payment_method_types[0]':'card','client_reference_id':order.order_no,
+        'mode':'payment','client_reference_id':order.order_no,
         'metadata[cw_order_no]':order.order_no,'payment_intent_data[metadata][cw_order_no]':order.order_no,
         'line_items[0][price_data][currency]':order.currency.lower(),
         'line_items[0][price_data][unit_amount]':order.amount_fen,
@@ -123,6 +123,10 @@ def checkout(config,material,order):
         'success_url':config.public_origin+'/settings/subscription?order='+order.order_no,
         'cancel_url':config.public_origin+'/settings/subscription?order='+order.order_no,
     }
+    if order.plan_snapshot.get('stripe_adaptive_pricing') is True:
+        params['adaptive_pricing[enabled]'] = 'true'
+    else:
+        params['payment_method_types[0]'] = 'card'
     if config.environment == 'sandbox' and order.plan_snapshot.get('stripe_invoice_creation') is True:
         params['customer_creation'] = 'always'
         params['invoice_creation[enabled]'] = 'true'
@@ -145,12 +149,18 @@ def normalized(config,session):
     if session.get('mode')!='payment' or bool(session.get('livemode'))!=(config.environment=='production'):raise PaymentError('Stripe收银台模式或测试/生产环境不匹配')
     intent=session.get('payment_intent')
     # webhook中的会话常只有支付意向ID，调用方先用同账户官方API重取完整状态。
+    presentment = None
     if session.get('payment_status')=='paid':
         if not isinstance(intent,dict) or intent.get('status')!='succeeded':raise PaymentError('Stripe支付意向未确认成功')
         if intent.get('amount_received')!=session.get('amount_total') or intent.get('currency')!=session.get('currency'):raise PaymentError('Stripe支付意向金额/币种与会话不一致')
         charges=intent.get('latest_charge')
         if not isinstance(charges,dict) or charges.get('status')!='succeeded' or charges.get('paid') is not True or charges.get('payment_intent')!=intent.get('id') or charges.get('currency')!=session.get('currency') or charges.get('amount')!=session.get('amount_total') or charges.get('refunded') or charges.get('amount_refunded',0):raise PaymentError('Stripe实际扣款状态、金额或退款情况未通过核对')
         if intent.get('metadata',{}).get('cw_order_no')!=session.get('client_reference_id'):raise PaymentError('Stripe支付意向与原商户订单不一致')
+        details = intent.get('presentment_details') or session.get('presentment_details')
+        if isinstance(details, dict):
+            currency, amount = details.get('presentment_currency'), details.get('presentment_amount')
+            if isinstance(currency, str) and re.fullmatch('[a-z]{3}', currency) and type(amount) is int and amount > 0:
+                presentment = dict(currency=currency.upper(), amount=amount)
         paid_at=charges.get('created')
         if not paid_at:
             # PaymentIntent.created是创建时间，不能充当实际支付时间。
@@ -160,7 +170,7 @@ def normalized(config,session):
         trade_status='PAID' if session.get('payment_status')=='paid' else 'CLOSED' if session.get('status')=='expired' else 'PENDING',
         amount=session.get('amount_total'),currency=str(session.get('currency','')).upper(),
         trade_no=intent.get('id') if isinstance(intent,dict) else intent or (session.get('id') if session.get('status')=='expired' else None),paid_timestamp=paid_at,
-        session_id=session.get('id'))
+        session_id=session.get('id'),presentment=presentment)
 
 
 def verified_event(material,raw,header):

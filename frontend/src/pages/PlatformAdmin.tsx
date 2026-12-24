@@ -15,6 +15,7 @@ import PlatformNotifications from './PlatformNotifications'
 import PlatformBackups from './PlatformBackups'
 import PlatformAgreements from './PlatformAgreements'
 import DataLifecycle from './DataLifecycle'
+import {planModuleNames,planSuggestions,type ComparablePlan} from './SubscriptionPlanComparison'
 import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
@@ -417,16 +418,17 @@ function SuperAdminTab() {
 }
 
 
-interface PlatformPlan {
-  code: string; name: string; max_users: number; price: string | number
-  billing_cycle: string; is_active: boolean; note: string
-}
+type PlatformPlan = ComparablePlan
 function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promise<void> }) {
   const [editing, setEditing] = useState<PlatformPlan | null>(null)
-  const [form] = Form.useForm<PlatformPlan>()
+  const [form] = Form.useForm<PlatformPlan & {configureLimits:boolean;restrictModules:boolean}>()
+  const configureLimits=Form.useWatch('configureLimits',form)
+  const restrictModules=Form.useWatch('restrictModules',form)
   const open = (p?: PlatformPlan) => {
     const value = p || { code: '', name: '', max_users: 0, price: 0, billing_cycle: 'manual', is_active: true, note: '' }
-    setEditing(value); form.resetFields(); form.setFieldsValue(value)
+    const plan_limits=value.plan_limits?{...value.plan_limits,modules:value.plan_limits.modules??undefined}:undefined
+    setEditing(value); form.resetFields(); form.setFieldsValue({...value,plan_limits,configureLimits:!!value.plan_limits,
+      restrictModules:value.plan_limits?.modules!=null})
   }
   return <>
     <Alert type="info" showIcon message="月/年周期且价格大于0的启用套餐可在线购买；人工约定或0元套餐不进入收银台。价格、人数、周期在下单时冻结，目录改价不追溯改旧订单/订阅。支付管理配置并启用通道后，租户管理员可在“套餐与支付”购买。停用套餐阻止新选择，保留既有订单与订阅。" style={{ marginBottom: 12 }} />
@@ -441,7 +443,11 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
     ]} />
     <Modal title="维护套餐" open={editing !== null} onCancel={() => setEditing(null)} onOk={async () => {
       const v = await form.validateFields()
-      const response = editing?.code ? await http.put(`/platform/plans/${editing.code}`, v) : await http.post('/platform/plans', v)
+      const {configureLimits,restrictModules,plan_limits,...base}=v
+      const payload={...base,plan_limits:configureLimits?{max_members:plan_limits?.max_members||0,
+        monthly_manual_vouchers:plan_limits?.monthly_manual_vouchers||0,
+        modules:restrictModules?plan_limits?.modules||[]:null}:null}
+      const response = editing?.code ? await http.put(`/platform/plans/${editing.code}`, payload) : await http.post('/platform/plans', payload)
       if (response.data.stripe_price_sync) message.info(response.data.stripe_price_sync)
       setEditing(null); await reload(); message.success('目录已保存，既有租户配额保持不变')
     }}>
@@ -449,6 +455,24 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
         <Form.Item name="code" label="编码（新建时自动分配，保存后固定）"><Input disabled placeholder="保存时由系统自动设置" /></Form.Item>
         <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="max_users" label="默认人数上限（0不限）"><InputNumber min={0} precision={0} /></Form.Item>
+        {editing&&planSuggestions[editing.code]&&<Button onClick={()=>{
+          const preset=planSuggestions[editing.code]
+          form.setFieldsValue({max_users:preset.seats,configureLimits:true,
+            restrictModules:preset.limits.modules!=null,
+            plan_limits:{...preset.limits,modules:preset.limits.modules??undefined}})
+        }}>带入本级建议值</Button>}
+        <Form.Item name="configureLimits" label="设置套餐账号、录入量与扩展功能" valuePropName="checked"><Switch /></Form.Item>
+        {configureLimits&&<>
+          <Form.Item name={['plan_limits','max_members']} label="账号总数上限（含停用，0 不限）"><InputNumber min={0} max={100000} precision={0}/></Form.Item>
+          <Form.Item name={['plan_limits','monthly_manual_vouchers']} label="手工新增凭证的月度上限（0 不限）"
+            extra="按凭证日期所属月的现有凭证数量计算。自动生成、冲销和历史查询继续按现有业务流程。">
+            <InputNumber min={0} max={1000000} precision={0}/>
+          </Form.Item>
+          <Form.Item name="restrictModules" label="限制扩展功能的录入与处理" valuePropName="checked"><Switch /></Form.Item>
+          {restrictModules&&<Form.Item name={['plan_limits','modules']} label="允许录入与处理的扩展功能">
+            <Select mode="multiple" options={Object.entries(planModuleNames).map(([value,label])=>({value,label}))}/>
+          </Form.Item>}
+        </>}
         <Form.Item name="price" label="参考价格（元）"><InputNumber min={0} precision={2} /></Form.Item>
         <Form.Item name="billing_cycle" label="周期"><Select options={[{value:'manual',label:'人工约定'},{value:'month',label:'月'},{value:'year',label:'年'}]} /></Form.Item>
         <Form.Item name="is_active" label="启用" valuePropName="checked"><Switch /></Form.Item>

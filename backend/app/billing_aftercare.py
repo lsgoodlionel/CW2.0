@@ -122,14 +122,14 @@ def _refund_entitlement(db,order,row):
         if later or payments.snapshot(tenant)!=c['grant_after'] or grant.after!=c['grant_after'] or grant.before!=c['grant_before']:
             row.entitlement='needs_review';order.fulfillment='needs_review';order.issue='退款已确认，后续订阅或原权益已变化，未覆盖；请按核算书结算';return
         if c['unused_days']==c['total_days']:
-            for k,v in grant.before.items():setattr(tenant,k,v)
+            payments.restore_snapshot(tenant, grant.before)
         else:tenant.expires_at=(date.fromisoformat(c['termination_date'])-timedelta(days=1)).isoformat()
         settlement.outcome=dict(before=c['grant_after'],after=payments.snapshot(tenant),settled_at=payments.now().isoformat())
         row.entitlement='settled';order.fulfillment='refunded' if row.amount_fen==order.amount_fen else 'partially_refunded';order.issue='原路退款已核实，已按原订单未使用服务期结算';return
     later=db.scalar(select(SubscriptionGrant.order_no).join(PaymentOrder,PaymentOrder.order_no==SubscriptionGrant.order_no).where(PaymentOrder.tenant_id==order.tenant_id,SubscriptionGrant.order_no!=order.order_no,SubscriptionGrant.created_at>=grant.created_at)) if grant else None
     if grant and not later and payments.snapshot(tenant)==grant.after:
         # 原单整额退回且订阅未被后续支付/人工修改时，恢复订单发放前的服务期。
-        for k,v in grant.before.items():setattr(tenant,k,v)
+        payments.restore_snapshot(tenant, grant.before)
         row.entitlement='restored';order.fulfillment='refunded';order.issue='原路全额退款已核实，已恢复发放前订阅快照'
     elif not grant:
         row.entitlement='unchanged';order.fulfillment='refunded';order.issue='原路全额退款已核实，原单未发放订阅权益'

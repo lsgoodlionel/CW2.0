@@ -34,7 +34,8 @@ router = APIRouter(prefix="/api/data", tags=["data"])
 from .. import payment_models, identity_models, billing_models  # Register platform tables before isolated Base.metadata.create_all.
 from .. import transaction_models, transaction_backup
 
-EXPORT_VERSION = 51
+EXPORT_VERSION = 52
+# 52：平台套餐规则和租户生效快照。
 # 51：自动交易凭证完整版本与更正记账凭证、科目及审批引用。
 # 50：凭证往来单位更正的审批内容及原凭证、客户引用。
 # 49：整站增加原单退款核算书、数据权利申请及申请人身份。
@@ -360,7 +361,7 @@ def build_backup_zip(db: Session) -> bytes:
              "is_active": t.is_active, "note": t.note or "",
              "plan": t.plan, "status": t.status,
              "expires_at": t.expires_at or "", "max_users": t.max_users,
-             **({"lifecycle_ref":t.lifecycle_ref,"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
+             **({"plan_limits":t.plan_limits,"lifecycle_ref":t.lifecycle_ref,"owner_email":t.owner_email,"notification_email":t.notification_email,"notification_email_verified_at":_json_safe(t.notification_email_verified_at),"notification_confirmed_by_username":uid_to_username.get(t.notification_confirmed_by_user_id)} if scope_tid is None else {})}
             for t in tenants
         ],
         "tenant_memberships": [
@@ -799,9 +800,13 @@ def _restore(db: Session, zf: zipfile.ZipFile, payload: dict) -> dict:
             id=tid_ref, name=t.get("name", "默认企业"), code=t.get("code", ""),
             is_active=t.get("is_active", True), note=t.get("note", ""))
         # v22 起备份含订阅信息;旧备份缺失时沿用模型默认值
-        for key in ("lifecycle_ref", "plan", "status", "expires_at", "max_users", "owner_email", "notification_email"):
+        for key in ("lifecycle_ref", "plan", "status", "expires_at", "max_users", "plan_limits", "owner_email", "notification_email"):
             if key in t:
-                setattr(tenant, key, t[key])
+                if key == 'plan_limits' and t[key] is not None:
+                    from ..plan_limits import PlanLimits
+                    tenant.plan_limits = PlanLimits.model_validate(t[key]).model_dump()
+                else:
+                    setattr(tenant, key, t[key])
         if t.get('notification_email_verified_at'):tenant.notification_email_verified_at=datetime.fromisoformat(t['notification_email_verified_at'])
         db.add(tenant)
         ref_to_tenant_id[tid_ref] = tid_ref

@@ -9,6 +9,7 @@ const PHASES:Record<string,string>={queued:'等待执行',snapshot:'一致性数
 
 export default function PlatformBackups({active=true}:{active?:boolean}){
  const [form]=Form.useForm(),[state,setState]=useState<any>(null),[jobs,setJobs]=useState<any[]>([]),[busy,setBusy]=useState(false)
+ const [downloading,setDownloading]=useState<string>()
  const modes:string[]=Form.useWatch('remote_modes',form)||[]
  async function loadJobs(){const {data}=await http.get('/platform/backups/jobs');setJobs(data)}
  function apply(data:any){setState(data);form.resetFields();const remotes=data.config.remotes??(data.config.remote?.mode!=='none'?[data.config.remote]:[]);form.setFieldsValue({...data.config,remote_modes:remotes.map((v:any)=>v.mode),destinations:Object.fromEntries(remotes.map((v:any)=>[v.mode,v])),credentials_by_mode:{}})}
@@ -17,6 +18,19 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
  useEffect(()=>{if(!active)return;const id=setInterval(()=>{void loadJobs()},5000);return()=>clearInterval(id)},[active])
  async function save(){setBusy(true);try{const values=await form.validateFields();const {remote_modes,destinations,...rest}=values;const {data}=await http.put('/platform/backups',{...rest,remote:{mode:'none'},remotes:(remote_modes||[]).map((mode:string)=>({...destinations?.[mode],mode})),expected_revision:state.revision});apply(data);message.success('备份设置已保存，认证资料不回显')}finally{setBusy(false)}}
  function downloadBlob(content:string,filename:string){const url=URL.createObjectURL(new Blob([content],{type:'application/x-pem-file'}));const link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+ async function downloadArchive(id:string,filename:string){
+  setDownloading(id)
+  try {
+   const response=await http.get('/platform/backups/jobs/'+id+'/download',{responseType:'blob',timeout:15*60*1000})
+   const url=URL.createObjectURL(response.data),link=document.createElement('a')
+   link.href=url;link.download=filename;link.click()
+   setTimeout(()=>URL.revokeObjectURL(url),30000)
+  } catch {
+   message.error('下载未完成，请刷新任务并重试下载同一已核验备份')
+  } finally {
+   setDownloading(undefined)
+  }
+ }
  async function generateRecovery(){
   const keys=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:3072,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['encrypt','decrypt'])
   function pem(buffer:ArrayBuffer,type:string){const base=btoa(String.fromCharCode(...new Uint8Array(buffer)));return '-----BEGIN '+type+'-----\n'+(base.match(/.{1,64}/g)||[]).join('\n')+'\n-----END '+type+'-----\n'}
@@ -60,7 +74,7 @@ export default function PlatformBackups({active=true}:{active?:boolean}){
    {title:'状态 / 进度',render:(_:unknown,r:any)=><><Tag color={r.state==='completed'?'success':r.state==='failed'?'error':'processing'}>{STATES[r.state]||'待核验'}</Tag><div>{PHASES[r.phase]||'请查看结果'}</div></>},
    {title:'范围',render:(_:unknown,r:any)=>r.summary?.tables?`${r.summary.tables}表 / ${r.summary.rows}行 / ${r.summary.files}文件`:'等待快照'},
    {title:'结果',dataIndex:'message',width:300},{title:'校验摘要',render:(_:unknown,r:any)=>r.sha256?<span title={r.sha256}>{r.sha256.slice(0,16)}…</span>:'—'},
-   {title:'操作',render:(_:unknown,r:any)=><Button disabled={!r.local_available} onClick={async()=>{const response=await http.get('/platform/backups/jobs/'+r.id+'/download',{responseType:'blob'});const url=URL.createObjectURL(response.data);const link=document.createElement('a');link.href=url;link.download=r.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>下载加密备份</Button>},
+   {title:'操作',render:(_:unknown,r:any)=><Button disabled={!r.local_available||Boolean(downloading)} loading={downloading===r.id} onClick={()=>void downloadArchive(r.id,r.filename)}>下载加密备份</Button>},
   ]}/>
  </Space>
 }

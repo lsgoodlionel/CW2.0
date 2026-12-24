@@ -18,6 +18,7 @@ from ..schemas_read import TenantOut, TenantMemberOut, PlatformUserOut, SuccessO
 from ..tenant import set_current_tenant
 from ..tenant_provision import provision_tenant
 from .. import subscription
+from ..plan_limits import PlanLimits, member_count
 from ..config import is_saas
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
@@ -130,7 +131,8 @@ def create_tenant(payload: TenantCreateIn, db: Session = Depends(get_db),
     if plan is None:
         raise HTTPException(400, "请选择启用中的套餐")
     tenant = models.Tenant(name=name, code=code, note=payload.note or "", is_active=True,
-                           plan=payload.plan, status="trial" if payload.plan == "trial" else "active", expires_at="", max_users=plan["max_users"])
+                           plan=payload.plan, status="trial" if payload.plan == "trial" else "active", expires_at="",
+                           max_users=plan["max_users"], plan_limits=plan.get("plan_limits"))
     db.add(tenant)
     db.flush()                           # 取得 tenant.id
     from ..tenant_codes import assign
@@ -199,6 +201,11 @@ def update_tenant(tenant_id: int, payload: TenantUpdateIn, db: Session = Depends
         plan = next((p for p in plan_catalog(db) if p["code"] == data["plan"] and p["is_active"]), None)
         if plan is None:
             raise HTTPException(400, "请选择启用中的套餐")
+        limits = plan.get("plan_limits")
+        limit = (limits or {}).get("max_members", 0)
+        if limit and member_count(db, tenant.id) > limit:
+            raise HTTPException(409, "目标套餐账号总数上限低于本企业现有账号数")
+        tenant.plan_limits = limits
         if data["plan"] != tenant.plan and "max_users" not in data:
             data["max_users"] = plan["max_users"]
     if data.get("max_users", 0) and data["max_users"] < _member_count(db, tenant.id):
@@ -348,6 +355,7 @@ class PlanIn(BaseModel):
     billing_cycle: str = "manual"
     is_active: bool = True
     note: str = ""
+    plan_limits: PlanLimits | None = None
 
 
 def plan_catalog(db):
@@ -380,10 +388,15 @@ def save_plan(code: str, payload: PlanIn, db: Session = Depends(get_db), actor: 
     if payload.billing_cycle not in {"manual", "month", "year"}:
         raise HTTPException(400, "计费周期无效")
     row = db.get(models.PlatformPlan, code)
+    total = payload.plan_limits.max_members if payload.plan_limits else 0
+    if total and (not payload.max_users or payload.max_users > total):
+        raise HTTPException(422, "有限的账号总数要求设置不超过总数的启用人数上限")
     if row is None:
         row = models.PlatformPlan(code=code)
         db.add(row)
     for k, v in payload.model_dump().items():
+        if k == 'plan_limits' and k not in payload.model_fields_set:
+            continue
         setattr(row, k, v.strip() if isinstance(v, str) else v)
     if not row.name:
         raise HTTPException(400, "套餐名称不能为空")

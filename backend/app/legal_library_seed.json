@@ -9924,7 +9924,7 @@
     },
     {
       "path": "backend/app/billing_aftercare.py",
-      "sha256": "0afc017bbf1190f1b3ee4c9bc7238238b78e0ebec537a70d5b3e52ab799f3149",
+      "sha256": "c8311b9674ed2bd82da5613f87024c139b1e06241242b134f1f1aecd61021c51",
       "symbols": [
         {
           "name": "config",
@@ -11082,7 +11082,7 @@
     },
     {
       "path": "backend/app/init_db.py",
-      "sha256": "918b89b6dd2470fcbe2ca94436b1b030e3919ee1cd5765b567917c6fb29371f5",
+      "sha256": "8b71ef249e73c7d9d65350da4d3bdf13528141ea080649f94c01769b671e287b",
       "symbols": [
         {
           "name": "init_db",
@@ -11098,59 +11098,59 @@
         },
         {
           "name": "_migrate",
-          "line": 217
+          "line": 218
         },
         {
           "name": "_migrate_tenant_id",
-          "line": 238
+          "line": 239
         },
         {
           "name": "_migrate_unique_constraints",
-          "line": 258
+          "line": 259
         },
         {
           "name": "_widen_payment_app_id",
-          "line": 296
+          "line": 297
         },
         {
           "name": "_relax_attachment_voucher",
-          "line": 306
+          "line": 307
         },
         {
           "name": "_seed_accounts",
-          "line": 320
+          "line": 321
         },
         {
           "name": "_seed_company",
-          "line": 338
+          "line": 339
         },
         {
           "name": "_seed_super_admin",
-          "line": 344
+          "line": 345
         },
         {
           "name": "_seed_roles",
-          "line": 368
+          "line": 369
         },
         {
           "name": "_seed_subaccounts",
-          "line": 400
+          "line": 401
         },
         {
           "name": "_backfill_approval_perms",
-          "line": 427
+          "line": 428
         },
         {
           "name": "_seed_workflow",
-          "line": 453
+          "line": 454
         },
         {
           "name": "_backfill_employee_positions",
-          "line": 460
+          "line": 461
         },
         {
           "name": "_backfill_entry_sub_account_id",
-          "line": 480
+          "line": 481
         }
       ],
       "usage_indices": [
@@ -13090,7 +13090,7 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "ec96d9377044878794f050ad2ea37c4ee154532dec600de975c71c721eacb32c",
+      "sha256": "aa00e54161d78189ba09d18193fb241cd2abe2b80041247f8f9357bffe275c30",
       "symbols": [
         {
           "name": "bounded_body",
@@ -13145,104 +13145,124 @@
           "line": 152
         },
         {
-          "name": "stripe_tax_head_office_update",
+          "name": "stripe_tax_head_office_saved",
           "line": 158
         },
         {
+          "name": "stripe_tax_head_office_update",
+          "line": 167
+        },
+        {
           "name": "StripeCheckoutDocumentsIn",
-          "line": 174
+          "line": 183
         },
         {
           "name": "stripe_checkout_documents_read",
-          "line": 182
+          "line": 191
         },
         {
           "name": "stripe_checkout_documents_save",
-          "line": 188
+          "line": 197
         },
         {
           "name": "StripeTaxCheckIn",
-          "line": 196
+          "line": 205
         },
         {
           "name": "stripe_price_mappings",
-          "line": 225
+          "line": 234
         },
         {
           "name": "stripe_price_mapping_save",
-          "line": 231
-        },
-        {
-          "name": "stripe_tax_check",
           "line": 240
         },
         {
+          "name": "stripe_tax_check",
+          "line": 249
+        },
+        {
+          "name": "stripe_tax_verifications",
+          "line": 259
+        },
+        {
+          "name": "stripe_save_tax_verification",
+          "line": 265
+        },
+        {
+          "name": "StripeInvoicePreviewIn",
+          "line": 274
+        },
+        {
+          "name": "stripe_invoice_preview",
+          "line": 282
+        },
+        {
           "name": "platform_orders",
-          "line": 250
+          "line": 292
         },
         {
           "name": "platform_refresh",
-          "line": 254
+          "line": 296
         },
         {
           "name": "platform_order_detail",
-          "line": 261
+          "line": 303
         },
         {
           "name": "ManualResolution",
-          "line": 272
+          "line": 314
         },
         {
           "name": "manual_resolution",
-          "line": 278
-        },
-        {
-          "name": "billing",
-          "line": 295
-        },
-        {
-          "name": "QuoteIn",
-          "line": 308
-        },
-        {
-          "name": "OrderIn",
-          "line": 311
-        },
-        {
-          "name": "price_quote",
           "line": 320
         },
         {
-          "name": "order_create",
-          "line": 324
+          "name": "billing",
+          "line": 337
         },
         {
-          "name": "order_read",
-          "line": 332
+          "name": "QuoteIn",
+          "line": 350
         },
         {
-          "name": "stripe_order_invoice",
-          "line": 343
-        },
-        {
-          "name": "ArchiveIn",
+          "name": "OrderIn",
           "line": 353
         },
         {
+          "name": "price_quote",
+          "line": 362
+        },
+        {
+          "name": "order_create",
+          "line": 366
+        },
+        {
+          "name": "order_read",
+          "line": 374
+        },
+        {
+          "name": "stripe_order_invoice",
+          "line": 385
+        },
+        {
+          "name": "ArchiveIn",
+          "line": 395
+        },
+        {
           "name": "archive_order",
-          "line": 358
+          "line": 400
         },
         {
           "name": "order_checkout",
-          "line": 365
+          "line": 407
         },
         {
           "name": "order_refresh",
-          "line": 370
+          "line": 412
         },
         {
           "name": "notify",
-          "line": 375
+          "line": 417
         }
       ],
       "usage_indices": [
@@ -14551,7 +14571,7 @@
     },
     {
       "path": "backend/app/stripe_gateway.py",
-      "sha256": "925827380f08b3daa9f59d83741dd0d693b7f42f2f7bc3f135cd4737387e93b0",
+      "sha256": "58f961f6d473659e9d7fa1d376fc180e56830fa70c5cd07dc0a4f3a7a4adaac7",
       "symbols": [
         {
           "name": "call",
@@ -14571,15 +14591,15 @@
         },
         {
           "name": "query",
-          "line": 137
+          "line": 141
         },
         {
           "name": "normalized",
-          "line": 144
+          "line": 148
         },
         {
           "name": "verified_event",
-          "line": 166
+          "line": 176
         }
       ],
       "usage_indices": [],

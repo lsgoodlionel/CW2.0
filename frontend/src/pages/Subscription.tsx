@@ -8,6 +8,7 @@ import BillingAftercare from './BillingAftercare'
 import AgreementConsent from '../components/AgreementConsent'
 import SubscriptionRenewal from './SubscriptionRenewal'
 import SubscriptionOrderDetail from './SubscriptionOrderDetail'
+import SubscriptionPlanComparison,{type ComparablePlan} from './SubscriptionPlanComparison'
 
 export default function Subscription(){
  const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
@@ -65,8 +66,11 @@ export default function Subscription(){
   <div ref={purchase}><Card title="购买或续费">
    {parent && <Alert type="info" closable onClose={()=>setParent(undefined)} message={'重新发起订单：'+parent} description="按当前价格重新报价。若旧单和新单均到账，重复权益转平台人工处理，不重复延长订阅。"/>}
    <Space direction="vertical" style={{width:'100%'}}>
-    <Select style={{width:350,maxWidth:'100%'}} placeholder="选择付费套餐" value={plan} onChange={v=>{setParent(undefined);setPlan(v)}} options={(data?.plans || []).filter((p:any)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0).map((p:any)=>({value:p.code,label:p.name+' · ¥'+p.price+'/'+(p.billing_cycle==='month'?'月':'年')}))}/>
+    <SubscriptionPlanComparison plans={(data?.plans || []).filter((p:ComparablePlan)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0)}
+      selected={plan} onSelect={code=>{setParent(undefined);setPlan(code)}}/>
     <Select style={{width:350,maxWidth:'100%'}} placeholder="选择已开通支付方式" value={provider} onChange={v=>{setProvider(v);retry.current=crypto.randomUUID()}} options={(data?.channels || []).map((c:any)=>({value:c.provider,label:c.label+(c.environment==='sandbox'?'（沙箱，不改正式权益）':'')}))}/>
+    {provider==='stripe'&&<Typography.Text type="secondary">套餐以人民币报价。Stripe 收银台在符合条件时提供当地币种及最终应付金额，请按收银台价和费用核对。</Typography.Text>}
+    {provider==='alipay'||provider==='wechat'?<Typography.Text type="secondary">本通道按人民币订单收款，付款工具涉及的换汇以支付页面为准。</Typography.Text>:null}
     {!data?.channels.length && <Alert type="warning" message="尚无已启用且验证通过的支付通道，请联系平台管理员配置支付管理。"/>}
     {quote && <><Descriptions column={1}><Descriptions.Item label="本次应付"><Typography.Text strong>¥{(quote.amount_fen/100).toFixed(2)}（人民币）</Typography.Text></Descriptions.Item><Descriptions.Item label="按今日付款预计服务期">{quote.estimated_start} 至 {quote.estimated_end}（以实际到账为准）</Descriptions.Item><Descriptions.Item label="服务期规则">{quote.policy}</Descriptions.Item></Descriptions>
      {quote.requires_replace_confirmation && <Alert type="warning" showIcon message="本次会替换现有套餐或人工不限期订阅" description={<Checkbox checked={replace} onChange={e=>setReplace(e.target.checked)}>我已核对旧有效期，确认本次从实际付款日起按新周期计费，不折算旧剩余时长，不自动退款。</Checkbox>}/>}</>}
