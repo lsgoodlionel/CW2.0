@@ -11,10 +11,13 @@ const reasons:Record<string,string>={
  customer_exempt:'客户免税',reverse_charge:'反向计税',
 }
 
-export default function StripeInvoiceAmounts({invoice}:{invoice:StripeAmounts}){
- const currency=invoice.currency||'CNY'
+export function stripeMoney(value:number,currency:string){
  const digits=['ISK','UGX'].includes(currency)?2:new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits??2
- const money=(value:number)=>`${currency} ${(value/10**digits).toFixed(digits)}`
+ return `${currency} ${(value/10**digits).toFixed(digits)}`
+}
+
+export default function StripeInvoiceAmounts({invoice}:{invoice:StripeAmounts}){
+ const money=(value:number)=>stripeMoney(value,invoice.currency||'CNY')
  return <Space direction="vertical">
   <Descriptions size="small" column={3}>
    <Descriptions.Item label="税前金额">{invoice.subtotal==null?'未提供':money(invoice.subtotal)}</Descriptions.Item>

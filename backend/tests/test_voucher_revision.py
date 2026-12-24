@@ -103,7 +103,7 @@ def test_revision_replaces_attachment_display_and_roundtrips_references(assigned
     ensure_postable(db, original)
     with zipfile.ZipFile(io.BytesIO(data_io.build_backup_zip(db))) as archive:
         payload = json.loads(archive.read('data.json'))
-        assert payload['version'] == 51
+        assert payload['version'] == 52
         data_io._restore(db, archive, payload)
     db.expire_all()
     restored = db.scalar(select(models.WorkflowInstance).where(models.WorkflowInstance.biz_type == revision.KIND))

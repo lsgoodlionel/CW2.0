@@ -9,6 +9,7 @@ type PricePlan = {
 }
 type PriceMappings = {revision:number;plans:PricePlan[]}
 type TaxResult = {ok:boolean;checks:{label:string;ok:boolean;detail?:string}[]}
+type TaxRecord = {checked_at:string;connection_matches:boolean;profile:Record<string,string|null>;checks:TaxResult['checks'];head_office?:Record<string,string>}
 type InvoicePreview = StripeAmounts & {kind:'initial'|'renewal';period_start:number;period_end:number}
 const cycleNames:Record<string,string> = {month:'月付',year:'年付',manual:'非周期'}
 const prefix = '/platform/payments/stripe'
@@ -16,6 +17,7 @@ const prefix = '/platform/payments/stripe'
 export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;configId?:string}){
  const [mappings,setMappings]=useState<PriceMappings>()
  const [tax,setTax]=useState<TaxResult>()
+ const [taxRecords,setTaxRecords]=useState<TaxRecord[]>([])
  const [preview,setPreview]=useState<InvoicePreview>()
  const [previewForm]=Form.useForm()
  const [documents,setDocuments]=useState<{invoice_creation:boolean;revision:number}>()
@@ -28,12 +30,25 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
  const [headOffice]=Form.useForm()
  const [operatorAddress,setOperatorAddress]=useState('')
  const [useOperator,setUseOperator]=useState(false)
+ const [reportedOffice,setReportedOffice]=useState<{head_office:Record<string,string>;tax_settings_active:boolean}>()
  useEffect(()=>{if(sandbox)void http.get<{operator_address:string}>(prefix+'/tax-head-office')
    .then(({data})=>setOperatorAddress(data.operator_address)).catch(()=>undefined)},[sandbox,configId])
  async function load(){const {data}=await http.get<PriceMappings>(prefix+'/price-mappings');setMappings(data)}
  useEffect(()=>{setTax(undefined);setPreview(undefined);void load().catch(()=>undefined)
    void http.get(prefix+'/checkout-documents').then(({data})=>setDocuments(data)).catch(()=>undefined)
+  void http.get<TaxRecord[]>(prefix+'/tax-verifications').then(({data})=>setTaxRecords(data)).catch(()=>undefined)
  },[configId])
+ async function saveTaxEvidence(){
+  const values=await taxForm.validateFields().catch(()=>null)
+  if(!values)return
+  setBusy(true)
+  try{
+   const {data}=await http.post<TaxResult & {saved:boolean;records?:TaxRecord[]}>(prefix+'/tax-verifications',values)
+   setTax(data)
+   if(data.saved&&data.records){setTaxRecords(data.records);message.success('已重新核验并保存通过记录')}
+   else message.warning('本次核验有差异，未覆盖已有记录')
+  }finally{setBusy(false)}
+ }
  async function save(plan_code:string,price_id:string|null){
   if(!mappings)return
   setBusy(true)
@@ -51,6 +66,13 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
     const {data}=await http.post<PriceMappings>(prefix+'/sync-price',{plan_code:plan.code,expected_revision:mappings.revision,confirmed:true})
     setMappings(data);message.success('Stripe 沙盒周期价格已同步')
    }finally{setBusy(false)}}})
+ }
+ async function loadSavedOffice(){
+  setBusy(true)
+  try{
+   const {data}=await http.get<{head_office:Record<string,string>;tax_settings_active:boolean}>(prefix+'/tax-head-office/saved')
+   setReportedOffice(data)
+  }finally{setBusy(false)}
  }
  return <Space direction="vertical" style={{width:'100%',marginTop:16}}>
   <Alert showIcon type="info" message="配置与核验不会开始订阅或启用自动计税"/>
@@ -116,11 +138,17 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
    <p>费用已支付且 Stripe 已为该笔收款生成商业账单时，租户管理员可在本租户订阅订单详情按原单查看。一次性 Checkout 须在建立会话时显式启用账单生成，周期订阅则由 Stripe Billing 生成各期账单。现有历史一次性订单不会补开。</p>
   </Card>
   <Card size="small" title="Tax 沙盒总部地址">
+   <Space wrap>
+    <Button disabled={!sandbox||busy} onClick={()=>void loadSavedOffice().catch(()=>undefined)}>读取 Stripe 已保存的总部地址</Button>
+    {reportedOffice&&<Tag color={reportedOffice.tax_settings_active?'green':'default'}>{reportedOffice.tax_settings_active?'沙盒 Tax 设置有效':'沙盒 Tax 设置待核对'}</Tag>}
+   </Space>
+   {reportedOffice&&<p>{formatOffice(reportedOffice.head_office)||'Stripe 未返回总部地址'}</p>}
    <Form form={headOffice} layout="vertical" disabled={!sandbox||busy} onFinish={values=>Modal.confirm({
     title:'更新 Stripe 沙盒总部地址？',
     content:'只更新沙盒的总部地址。不会创建税务登记或开启自动计税。',
     onOk:async()=>{setBusy(true);try{
      const {data}=await http.put(prefix+'/tax-head-office',{...values,use_operator_address:useOperator,confirmed:true})
+     setReportedOffice(undefined)
      message.success(data.tax_settings_active?'地址已保存，Stripe Tax 设置有效':'地址已保存，Stripe Tax 尚有其他配置待核对')
     }finally{setBusy(false)}}
    })}>
@@ -161,7 +189,9 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
       <Select style={{minWidth:120}} options={[{value:'inclusive',label:'价格含税'},{value:'exclusive',label:'价格外加税'}]}/>
      </Form.Item>
     </Space>
-    <Button htmlType="submit">只读核对 Tax 配置</Button>
+    <Space wrap><Button htmlType="submit">只读核对 Tax 配置</Button>
+     <Button onClick={()=>void saveTaxEvidence().catch(()=>undefined)}>重新核验并保存通过记录</Button>
+    </Space>
    </Form>
    {tax&&<Descriptions size="small" column={1} title={tax.ok?'指定配置匹配':'指定配置仍有差异'}>
     {tax.checks.map(item=><Descriptions.Item key={item.label} label={item.label}>
@@ -169,6 +199,18 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
     </Descriptions.Item>)}
    </Descriptions>}
    <p>结果核对 Stripe 沙盒配置，不能用来认定实际税务义务或启用自动计税。</p>
+   {taxRecords.length>0&&<Card size="small" title="已保存的沙盒登记核验">
+    <p>保留最近通过结果与核验时间。Stripe 配置仍可能随后变化，请按需重新核验。</p>
+    {taxRecords.map(r=><details key={r.checked_at+':'+r.profile.registration_id}>
+     <summary>{r.profile.registration_country} {r.profile.registration_state||''} {r.profile.city_jurisdiction||''} {r.profile.registration_id} · {new Date(r.checked_at).toLocaleString()} {r.connection_matches?'':' · 已更换连接'}</summary>
+     <ul>{r.checks.map(c=><li key={c.label}>{c.label}：通过 {c.detail}</li>)}</ul>
+     {r.head_office&&<p>核验时 Stripe 回读总部地址 {formatOffice(r.head_office)}</p>}
+    </details>)}
+   </Card>}
   </Card>
  </Space>
+}
+
+function formatOffice(address:Record<string,string>){
+ return ['line1','line2','city','state','postal_code','country'].map(key=>address[key]).filter(Boolean).join(' · ')
 }

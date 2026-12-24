@@ -69,12 +69,14 @@ def _membership_role(uid: int, tid: int) -> bool | None:
         db.close()
 
 
-def _tenant_block_reason(tid: int) -> str | None:
+def _tenant_access(tid: int, module: str | None):
     """租户到期/停用时返回拦截原因(可用返回 None)。"""
     from . import subscription
+    from .plan_limits import module_allowed
     db = SessionLocal()
     try:
-        return subscription.usable_reason(db.get(models.Tenant, tid))
+        tenant = db.get(models.Tenant, tid)
+        return subscription.usable_reason(tenant), module_allowed(tenant, module)
     finally:
         db.close()
 
@@ -129,9 +131,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         # 3b) SaaS 订阅管控:租户到期/停用则拦截(超管豁免)
         if user is not None and is_saas() and not user.is_super_admin and tid is not None:
-            reason = _tenant_block_reason(tid)
+            needed = auth_svc.classify_perm(method, path)
+            module = needed[0] if needed and needed[1] in {'create','edit','delete','approve'} else None
+            reason, module_open = _tenant_access(tid, module)
             if reason is not None and not (path == '/api/billing' or path.startswith('/api/billing/') or path.startswith('/api/auth/email/') or path.startswith('/api/notifications') or path.startswith('/api/privacy/')) and path not in {"/api/auth/me", "/api/auth/tenants", "/api/auth/switch-tenant", "/api/auth/change-password",'/api/company/notifications','/api/company/notifications/confirm'}:
                 return JSONResponse({"detail": reason}, status_code=403)
+            if not module_open:
+                return JSONResponse({"detail":f"当前套餐未开通{auth_svc.MODULES[module]}录入和处理"},status_code=403)
 
         if user is not None and not user.is_super_admin:
             need = auth_svc.classify_perm(method, path)

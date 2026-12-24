@@ -154,6 +154,15 @@ def stripe_tax_head_office_source(db: Session = Depends(get_db), _=Depends(requi
     return dict(operator_address=operator_tax_address(db))
 
 
+@router.get('/api/platform/payments/stripe/tax-head-office/saved')
+def stripe_tax_head_office_saved(db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import read_tax_head_office
+    try:
+        return JSONResponse(read_tax_head_office(db), headers={'Cache-Control': 'private, no-store'})
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.put('/api/platform/payments/stripe/tax-head-office')
 def stripe_tax_head_office_update(payload: StripeHeadOfficeIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
     from .stripe_product_setup import operator_tax_address, sandbox_config, update_tax_head_office
@@ -242,6 +251,22 @@ def stripe_tax_check(payload: StripeTaxCheckIn, db: Session = Depends(get_db), _
     try:
         config, material = sandbox_config(db)
         return tax_config_check(config, material, payload)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.get('/api/platform/payments/stripe/tax-verifications')
+def stripe_tax_verifications(db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import tax_verifications
+    return JSONResponse(tax_verifications(db), headers={'Cache-Control': 'private, no-store'})
+
+
+@router.post('/api/platform/payments/stripe/tax-verifications')
+def stripe_save_tax_verification(payload: StripeTaxCheckIn, db: Session = Depends(get_db), actor=Depends(require_super_admin)):
+    from .stripe_product_setup import sandbox_config, save_tax_verification
+    try:
+        config, material = sandbox_config(db)
+        return save_tax_verification(db, config, material, payload, actor)
     except gateways.PaymentError as exc:
         raise HTTPException(409, str(exc)) from None
 

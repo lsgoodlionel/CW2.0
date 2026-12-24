@@ -5,7 +5,7 @@
  * 重新生成:node scripts/gen-contract.mjs
  *
  * 这里的名字沿用后端 schema 名;前端习惯用的短名见同目录 models.ts 的别名映射。
- * 共 331 个类型。
+ * 共 338 个类型。
  */
 /* eslint-disable */
 
@@ -2074,6 +2074,13 @@ export interface PlanIn {
   billing_cycle?: string
   is_active?: boolean
   note?: string
+  plan_limits?: PlanLimits | null
+}
+
+export interface PlanLimits {
+  max_members?: number
+  monthly_manual_vouchers?: number
+  modules?: ('expense_apply' | 'expense' | 'contract' | 'tax')[] | null
 }
 
 export interface PlatformUserCreateIn {
@@ -2600,6 +2607,51 @@ export interface StressScenario {
   shock_description?: string
   management_action?: boolean
   management_action_source_ref?: string
+}
+
+export interface StripeCheckoutDocumentsIn {
+  invoice_creation: boolean
+  expected_revision: number
+  confirmed: boolean
+}
+
+export interface StripeHeadOfficeIn {
+  country: string
+  line1: string
+  city: string
+  state?: string
+  postal_code?: string
+  use_operator_address?: boolean
+  confirmed: boolean
+}
+
+export interface StripeInvoicePreviewIn {
+  price_id: string
+  customer_id: string
+  subscription_id?: string | null
+}
+
+export interface StripeManagedPriceIn {
+  plan_code: string
+  expected_revision: number
+  confirmed: boolean
+}
+
+export interface StripePriceMappingIn {
+  plan_code: string
+  price_id?: string | null
+  expected_revision: number
+}
+
+export interface StripeTaxCheckIn {
+  seller_country: string
+  registration_country: string
+  registration_id: string
+  tax_code: string
+  tax_behavior: 'inclusive' | 'exclusive'
+  registration_state?: string | null
+  registration_type?: 'state_sales_tax' | 'home_rule_tax' | null
+  city_jurisdiction?: string | null
 }
 
 export interface SubAccountCreate {

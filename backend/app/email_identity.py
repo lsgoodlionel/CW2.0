@@ -69,9 +69,13 @@ def new_user(db,address,name,pw):
  db.add(user);db.flush();return user
 
 def invite(db,actor,tenant,address,is_admin,role_ids,ip,owner=False):
+ from .plan_limits import member_limit_exceeded
  if not tenant or not tenant.is_active:raise HTTPException(409,'账套尚未启用')
  if subscription.quota_exceeded(db,tenant):raise HTTPException(409,'该账套账号数已达套餐上限')
  address=mail.email(address);existing=verified_user(db,address)
+ if member_limit_exceeded(db,tenant) and (not existing or not db.scalar(select(models.TenantMembership.id)
+  .where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==existing.id))):
+  raise HTTPException(409,'该账套已达套餐账号总数上限（含停用账号）')
  if existing and existing.is_super_admin:raise HTTPException(409,'平台账号不能兼任企业身份，请使用独立企业邮箱账号')
  if not owner:
   membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==actor.id))
@@ -104,7 +108,7 @@ def complete_public(db,number,code,token,pw):
   from .routers.platform import plan_catalog
   trial=next((p for p in plan_catalog(db) if p['code']=='trial' and p['is_active']),None)
   if not trial:raise HTTPException(409,'平台暂未开放试用账套，请联系运营方')
-  tenant=models.Tenant(name=row.context['tenant_name'],code='',is_active=True,plan='trial',status='trial',expires_at=expires,max_users=trial['max_users'],owner_email=row.email,notification_email=row.email,notification_email_verified_at=mail.now())
+  tenant=models.Tenant(name=row.context['tenant_name'],code='',is_active=True,plan='trial',status='trial',expires_at=expires,max_users=trial['max_users'],plan_limits=trial.get('plan_limits'),owner_email=row.email,notification_email=row.email,notification_email_verified_at=mail.now())
   db.add(tenant);db.flush()
   from .tenant_codes import assign
   assign(db,tenant)
@@ -145,6 +149,8 @@ def complete_public(db,number,code,token,pw):
   else:user=new_user(db,row.email,'',pw)
   membership=db.scalar(select(models.TenantMembership).where(models.TenantMembership.tenant_id==tenant.id,models.TenantMembership.user_id==user.id))
   if not membership:
+   from .plan_limits import member_limit_exceeded
+   if member_limit_exceeded(db,tenant):raise HTTPException(409,'账套账号总数已达上限（含停用账号）')
    if subscription.quota_exceeded(db,tenant):raise HTTPException(409,'账套人数已达上限，请联系管理员后重试')
    membership=models.TenantMembership(user_id=user.id,tenant_id=tenant.id,is_tenant_admin=row.context['is_admin']);db.add(membership)
   else:

@@ -181,7 +181,7 @@ def expected(before,after,engine):
     from app.voucher_approval import PRESET
     tables=after['tables'];old=before['tables'];changes={}
     allowed={'subscription_renewals','renewal_cycles','registration_agreements','refund_settlements','data_lifecycle_requests'}
-    column_additions={'tenants':{'lifecycle_ref'},'users':{'lifecycle_ref'},
+    column_additions={'tenants':{'lifecycle_ref','plan_limits'},'platform_plans':{'plan_limits'},'users':{'lifecycle_ref'},
                       'workflow_instances':{'counterparty_change'}}
     if set(old)-set(tables):raise ValueError('table removed')
     for name in set(tables)-set(old):
@@ -220,6 +220,8 @@ def expected(before,after,engine):
                         values.add(ref)
                     if 'counterparty_change' in new_columns and row['counterparty_change'] is not None:
                         raise ValueError('unexpected counterparty approval backfill')
+                    if 'plan_limits' in new_columns and row['plan_limits'] is not None:
+                        raise ValueError('unexpected subscription policy backfill')
                 changes[name+'.columns']=sorted(new_columns)
             if any(current_rows.get(key)!=value for key,value in table['rows'].items()):
                 raise ValueError('old row changed')

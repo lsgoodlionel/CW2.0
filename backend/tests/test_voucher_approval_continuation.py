@@ -141,7 +141,7 @@ def test_backup47_remaps_entry_approval_and_cancels_unfinished_consent(assigned)
     db,t,u,e,c,emp,row,v=assigned;source_review(assigned,True,False)
     raw=data_io.build_backup_zip(db)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:payload=json.loads(archive.read('data.json'))
-    assert payload['version']==51
+    assert payload['version']==52
     broken=next(w for w in payload['workflow_instances'] if w['biz_type']=='voucher');broken['biz_id']=999999
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         with pytest.raises(HTTPException):data_io._restore(db,archive,payload)

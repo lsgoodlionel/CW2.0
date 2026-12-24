@@ -82,7 +82,7 @@ def restore(engine, source, private_pem, upload_root):
                         if table.name=='platform_backup_settings':values['config']={**values['config'],'enabled':False,'verification':{}}
                         if table.name=='platform_backup_jobs':values.update(state='archived',local_path='',message='恢复前备份任务历史；未恢复旧备份文件，不会重试或外发')
                         # 恢复默认暂停一切外发；原配置值只在原加密归档中保留。
-                        if table.name in ('platform_mail_config','alipay_merchant_application','llm_settings') and 'enabled' in values:values['enabled']=False
+                        if table.name in ('payment_configs','platform_mail_config','alipay_merchant_application','llm_settings') and 'enabled' in values:values['enabled']=False
                         if table.name=='transaction_connections':
                             values.update(enabled=False,auto_sync=False,auto_draft=False)
                             if 'lease_until' in values:values['lease_until']=None

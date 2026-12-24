@@ -195,6 +195,13 @@ def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)
         if 'employee_id' in data:
             _check_employee(db,data['employee_id']);member.employee_id=data['employee_id']
         if 'is_active' in data and data['is_active'] is not None:
+            if data['is_active'] and not member.is_active:
+                from .. import subscription
+                from ..payment_service import lock
+                lock(db)
+                tenant = db.scalar(select(models.Tenant).where(models.Tenant.id == member.tenant_id).with_for_update())
+                if tenant and subscription.quota_exceeded(db, tenant):
+                    raise HTTPException(409,'账套已达启用人数上限，请先停用其他成员或升级套餐')
             member.is_active=data['is_active']  # JWT每请求重查本租户成员状态，不撤其他租户会话。
         if payload.role_ids is not None or payload.job_name or payload.preset_role_ids:
             ids=payload.role_ids if payload.role_ids is not None else [r.id for r in user.roles]

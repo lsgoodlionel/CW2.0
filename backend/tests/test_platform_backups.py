@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from app import main,models,auth_svc
 from app import platform_backups as backup,platform_backup_archive as archive,platform_backup_restore as recovery
 from app.platform_backup_models import PlatformBackupSettings,PlatformBackupJob
+from app.payment_models import PaymentConfig
 from app.tenant import set_current_tenant
 from tests.test_payments import ledger,keys,http_app
 
@@ -56,15 +57,22 @@ def test_local_archive_has_all_tenants_settings_and_binary_attachments(configure
 
 def test_restore_to_new_empty_database_preserves_identity_and_pauses_jobs(configured,monkeypatch):
     db,t,u,e,keys,path=configured
+    policy=dict(max_members=7,monthly_manual_vouchers=300,modules=['contract'])
+    t.plan_limits=policy
+    db.get(models.PlatformPlan,'standard').plan_limits=policy
+    db.commit()
     job=run(configured);target=create_engine('sqlite://',poolclass=StaticPool)
     monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED','1')
     result=recovery.restore(target,Path(job.local_path),keys[1],path/'restored-uploads')
     assert result['external_delivery_paused']
     with target.connect() as c:
         assert c.scalar(select(func.count()).select_from(models.Tenant))==1
+        assert c.scalar(select(models.Tenant.plan_limits))==policy
+        assert c.scalar(select(models.PlatformPlan.plan_limits))==policy
         assert c.scalar(select(models.User.username))=='synthetic-admin'
         saved=c.execute(select(PlatformBackupSettings.config)).scalar_one();assert saved['enabled'] is False
         assert c.scalar(select(PlatformBackupJob.state))=='archived'
+        assert not c.scalar(select(func.count()).select_from(PaymentConfig).where(PaymentConfig.enabled.is_(True)))
     private=Path(result['recovery_settings_file']);assert private.stat().st_mode&0o077==0
     with pytest.raises(ValueError,match='必须为空'):recovery.restore(target,Path(job.local_path),keys[1],path/'second-uploads')
 

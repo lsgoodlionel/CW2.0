@@ -33,6 +33,7 @@ class Tenant(Base):
     status: Mapped[str] = mapped_column(String(20), default="trial", server_default="trial")
     expires_at: Mapped[str] = mapped_column(String(20), default="", server_default="")
     max_users: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    plan_limits: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     owner_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
     notification_email: Mapped[str | None] = mapped_column(String(254),nullable=True)
     notification_email_verified_at: Mapped[datetime | None] = mapped_column(DateTime,nullable=True)
@@ -49,6 +50,7 @@ class PlatformPlan(Base):
     billing_cycle: Mapped[str] = mapped_column(String(20), default="manual")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     note: Mapped[str] = mapped_column(Text, default="")
+    plan_limits: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class TenantMembership(Base):

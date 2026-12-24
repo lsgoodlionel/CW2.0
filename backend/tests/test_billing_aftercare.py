@@ -108,9 +108,12 @@ def test_stripe_http_checkout_webhook_exactly_once(ledger,monkeypatch):
         calls.append((method,path,data,key))
         if path=='/account':return dict(id='acct_synthetic',charges_enabled=True)
         if path=='/checkout/sessions':
+            assert data['adaptive_pricing[enabled]']=='true'
+            assert data['line_items[0][price_data][currency]']=='cny'
+            assert data['line_items[0][price_data][unit_amount]']==10000
             state['number']=data['client_reference_id'];return dict(id='cs_synthetic',url='https://checkout.stripe.com/c/pay/cs_synthetic',livemode=True)
         if path.startswith('/checkout/sessions/'):
-            return dict(id='cs_synthetic',mode='payment',livemode=True,client_reference_id=state['number'],payment_status='paid' if state['paid'] else 'unpaid',status='expired' if state['expired'] else 'complete' if state['paid'] else 'open',amount_total=10000,currency='cny',payment_intent=dict(id='pi_synthetic',status='succeeded',amount_received=10000,currency='cny',metadata={'cw_order_no':state['number']},latest_charge=dict(status='succeeded',paid=True,payment_intent='pi_synthetic',currency='cny',amount=10000,created=int(time.time()))) if state['paid'] else None)
+            return dict(id='cs_synthetic',mode='payment',livemode=True,client_reference_id=state['number'],payment_status='paid' if state['paid'] else 'unpaid',status='expired' if state['expired'] else 'complete' if state['paid'] else 'open',amount_total=10000,currency='cny',payment_intent=dict(id='pi_synthetic',status='succeeded',amount_received=10000,currency='cny',metadata={'cw_order_no':state['number']},presentment_details=dict(presentment_currency='usd',presentment_amount=1408),latest_charge=dict(status='succeeded',paid=True,payment_intent='pi_synthetic',currency='cny',amount=10000,created=int(time.time()))) if state['paid'] else None)
         raise AssertionError('Unexpected Stripe API path')
     monkeypatch.setattr(stripe,'call',fake_call)
     client=http_app(ledger,monkeypatch);h={'Authorization':'Bearer '+auth_svc.make_token(u.id,t.id)}
@@ -129,6 +132,8 @@ def test_stripe_http_checkout_webhook_exactly_once(ledger,monkeypatch):
     assert client.post('/api/payments/stripe/notify',content=event,headers=headers).status_code==200
     db.expire_all();o=db.get(PaymentOrder,number)
     assert o.state=='paid' and o.fulfillment=='applied' and len(list(db.scalars(select(SubscriptionGrant))))==1
+    assert payments.order_out(o)['presentment']==dict(currency='USD',amount=1408)
+    assert (o.currency,o.amount_fen)==('CNY',10000)
     assert client.post('/api/payments/stripe/notify',content=event+b' ',headers=headers).status_code==400
     assert len(list(db.scalars(select(SubscriptionGrant))))==1
 
@@ -441,8 +446,56 @@ def test_stripe_tax_registration_checks_us_state_and_city(ledger, monkeypatch):
         result = client.post(url, json=payload, headers=headers)
         assert result.status_code == 422 and detail in result.text
     assert calls == before
+    evidence_url='/api/platform/payments/stripe/tax-verifications'
+    assert client.get(evidence_url,headers=headers).json()==[]
+    assert client.get('/api/platform/payments/stripe/tax-head-office/saved',headers=headers).json()==dict(
+        head_office={'country':'US'},tax_settings_active=True)
+    for payload in (state,city):
+        assert client.post(evidence_url,json=payload,headers=headers).json()['saved']
+    records=client.get(evidence_url,headers=headers).json()
+    assert [r['profile']['registration_id'] for r in records]==['taxreg_Denver','taxreg_State']
+    assert all(r['connection_matches'] and r['checked_at'].endswith('Z') for r in records)
+    assert not client.post(evidence_url,json=dict(city,city_jurisdiction='20001'),headers=headers).json()['saved']
+    assert client.get(evidence_url,headers=headers).json()==records
     assert all(method == 'GET' for method, _ in calls)
     assert not cfg.get_current(db, 'stripe').enabled
+
+
+def test_plan_policy_freezes_at_order_and_blocks_only_configured_limits(ledger):
+    from datetime import date
+    from fastapi import HTTPException
+    from app import models, plan_limits
+    from app.tenant import set_current_tenant
+    from tests.test_payments import paid
+
+    db,tenant,operator,_=ledger
+    p=db.get(models.PlatformPlan,'standard')
+    policy=dict(max_members=7,monthly_manual_vouchers=1,modules=['contract'])
+    p.plan_limits=policy
+    db.commit()
+    set_current_tenant(tenant.id)
+    q=payments.quote(db,tenant,'standard')
+    original=q['quote_token']
+    p.plan_limits={**policy,'modules':['tax']};db.commit()
+    with pytest.raises(HTTPException,match='刷新报价'):
+        payments.create_order(db,tenant,operator,'alipay','standard','old-price-policy',False,original)
+    current=payments.quote(db,tenant,'standard')
+    o=payments.create_order(db,tenant,operator,'alipay','standard','policy-order',False,current['quote_token'])
+    p.plan_limits=None;db.commit()
+    payments.accept(db,o,paid(o),'notify','fixture-policy')
+    assert tenant.plan_limits=={**policy,'modules':['tax']}
+    assert not plan_limits.module_allowed(tenant,'contract') and plan_limits.module_allowed(tenant,'tax')
+    assert plan_limits.module_allowed(tenant,'voucher')
+    assert tenant.max_users==5
+    first=date(2027,1,1)
+    plan_limits.require_manual_voucher_capacity(db,first)
+    db.add(models.Voucher(tenant_id=tenant.id,voucher_no='记-202701-001',voucher_date=first))
+    db.commit()
+    with pytest.raises(HTTPException,match='暂不能新增手工凭证'):
+        plan_limits.require_manual_voucher_capacity(db,first)
+    plan_limits.require_manual_voucher_capacity(db,date(2027,2,1))
+    payments.restore_snapshot(tenant,db.get(SubscriptionGrant,o.order_no).before)
+    assert tenant.plan_limits is None
 
 
 def test_stripe_sandbox_invoice_preview_initial_and_renewal(ledger, monkeypatch):

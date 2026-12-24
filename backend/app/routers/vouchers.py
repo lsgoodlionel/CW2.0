@@ -340,6 +340,8 @@ def get_voucher(voucher_id: int, db: Session = Depends(get_db)):
 @router.post("", response_model=schemas.VoucherDetail, status_code=201)
 def create_voucher(payload: schemas.VoucherCreate, db: Session = Depends(get_db),
                    user=Depends(current_user)):
+    from ..plan_limits import require_manual_voucher_capacity
+    require_manual_voucher_capacity(db, payload.voucher_date)
     _validate_accounts(db, payload)
     _validate_customer(db, payload.customer_id)
     total_debit = sum((e.debit for e in payload.entries), Decimal("0"))

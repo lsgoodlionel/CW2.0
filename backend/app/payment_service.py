@@ -12,7 +12,16 @@ from .payment_models import PaymentOrder,PaymentConfig,PaymentEvent,Subscription
 
 def now():return datetime.now(timezone.utc).replace(tzinfo=None)
 def today():return (now()+timedelta(hours=8)).date()
-def snapshot(tenant):return {k:getattr(tenant,k) for k in ('plan','status','expires_at','max_users','is_active')}
+def snapshot(tenant):
+    state = {k:getattr(tenant,k) for k in ('plan','status','expires_at','max_users','is_active')}
+    if getattr(tenant, 'plan_limits', None) is not None:
+        state['plan_limits'] = tenant.plan_limits
+    return state
+
+def restore_snapshot(tenant, state):
+    for key in ('plan','status','expires_at','max_users','is_active','plan_limits'):
+        if key in state or key == 'plan_limits':
+            setattr(tenant, key, state.get(key))
 def lock(db):
     if db.get_bind().dialect.name=='sqlite':
         c=db.connection()
@@ -40,20 +49,29 @@ def effective_config(db,order):
 
 def quote(db,tenant,plan_code):
     from .routers.platform import plan_catalog
+    from .plan_limits import member_count
     plan=next((p for p in plan_catalog(db) if p['code']==plan_code and p['is_active']),None)
     if not plan or plan['billing_cycle'] not in {'month','year'}:raise HTTPException(409,'仅启用且有月/年计费周期的套餐可在线购买')
     amount=Decimal(str(plan['price']))*100
     if not amount.is_finite() or amount!=amount.to_integral_value() or not 1<=amount<=100000000:
         raise HTTPException(409,'在线支付套餐价格须为0.01至100万元；免费或人工报价套餐不进入收银台')
     if plan['max_users'] and plan['max_users']<subscription.user_count(db,tenant.id):raise HTTPException(409,'所选套餐人数上限低于现有成员数，请先调整成员或选择更高套餐')
+    limits = plan.get('plan_limits')
+    account_limit = (limits or {}).get('max_members', 0)
+    if account_limit and account_limit < member_count(db, tenant.id):
+        raise HTTPException(409,'所选套餐账号总数低于现有成员账号数，请先调整成员或选择更高套餐')
     if not tenant.is_active or tenant.status=='suspended':raise HTTPException(409,'租户已停用，付款不会自动解除停用，请联系平台管理员')
     replace=tenant.plan!='trial' and (not tenant.expires_at or tenant.expires_at>=today().isoformat()) and (tenant.plan!=plan_code or not tenant.expires_at)
-    token=hashlib.sha256(json.dumps({'tenant_id':tenant.id,'subscription':snapshot(tenant),'plan':plan['code'],'name':plan['name'],'amount':int(amount),'max_users':plan['max_users'],'cycle':plan['billing_cycle']},sort_keys=True).encode()).hexdigest()
+    token_data = {'tenant_id':tenant.id,'subscription':snapshot(tenant),'plan':plan['code'],'name':plan['name'],'amount':int(amount),'max_users':plan['max_users'],'cycle':plan['billing_cycle']}
+    if limits is not None:
+        token_data['plan_limits'] = limits
+    token=hashlib.sha256(json.dumps(token_data,sort_keys=True).encode()).hexdigest()
     start=today()
     if tenant.plan==plan_code and tenant.expires_at and tenant.expires_at>=start.isoformat() and not replace:
         start=date.fromisoformat(tenant.expires_at)+timedelta(days=1)
     end=extend(start,1 if plan['billing_cycle']=='month' else 12)
-    return dict(estimated_start=start.isoformat(),estimated_end=end.isoformat(),quote_token=token,plan={**{k:plan[k] for k in ('code','name','max_users','billing_cycle')},'price':format(Decimal(str(plan['price'])),'.2f')},amount_fen=int(amount),currency='CNY',
+    policy_snapshot = {'plan_limits': limits} if limits is not None or tenant.plan_limits is not None else {}
+    return dict(estimated_start=start.isoformat(),estimated_end=end.isoformat(),quote_token=token,plan={**{k:plan[k] for k in ('code','name','max_users','billing_cycle')},**policy_snapshot,'price':format(Decimal(str(plan['price'])),'.2f')},amount_fen=int(amount),currency='CNY',
         current=snapshot(tenant),requires_replace_confirmation=replace,
         policy='同套餐有效期续费顺延；到期/试用从付款日开始。变更套餐或把人工不限期改为付费周期：立即替换，从付款日计新周期，不折算旧剩余时长、不自动退款，须明确确认。')
 
@@ -81,9 +99,10 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
     buyer_identity={'company_name':company.name.strip()[:200] if company else '',
                     'tenant_name':tenant.name[:200], 'source':'下单时本企业资料快照'}
     stripe_options = {}
-    if provider == 'stripe' and config.environment == 'sandbox':
+    if provider == 'stripe':
         from .stripe_product_setup import checkout_documents
-        if checkout_documents(db, config)['invoice_creation']:
+        stripe_options['stripe_adaptive_pricing'] = True
+        if config.environment == 'sandbox' and checkout_documents(db, config)['invoice_creation']:
             stripe_options['stripe_invoice_creation'] = True
     order=PaymentOrder(order_no='CW'+uuid.uuid4().hex,tenant_id=tenant.id,creator_id=user.id,provider=provider,config_id=config.id,
         amount_fen=q['amount_fen'],plan_code=plan_code,plan_snapshot={**q['plan'],**stripe_options,'buyer_identity':buyer_identity,'agreements':accepted_agreements or {},'replace_confirmed':bool(q['requires_replace_confirmation'] and accept_replace),'months':1 if q['plan']['billing_cycle']=='month' else 12},
@@ -92,6 +111,7 @@ def create_order(db,tenant,user,provider,plan_code,idempotency_key,accept_replac
 
 def order_out(order):
     return {**{k:getattr(order,k) for k in ('order_no','tenant_id','provider','amount_fen','currency','plan_code','plan_snapshot','state','fulfillment','issue','provider_trade_no','expires_at','paid_at','created_at','tenant_hidden','replaces_order_no')},'checkout_expired':bool(order.state=='pending' and order.expires_at<=now()),
+            'presentment':order.checkout_data.get('stripe_presentment') if order.provider == 'stripe' else None,
             'awaiting_payment_time':bool(order.state in {'pending','paid'} and not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME)}
 
 def checkout(db,order):
@@ -131,15 +151,18 @@ def verified_payment_time(order,data):
     return None
 
 def apply_entitlement(db,order):
+    from .plan_limits import member_count
     if db.get(SubscriptionGrant,order.order_no):return
     tenant=db.scalar(select(models.Tenant).where(models.Tenant.id==order.tenant_id).with_for_update().execution_options(populate_existing=True))
     config=db.get(PaymentConfig,order.config_id)
     if config.environment=='sandbox':order.fulfillment='sandbox_verified';order.issue='沙箱支付已核验，不改变正式租户权益';return
     p=order.plan_snapshot;before=snapshot(tenant)
+    account_limit=(p.get('plan_limits') or {}).get('max_members',0)
     issue=''
     if not order.paid_at:issue=MISSING_PAYMENT_TIME
     elif not tenant.is_active or tenant.status=='suspended':issue='租户已停用，已收款但不自动解除停用'
     elif p['max_users'] and p['max_users']<subscription.user_count(db,tenant.id):issue='现有成员数超过订单套餐配额'
+    elif account_limit and account_limit < member_count(db,tenant.id):issue='现有成员账号总数超过订单套餐配额'
     elif tenant.plan!=order.tenant_snapshot['plan']:issue='下单后租户套餐已变更，请核验并人工处理本次权益'
     elif p['replace_confirmed'] and before!=order.tenant_snapshot:issue='已确认替换的原订阅发生变化，请重新核验，未覆盖新设置'
     elif tenant.plan!='trial' and not tenant.expires_at and not p['replace_confirmed']:issue='当前为人工不限期订阅，未确认替换服务期'
@@ -148,6 +171,8 @@ def apply_entitlement(db,order):
     if tenant.plan==order.plan_code and tenant.expires_at and tenant.expires_at>=start.isoformat() and not p['replace_confirmed']:
         start=date.fromisoformat(tenant.expires_at)+timedelta(days=1)
     tenant.plan=order.plan_code;tenant.status='active';tenant.expires_at=extend(start,p['months']).isoformat();tenant.max_users=p['max_users']
+    if 'plan_limits' in p:
+        tenant.plan_limits=p['plan_limits']
     db.add(SubscriptionGrant(order_no=order.order_no,before=before,after=snapshot(tenant)))
     order.fulfillment='applied';order.issue=''
     db.add(models.OperationLog(tenant_id=tenant.id,action_type='user',action='套餐支付权益生效',method='POST',path='/api/payments',
@@ -194,6 +219,11 @@ def accept(db,order,data,source,raw_digest):
         order.tenant_hidden=False
         if order.provider_trade_no and order.provider_trade_no!=trade:raise gateways.PaymentError('已记录的交易编号发生冲突')
         order.provider_trade_no=trade
+        if order.provider == 'stripe' and (presentment := data.get('presentment')) is not None:
+            previous = order.checkout_data.get('stripe_presentment')
+            if previous and previous != presentment:
+                raise gateways.PaymentError('Stripe 已核验付款币种或金额发生冲突，请人工核对')
+            order.checkout_data = {**order.checkout_data, 'stripe_presentment': presentment}
         first_payment=order.state!='paid'
         # 仅修复“缺支付时间”这一未发放状态；不自动重开人工处理、退款或其他异常。
         recover_time=(not order.paid_at and order.fulfillment=='needs_review' and order.issue==MISSING_PAYMENT_TIME

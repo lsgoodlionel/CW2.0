@@ -13,6 +13,7 @@ from .payment_providers import PaymentError
 
 PRICE_MAP_KEY = 'stripe_billing_prices'
 CHECKOUT_DOC_KEY = 'stripe_checkout_documents'
+TAX_VERIFICATION_KEY = 'stripe_tax_verifications'
 CYCLES = {'month', 'year'}
 US_REGISTRATION_TYPE_LABELS = {
     'state_sales_tax': '州级销售税',
@@ -223,7 +224,24 @@ def update_tax_head_office(config, material, address):
     return dict(address_saved=True, tax_settings_active=result.get('status') == 'active')
 
 
-def tax_config_check(config, material, profile):
+def tax_head_office(settings):
+    office = settings.get('head_office')
+    address = office.get('address') if isinstance(office, dict) else None
+    if not isinstance(address, dict):
+        return {}
+    return {key: address[key] for key in ('country','state','city','postal_code','line1','line2')
+            if isinstance(address.get(key), str) and 0 < len(address[key]) <= 250}
+
+
+def read_tax_head_office(db):
+    _, material = sandbox_config(db)
+    settings = stripe_gateway.call(material, 'GET', '/tax/settings')
+    if settings.get('object') != 'tax.settings' or settings.get('livemode') is not False:
+        raise PaymentError('Stripe 总部地址响应并非已配置的沙盒')
+    return dict(head_office=tax_head_office(settings), tax_settings_active=settings.get('status') == 'active')
+
+
+def tax_config_check(config, material, profile, *, include_head_office=False):
     settings = stripe_gateway.call(material, 'GET', '/tax/settings')
     registration = stripe_gateway.call(material, 'GET', '/tax/registrations/' + profile.registration_id)
     sandbox = (config.environment == 'sandbox' and settings.get('livemode') is False
@@ -232,10 +250,8 @@ def tax_config_check(config, material, profile):
     if not sandbox:
         raise PaymentError('Stripe Tax 响应与沙盒配置或登记编号不一致')
     defaults = settings.get('defaults')
-    office = settings.get('head_office')
-    address = office.get('address') if isinstance(office, dict) else None
+    address = tax_head_office(settings)
     defaults = defaults if isinstance(defaults, dict) else {}
-    address = address if isinstance(address, dict) else {}
     checks = [
         ('Stripe Tax 设置', settings.get('status') == 'active'),
         ('总部地址国家', address.get('country') == profile.seller_country),
@@ -267,7 +283,49 @@ def tax_config_check(config, material, profile):
                             and re.fullmatch(r'[A-Za-z0-9_-]{1,40}', jurisdiction) else '未返回有效城市辖区')
             results.append(dict(label='城市辖区', ok=jurisdiction == profile.city_jurisdiction,
                                 detail=f'预期 {profile.city_jurisdiction}，Stripe 返回 {checked_city}'))
-    return dict(ok=all(check['ok'] for check in results), checks=results)
+    result = dict(ok=all(check['ok'] for check in results), checks=results)
+    if include_head_office:
+        result['head_office'] = address
+    return result
+
+
+def tax_verifications(db):
+    row = db.get(PlatformBusinessConfig, TAX_VERIFICATION_KEY)
+    config = payment_config.get_current(db, 'stripe')
+    return [dict(record, connection_matches=bool(config and config.environment == 'sandbox'
+        and config.id == record['config_id'])) for record in (row.value.get('records', []) if row else [])]
+
+
+def save_tax_verification(db, config, material, profile, actor):
+    result = tax_config_check(config, material, profile, include_head_office=True)
+    if not result['ok']:
+        return dict(result, saved=False)
+    payment_service.lock(db)
+    current = payment_config.get_current(db, 'stripe')
+    if not current or current.id != config.id:
+        raise HTTPException(409, 'Stripe 连接已变化，请重新核对后保存')
+    row = db.scalar(select(PlatformBusinessConfig).where(
+        PlatformBusinessConfig.key == TAX_VERIFICATION_KEY).with_for_update())
+    if row is None:
+        row = PlatformBusinessConfig(key=TAX_VERIFICATION_KEY, revision=0, value={})
+        db.add(row)
+    values = profile.model_dump()
+    record = dict(profile=values, checks=result['checks'], head_office=result['head_office'], config_id=config.id,
+                  checked_at=payment_service.now().isoformat() + 'Z')
+    previous = row.value.get('records', [])
+    row.value = {'records': [record, *(r for r in previous if
+        (r['config_id'], r['profile']['registration_id']) != (config.id, profile.registration_id))][:30]}
+    row.revision += 1
+    from .identity_models import PlatformAudit
+    db.add(PlatformAudit(actor_id=actor.id, actor=actor.username, action='保存 Stripe 沙盒税务登记核验记录',
+                         reason=profile.registration_id, method='POST',
+                         path='/api/platform/payments/stripe/tax-verifications', status_code=200))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, '税务核验记录已更新，请刷新后重试') from None
+    return dict(result, saved=True, records=tax_verifications(db))
 
 
 def invoice_amount_details(invoice):
