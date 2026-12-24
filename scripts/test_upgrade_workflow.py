@@ -11,7 +11,91 @@ import pytest
 
 sys.path.insert(0,str(Path(__file__).parent))
 from upgrade_ops.core import Halt,Runner,atomic,lock,download,sha
+from upgrade_ops import core
 from upgrade_ops.workflow import Workflow
+
+
+@pytest.fixture
+def v2048_release(monkeypatch):
+    commit = '777b3bd68fb102e0014536a5d550bad8daf4b0e8'
+    tag = 'v2.0.48'
+    names = {'CWFinance-linux', 'CWFinance-windows.exe', 'CWFinance-macos.zip'}
+    for role in ('backend', 'frontend'):
+        names.update(f'CW2-{role}-{tag}-linux-amd64{ext}' for ext in ('.json', '.sha256', '.tar.gz'))
+    assets = [{'name': name, 'state': 'uploaded', 'digest': 'sha256:' + 'a'*64,
+               'size': 1024, 'browser_download_url': 'https://example.invalid/' + name} for name in names]
+    mac = next(a for a in assets if a['name'] == 'CWFinance-macos.zip')
+    mac.update(id=933845833, size=126381072,
+               digest='sha256:138deaa30437e4b9abc983b6e2e68c9f2603d60eba5a42dc41b6766cffc22dab',
+               browser_download_url='https://github.com/lsgoodlionel/CW2.0/releases/download/v2.0.48/CWFinance-macos.zip')
+    def run(path, branch, identifier, outcome='success'):
+        return {'path': '.github/workflows/'+path, 'head_branch': branch, 'id': identifier,
+                'head_sha': commit, 'status': 'completed', 'conclusion': outcome, 'run_attempt': 5,
+                'html_url': 'https://example.invalid/run'}
+    native = run('native-build.yml', tag, 51548433884, 'failure')
+    runs = [run('ci.yml', 'main', 1), run('docker-images.yml', 'main', 2),
+            run('docker-images.yml', tag, 3), native]
+    jobs = [{'name': name, 'status': 'completed', 'conclusion': 'success'} for name in
+            ('build (ubuntu-latest, CWFinance-linux)', 'build (windows-latest, CWFinance-windows.exe)',
+             '同步安装包验收状态到Release')]
+    jobs.append({'name':'build (macos-latest, CWFinance-macos.zip)', 'status':'completed',
+                 'conclusion':'cancelled', 'runner_id':0, 'steps':[], 'id':159461606824})
+    notes = [{'message': 'The job was not acquired by Runner of type hosted even after multiple attempts'},
+             {'message': 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'}]
+    api = {
+        '/releases/tags/'+tag: {'id':495844187, 'target_commitish':commit, 'html_url':'https://example.invalid/release',
+                               'assets':assets, 'draft':False, 'prerelease':False},
+        '/git/ref/tags/'+tag: {'object':{'type':'commit', 'sha':commit}},
+        '/actions/runs?head_sha='+commit+'&per_page=100': {'workflow_runs':runs},
+        '/actions/runs/51548433884/attempts/5/jobs': {'jobs':jobs},
+        '/check-runs/159461606824/annotations': notes,
+    }
+    prefix = 'https://api.github.com/repos/lsgoodlionel/CW2.0'
+    def fetch(url, _headers):
+        assert url.startswith(prefix)
+        return api[url[len(prefix):]]
+    monkeypatch.setattr(core, 'fetch_json', fetch)
+    return tag, api, mac, runs, jobs, notes
+
+
+def test_verified_v2048_local_macos_has_separate_attestation(v2048_release):
+    tag, _, mac, runs, _, _ = v2048_release
+    result = core.release(tag)
+    assert result['native_macos_attestation']['digest'] == mac['digest']
+    assert result['native_macos_attestation']['hosted_conclusion'] == 'cancelled'
+    assert len(result['assets']) == 9 and {r['id'] for r in result['ci']} == {1,2,3}
+    runs[-1]['conclusion'] = 'success'
+    assert 'native_macos_attestation' not in core.release(tag)
+
+
+@pytest.mark.parametrize(('change','error'), [
+    ('asset_id','release_ci_not_successful'), ('asset_digest','release_ci_not_successful'),
+    ('asset_size','release_ci_not_successful'), ('asset_missing','nine_release_assets_required'),
+    ('release_id','release_ci_not_successful'), ('prerelease','release_ci_not_successful'),
+    ('tag_mismatch','tag_commit_mismatch'), ('missing_ci','release_ci_not_successful'),
+    ('missing_tag_image','both_image_builds_required'), ('linux_failure','release_ci_not_successful'),
+    ('mac_ran','release_ci_not_successful'), ('mac_pending','release_ci_not_successful'),
+    ('missing_capacity_notice','release_ci_not_successful'), ('extra_asset','release_ci_not_successful'),
+])
+def test_local_macos_attestation_rejects_any_changed_gate(v2048_release,change,error):
+    tag, api, mac, runs, jobs, notes = v2048_release
+    release_value = api['/releases/tags/'+tag]
+    if change == 'asset_id': mac['id'] += 1
+    if change == 'asset_digest': mac['digest'] = 'sha256:'+'b'*64
+    if change == 'asset_size': mac['size'] += 1
+    if change == 'asset_missing': release_value['assets'].remove(mac)
+    if change == 'extra_asset': release_value['assets'].append({**mac,'name':'other.zip'})
+    if change == 'release_id': release_value['id'] += 1
+    if change == 'prerelease': release_value['prerelease'] = True
+    if change == 'tag_mismatch': api['/git/ref/tags/'+tag]['object']['sha'] = 'b'*40
+    if change == 'missing_ci': runs.pop(0)
+    if change == 'missing_tag_image': runs.pop(2)
+    if change == 'linux_failure': jobs[0]['conclusion'] = 'failure'
+    if change == 'mac_ran': jobs[-1]['steps'] = [{'name':'PyInstaller'}]
+    if change == 'mac_pending': runs[-1].update(status='queued',conclusion=None)
+    if change == 'missing_capacity_notice': notes.pop()
+    with pytest.raises(Halt,match=error):
+        core.release(tag,allow_prerelease=True)
 
 
 def test_atomic_checkpoint_is_private_and_refuses_links(tmp_path):

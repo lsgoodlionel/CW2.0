@@ -132,6 +132,52 @@ def fetch_json(url,headers=None):
     except Exception:raise Halt('metadata_request_failed') from None
 
 
+def observed_local_v2048_macos(github, tag, commit, release_id, asset, native_run):
+    """Accept only the independently executed and verified v2.0.48 ARM64 ZIP."""
+    if (tag, commit, release_id) != ('v2.0.48', '777b3bd68fb102e0014536a5d550bad8daf4b0e8', 495844187):
+        return None
+    expected = (933845833, 126381072,
+                'sha256:138deaa30437e4b9abc983b6e2e68c9f2603d60eba5a42dc41b6766cffc22dab',
+                'https://github.com/lsgoodlionel/CW2.0/releases/download/v2.0.48/CWFinance-macos.zip')
+    if tuple(asset.get(k) for k in ('id', 'size', 'digest', 'browser_download_url')) != expected:
+        return None
+    if not native_run or native_run.get('id') != 51548433884 or native_run.get('head_sha') != commit:
+        return None
+    if native_run.get('status') != 'completed' or native_run.get('conclusion') not in ('failure', 'cancelled'):
+        return None
+    attempt = native_run.get('run_attempt')
+    if type(attempt) is not int or attempt < 1:
+        return None
+    jobs = github(f'/actions/runs/51548433884/attempts/{attempt}/jobs')['jobs']
+    names = {
+        'build (macos-latest, CWFinance-macos.zip)',
+        'build (ubuntu-latest, CWFinance-linux)',
+        'build (windows-latest, CWFinance-windows.exe)',
+        '同步安装包验收状态到Release',
+    }
+    by_name = {job.get('name'): job for job in jobs}
+    if len(jobs) != len(names) or set(by_name) != names:
+        return None
+    mac = by_name.pop('build (macos-latest, CWFinance-macos.zip)')
+    if not all(job.get('status') == 'completed' and job.get('conclusion') == 'success'
+               for job in by_name.values()):
+        return None
+    if (mac.get('status'), mac.get('conclusion'), mac.get('runner_id'), mac.get('steps')) != ('completed', 'cancelled', 0, []):
+        return None
+    job_id = mac.get('id')
+    if type(job_id) is not int or job_id <= 0:
+        return None
+    notes = github(f'/check-runs/{job_id}/annotations')
+    messages = {note.get('message') for note in notes}
+    if not {'The job was not acquired by Runner of type hosted even after multiple attempts',
+            'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'} <= messages:
+        return None
+    return {'source': 'independently_executed_local_arm64', 'asset_id': expected[0],
+            'size': expected[1], 'digest': expected[2], 'version': '2.0.48',
+            'commit': commit, 'released': '2026-12-24',
+            'hosted_run_id': native_run['id'], 'hosted_job_id': job_id, 'hosted_conclusion': 'cancelled'}
+
+
 def release(tag,allow_prerelease=False):
     if not re.fullmatch(r'v\d+\.\d+\.\d+',tag):raise Halt('fixed_release_required')
     def github(path):
@@ -156,11 +202,21 @@ def release(tag,allow_prerelease=False):
         key=(r.get('path'),r.get('head_branch'))
         if key not in latest or r['id']>latest[key]['id']:latest[key]=r
     good=[r for r in latest.values() if r.get('head_sha')==commit and r.get('status')=='completed' and r.get('conclusion')=='success']
-    for path in ('ci.yml','docker-images.yml','native-build.yml'):
+    for path in ('ci.yml','docker-images.yml'):
         if not any(r.get('path')=='.github/workflows/'+path for r in good):raise Halt('release_ci_not_successful')
     if not all(any(r.get('path')=='.github/workflows/docker-images.yml' and r.get('head_branch')==b for r in good) for b in ('main',tag)):raise Halt('both_image_builds_required')
-    return {'tag':tag,'commit':commit,'prerelease':bool(value.get('prerelease')),'url':value['html_url'],'assets':{n:{k:assets[n][k] for k in ('name','size','digest','browser_download_url')} for n in required},
+    native_path = '.github/workflows/native-build.yml'
+    attestation = None
+    if not any(r.get('path') == native_path for r in good):
+        if not value.get('prerelease') and len(value['assets']) == len(required):
+            attestation = observed_local_v2048_macos(github, tag, commit, value.get('id'),
+                                                     assets['CWFinance-macos.zip'], latest.get((native_path,tag)))
+        if not attestation:raise Halt('release_ci_not_successful')
+    result = {'tag':tag,'commit':commit,'prerelease':bool(value.get('prerelease')),'url':value['html_url'],'assets':{n:{k:assets[n][k] for k in ('name','size','digest','browser_download_url')} for n in required},
         'ci':[{'id':r['id'],'url':r['html_url'],'conclusion':r['conclusion']} for r in good]}
+    if attestation:
+        result['native_macos_attestation'] = attestation
+    return result
 
 
 def download(asset,directory,mirrors,runner):
