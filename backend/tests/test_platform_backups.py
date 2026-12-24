@@ -1,8 +1,9 @@
 """全平台加密归档、隔离恢复、调度和权限；无真实远程账号。"""
 from datetime import datetime, timezone, date
 from pathlib import Path
+from uuid import uuid4
 import pytest
-from sqlalchemy import select,create_engine,func
+from sqlalchemy import create_engine, event, func, inspect, select, text, update
 from sqlalchemy.pool import StaticPool
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
@@ -75,6 +76,66 @@ def test_restore_to_new_empty_database_preserves_identity_and_pauses_jobs(config
         assert not c.scalar(select(func.count()).select_from(PaymentConfig).where(PaymentConfig.enabled.is_(True)))
     private=Path(result['recovery_settings_file']);assert private.stat().st_mode&0o077==0
     with pytest.raises(ValueError,match='必须为空'):recovery.restore(target,Path(job.local_path),keys[1],path/'second-uploads')
+
+
+def test_restore_deferred_voucher_preserves_history_and_strict_readback(configured, monkeypatch):
+    db, tenant, _, source_engine, keys, path = configured
+    history = datetime(2018, 5, 17, 8, 34, 12, 345678)
+    customer = models.Customer(tenant_id=tenant.id, name='合成往来单位')
+    voucher = models.Voucher(tenant_id=tenant.id, voucher_no='历史凭证', voucher_date=history.date(),
+                             customer=customer, updated_at=history)
+    attachment = Path(backup.settings.upload_dir) / 'historical.bin'
+    attachment.write_bytes(b'historical synthetic attachment')
+    db.add_all([voucher, models.Attachment(tenant_id=tenant.id, voucher=voucher, kind='other',
+                original_name=attachment.name, stored_path=str(attachment), size_bytes=attachment.stat().st_size)])
+    db.commit()
+    identity = (voucher.id, customer.id)
+    source = Path(run(configured).local_path)
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED', '1')
+
+    postgres = source_engine.dialect.name == 'postgresql'
+    schema = f'restore_test_{uuid4().hex}'
+    if postgres:
+        with source_engine.begin() as conn:
+            conn.execute(text(f'CREATE SCHEMA {schema}'))
+        target = create_engine(source_engine.url, connect_args={'options': f'-csearch_path={schema}'})
+    else:
+        target = create_engine('sqlite://', poolclass=StaticPool)
+
+    vouchers = models.Voucher.__table__
+    uploads = path / 'historical-uploads'
+
+    def corrupt_backfill(conn, cursor, statement, parameters, context, executemany):
+        if context.isupdate and context.compiled.statement.table is vouchers:
+            cursor.execute('UPDATE vouchers SET updated_at = CURRENT_TIMESTAMP')
+
+    try:
+        if postgres:
+            event.listen(target, 'after_cursor_execute', corrupt_backfill)
+            try:
+                with pytest.raises(recovery.RestoreReadbackMismatch) as caught:
+                    recovery.restore(target, source, keys[1], uploads)
+                assert (caught.value.table, caught.value.column) == ('vouchers', 'updated_at')
+                assert inspect(target).get_table_names() == []
+                assert not (uploads / attachment.name).exists()
+                assert not (path / '.cw-restore-private').exists()
+            finally:
+                event.remove(target, 'after_cursor_execute', corrupt_backfill)
+
+        report = recovery.restore(target, source, keys[1], uploads)
+        assert report['files'] == 1 and report['external_delivery_paused']
+        assert (uploads / attachment.name).read_bytes() == attachment.read_bytes()
+        with pytest.raises(ValueError, match='禁止覆盖'):
+            recovery.restore(target, source, keys[1], path / 'duplicate-uploads')
+        with target.begin() as conn:
+            assert conn.execute(select(vouchers.c.id, vouchers.c.customer_id, vouchers.c.updated_at)).one() == (*identity, history)
+            conn.execute(update(vouchers).values(note='普通业务更新'))
+            assert conn.scalar(select(vouchers.c.updated_at)) > history
+    finally:
+        target.dispose()
+        if postgres:
+            with source_engine.begin() as conn:
+                conn.execute(text(f'DROP SCHEMA {schema} CASCADE'))
 
 
 def test_wrong_key_or_modified_ciphertext_does_not_leave_plaintext(configured):
