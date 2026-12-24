@@ -113,7 +113,7 @@ def product_readiness(config, material):
 def checkout(config,material,order):
     account=call(material,'GET','/account')
     if account.get('id')!=config.merchant_id or not account.get('charges_enabled'):raise PaymentError('Stripe收款账户身份或收款权限已变化')
-    result=call(material,'POST','/checkout/sessions',{
+    params={
         'mode':'payment','payment_method_types[0]':'card','client_reference_id':order.order_no,
         'metadata[cw_order_no]':order.order_no,'payment_intent_data[metadata][cw_order_no]':order.order_no,
         'line_items[0][price_data][currency]':order.currency.lower(),
@@ -122,7 +122,12 @@ def checkout(config,material,order):
         'line_items[0][quantity]':1,'expires_at':int(order.expires_at.replace(tzinfo=timezone.utc).timestamp()),
         'success_url':config.public_origin+'/settings/subscription?order='+order.order_no,
         'cancel_url':config.public_origin+'/settings/subscription?order='+order.order_no,
-    },key=order.order_no)
+    }
+    if config.environment == 'sandbox' and order.plan_snapshot.get('stripe_invoice_creation') is True:
+        params['customer_creation'] = 'always'
+        params['invoice_creation[enabled]'] = 'true'
+        params['invoice_creation[invoice_data][metadata][cw_order_no]'] = order.order_no
+    result=call(material,'POST','/checkout/sessions',params,key=order.order_no)
     url=result.get('url','');p=urlsplit(url)
     if not isinstance(result.get('id'),str) or not result['id'].startswith('cs_') or p.scheme!='https' or p.hostname!='checkout.stripe.com':raise PaymentError('Stripe未返回有效官方托管收银台地址')
     if bool(result.get('livemode'))!=(config.environment=='production'):raise PaymentError('Stripe支付环境与配置不一致')

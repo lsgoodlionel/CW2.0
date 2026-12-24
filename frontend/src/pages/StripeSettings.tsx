@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Descriptions,Form,Input,message,Select,Space,Switch,Tag,Typography} from 'antd'
 import {http} from '../api'
+import StripeProductSetup from './StripeProductSetup'
 
 type ProductCheck = { status: 'present'|'missing'|'readable'|'unavailable'; message: string }
 type StripeReadiness = {
@@ -63,5 +64,6 @@ export default function StripeSettings({settings,reload}:{settings:any;reload:()
    </Descriptions>}
   </Space>
  </Card>
+ <StripeProductSetup sandbox={settings?.environment==='sandbox'&&settings?.validation?.ready===true} configId={settings?.id}/>
  </Card>
 }

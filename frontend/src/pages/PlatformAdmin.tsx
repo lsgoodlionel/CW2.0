@@ -440,7 +440,9 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
       { title: '说明', dataIndex: 'note' }, { title: '操作', render: (_, p) => <a onClick={() => open(p)}>编辑</a> },
     ]} />
     <Modal title="维护套餐" open={editing !== null} onCancel={() => setEditing(null)} onOk={async () => {
-      const v = await form.validateFields(); if (editing?.code) await http.put(`/platform/plans/${editing.code}`, v); else await http.post('/platform/plans', v)
+      const v = await form.validateFields()
+      const response = editing?.code ? await http.put(`/platform/plans/${editing.code}`, v) : await http.post('/platform/plans', v)
+      if (response.data.stripe_price_sync) message.info(response.data.stripe_price_sync)
       setEditing(null); await reload(); message.success('目录已保存，既有租户配额保持不变')
     }}>
       <Form form={form} layout="vertical">
