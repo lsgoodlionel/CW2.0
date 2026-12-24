@@ -270,6 +270,75 @@ def tax_config_check(config, material, profile):
     return dict(ok=all(check['ok'] for check in results), checks=results)
 
 
+def invoice_amount_details(invoice):
+    subtotal = invoice.get('total_excluding_tax')
+    if type(subtotal) is not int:
+        subtotal = invoice.get('subtotal_excluding_tax')
+    if type(subtotal) is not int:
+        subtotal = invoice.get('subtotal')
+    taxes = invoice.get('total_taxes', invoice.get('total_tax_amounts'))
+    details = []
+    if isinstance(taxes, list):
+        for row in taxes:
+            if not isinstance(row, dict) or type(row.get('amount')) is not int:
+                return dict(subtotal=subtotal if type(subtotal) is int else None, tax_amount=None, taxes=[])
+            base, reason = row.get('taxable_amount'), row.get('taxability_reason')
+            details.append(dict(amount=row['amount'], taxable_amount=base if type(base) is int else None,
+                reason=reason if isinstance(reason, str) and re.fullmatch(r'[a-z_]{1,60}', reason) else None))
+    return dict(subtotal=subtotal if type(subtotal) is int else None,
+        tax_amount=sum(row['amount'] for row in details) if isinstance(taxes, list) else None, taxes=details)
+
+
+def preview_sandbox_invoice(db, price_id, customer_id, subscription_id):
+    _, material = sandbox_config(db)
+    price = stripe_gateway.call(material, 'GET', '/prices/' + price_id)
+    currency, recurring = price.get('currency'), price.get('recurring')
+    if (price.get('object') != 'price' or price.get('id') != price_id
+        or price.get('livemode') is not False or price.get('active') is not True
+        or price.get('type') != 'recurring' or price.get('billing_scheme') != 'per_unit'
+        or price.get('transform_quantity') is not None
+        or type(price.get('unit_amount')) is not int or price['unit_amount'] <= 0
+        or not isinstance(currency, str) or not re.fullmatch(r'[a-z]{3}', currency)
+        or not isinstance(recurring, dict) or recurring.get('usage_type') != 'licensed'
+        or recurring.get('interval') not in CYCLES or recurring.get('interval_count') != 1):
+        raise PaymentError('账单预览须使用同一沙盒内启用的固定月付或年付价格')
+    params = {'customer': customer_id, 'automatic_tax[enabled]': 'true'}
+    if subscription_id:
+        params.update(subscription=subscription_id, preview_mode='recurring')
+    else:
+        params.update({'subscription_details[items][0][price]': price_id,
+            'subscription_details[items][0][quantity]': 1})
+    invoice = stripe_gateway.call(material, 'POST', '/invoices/create_preview', params)
+    invoice_id = invoice.get('id')
+    tax = invoice.get('automatic_tax')
+    lines = invoice.get('lines')
+    rows = lines.get('data') if isinstance(lines, dict) else None
+    if (invoice.get('object') != 'invoice' or invoice.get('livemode') is not False
+        or not isinstance(invoice_id, str) or not invoice_id.startswith('upcoming_in_')
+        or invoice.get('customer') != customer_id or invoice.get('currency') != currency
+        or type(invoice.get('total')) is not int or not isinstance(tax, dict)
+        or tax.get('enabled') is not True or tax.get('status') != 'complete'
+        or not isinstance(rows, list) or len(rows) != 1 or lines.get('has_more') is not False
+        or not isinstance(rows[0], dict)):
+        raise PaymentError('Stripe 未返回完整的同一沙盒客户单行预览和计税结果')
+    line = rows[0]
+    pricing = line.get('pricing')
+    price_details = pricing.get('price_details') if isinstance(pricing, dict) else None
+    legacy_price = line.get('price')
+    returned_price = price_details.get('price') if isinstance(price_details, dict) else (
+        legacy_price.get('id') if isinstance(legacy_price, dict) else None)
+    period = line.get('period')
+    if (returned_price != price_id or line.get('quantity') != 1 or not isinstance(period, dict)
+        or type(period.get('start')) is not int or type(period.get('end')) is not int
+        or not 0 < period['start'] < period['end'] <= 253402300799):
+        raise PaymentError('账单预览与指定周期价格、单份数量或服务期不一致')
+    details = invoice_amount_details(invoice)
+    if details['tax_amount'] is None or details['subtotal'] is None:
+        raise PaymentError('Stripe 未返回可核对的账单税额明细')
+    return dict(kind='renewal' if subscription_id else 'initial', currency=currency.upper(),
+        amount=invoice['total'], period_start=period['start'], period_end=period['end'], **details)
+
+
 def invoice_for_order(db, order):
     if order.provider != 'stripe' or order.state != 'paid' or not order.paid_at or not order.provider_trade_no:
         return dict(status='not_applicable')
@@ -316,4 +385,4 @@ def invoice_for_order(db, order):
             pass
     return dict(status=state, number=number if isinstance(number, str) and len(number) <= 80 else None,
                 amount=invoice['total'], currency=order.currency, pdf_url=safe_pdf,
-                sandbox=not is_live)
+                sandbox=not is_live, **invoice_amount_details(invoice))

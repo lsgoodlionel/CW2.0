@@ -246,6 +246,23 @@ def stripe_tax_check(payload: StripeTaxCheckIn, db: Session = Depends(get_db), _
         raise HTTPException(409, str(exc)) from None
 
 
+class StripeInvoicePreviewIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    price_id: str = Field(pattern=r'^price_[A-Za-z0-9]{1,190}$')
+    customer_id: str = Field(pattern=r'^cus_[A-Za-z0-9]{1,190}$')
+    subscription_id: str | None = Field(default=None, pattern=r'^sub_[A-Za-z0-9]{1,190}$')
+
+
+@router.post('/api/platform/payments/stripe/invoice-preview')
+def stripe_invoice_preview(payload: StripeInvoicePreviewIn, db: Session = Depends(get_db), _=Depends(require_super_admin)):
+    from .stripe_product_setup import preview_sandbox_invoice
+    try:
+        result = preview_sandbox_invoice(db, payload.price_id, payload.customer_id, payload.subscription_id)
+    except gateways.PaymentError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
+
 @router.get('/api/platform/payments/orders')
 def platform_orders(db:Session=Depends(get_db),_=Depends(require_super_admin)):
     return [service.order_out(o) for o in db.scalars(select(PaymentOrder).order_by(PaymentOrder.created_at.desc()).limit(200))]

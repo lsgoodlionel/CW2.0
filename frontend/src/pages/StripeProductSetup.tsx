@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Alert,Button,Card,Descriptions,Form,Input,Modal,Select,Space,Table,Tag,message} from 'antd'
 import {http} from '../api'
+import StripeInvoiceAmounts,{type StripeAmounts} from './StripeInvoiceAmounts'
 
 type PricePlan = {
  code:string;name:string;amount:number;currency:string;interval:string;eligible:boolean
@@ -8,12 +9,15 @@ type PricePlan = {
 }
 type PriceMappings = {revision:number;plans:PricePlan[]}
 type TaxResult = {ok:boolean;checks:{label:string;ok:boolean;detail?:string}[]}
+type InvoicePreview = StripeAmounts & {kind:'initial'|'renewal';period_start:number;period_end:number}
 const cycleNames:Record<string,string> = {month:'月付',year:'年付',manual:'非周期'}
 const prefix = '/platform/payments/stripe'
 
 export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;configId?:string}){
  const [mappings,setMappings]=useState<PriceMappings>()
  const [tax,setTax]=useState<TaxResult>()
+ const [preview,setPreview]=useState<InvoicePreview>()
+ const [previewForm]=Form.useForm()
  const [documents,setDocuments]=useState<{invoice_creation:boolean;revision:number}>()
  const [busy,setBusy]=useState(false)
  const [priceForm]=Form.useForm<{plan_code:string;price_id:string}>()
@@ -27,7 +31,7 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
  useEffect(()=>{if(sandbox)void http.get<{operator_address:string}>(prefix+'/tax-head-office')
    .then(({data})=>setOperatorAddress(data.operator_address)).catch(()=>undefined)},[sandbox,configId])
  async function load(){const {data}=await http.get<PriceMappings>(prefix+'/price-mappings');setMappings(data)}
- useEffect(()=>{setTax(undefined);void load().catch(()=>undefined)
+ useEffect(()=>{setTax(undefined);setPreview(undefined);void load().catch(()=>undefined)
    void http.get(prefix+'/checkout-documents').then(({data})=>setDocuments(data)).catch(()=>undefined)
  },[configId])
  async function save(plan_code:string,price_id:string|null){
@@ -67,6 +71,35 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
     {title:'映射状态',render:(_,p)=><><Tag color={p.mapping_current?'green':'default'}>{p.mapping_current?'与当前 CW 配置匹配':p.price_id?'需重新核对':'未设置'}</Tag>{p.managed&&<Tag>随套餐更新</Tag>}</>},
     {title:'操作',render:(_,p)=><Space>{p.eligible&&<Button size="small" disabled={busy||!sandbox} onClick={()=>sync(p)}>同步沙盒价格</Button>}{p.price_id&&<Button size="small" disabled={busy} onClick={()=>void save(p.code,null)}>移除映射</Button>}</Space>},
    ]}/>
+  </Card>
+  <Card size="small" title="Billing 与 Tax 沙盒账单预览">
+   <p>使用既有沙盒客户和固定周期价格。留空订阅 ID 预览首期，填写既有订阅 ID 预览续期。只计算预览税额，不生成账单或付款。</p>
+   <Form name="stripe_invoice_preview" form={previewForm} layout="vertical" disabled={!sandbox||busy} onValuesChange={()=>setPreview(undefined)} onFinish={async values=>{
+    setBusy(true);setPreview(undefined)
+    try{
+     const {data}=await http.post<InvoicePreview>(prefix+'/invoice-preview',{
+      price_id:values.price_id,customer_id:values.customer_id,subscription_id:values.subscription_id||null,
+     })
+     setPreview(data)
+    }catch{ /* 统一请求层提示 */ }finally{setBusy(false)}
+   }}>
+    <Space wrap>
+     <Form.Item label="预览周期价格 ID" name="price_id" rules={[{required:true,pattern:/^price_[A-Za-z0-9]+$/}]}>
+      <Input placeholder="price_..."/>
+     </Form.Item>
+     <Form.Item label="沙盒客户 ID" name="customer_id" rules={[{required:true,pattern:/^cus_[A-Za-z0-9]+$/}]}>
+      <Input placeholder="cus_..."/>
+     </Form.Item>
+     <Form.Item label="沙盒订阅 ID（续期时填写）" name="subscription_id" rules={[{pattern:/^sub_[A-Za-z0-9]+$/}]}>
+      <Input placeholder="sub_..."/>
+     </Form.Item>
+    </Space>
+    <Button htmlType="submit">生成沙盒账单预览</Button>
+   </Form>
+   {preview&&<Card size="small" style={{marginTop:12}} title={preview.kind==='renewal'?'续期账单预览':'首期账单预览'}>
+    <p>服务期（UTC） {new Date(preview.period_start*1000).toISOString().slice(0,10)} 至 {new Date(preview.period_end*1000).toISOString().slice(0,10)}</p>
+    <StripeInvoiceAmounts invoice={preview}/>
+   </Card>}
   </Card>
   <Card size="small" title="Invoicing 商业账单">
    <Space wrap><Tag>{documents?.invoice_creation?'沙盒商业账单已启用':'沙盒商业账单未启用'}</Tag>

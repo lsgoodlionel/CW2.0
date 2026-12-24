@@ -13090,7 +13090,7 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "ec96d9377044878794f050ad2ea37c4ee154532dec600de975c71c721eacb32c",
+      "sha256": "6b35227d7ced23dc1e190966d70ed8873fa55e11008b3fcbd1246182a8e3f023",
       "symbols": [
         {
           "name": "bounded_body",
@@ -13177,72 +13177,80 @@
           "line": 240
         },
         {
+          "name": "StripeInvoicePreviewIn",
+          "line": 249
+        },
+        {
+          "name": "stripe_invoice_preview",
+          "line": 257
+        },
+        {
           "name": "platform_orders",
-          "line": 250
+          "line": 267
         },
         {
           "name": "platform_refresh",
-          "line": 254
+          "line": 271
         },
         {
           "name": "platform_order_detail",
-          "line": 261
-        },
-        {
-          "name": "ManualResolution",
-          "line": 272
-        },
-        {
-          "name": "manual_resolution",
           "line": 278
         },
         {
-          "name": "billing",
+          "name": "ManualResolution",
+          "line": 289
+        },
+        {
+          "name": "manual_resolution",
           "line": 295
         },
         {
+          "name": "billing",
+          "line": 312
+        },
+        {
           "name": "QuoteIn",
-          "line": 308
+          "line": 325
         },
         {
           "name": "OrderIn",
-          "line": 311
+          "line": 328
         },
         {
           "name": "price_quote",
-          "line": 320
+          "line": 337
         },
         {
           "name": "order_create",
-          "line": 324
+          "line": 341
         },
         {
           "name": "order_read",
-          "line": 332
+          "line": 349
         },
         {
           "name": "stripe_order_invoice",
-          "line": 343
+          "line": 360
         },
         {
           "name": "ArchiveIn",
-          "line": 353
-        },
-        {
-          "name": "archive_order",
-          "line": 358
-        },
-        {
-          "name": "order_checkout",
-          "line": 365
-        },
-        {
-          "name": "order_refresh",
           "line": 370
         },
         {
-          "name": "notify",
+          "name": "archive_order",
           "line": 375
+        },
+        {
+          "name": "order_checkout",
+          "line": 382
+        },
+        {
+          "name": "order_refresh",
+          "line": 387
+        },
+        {
+          "name": "notify",
+          "line": 392
         }
       ],
       "usage_indices": [

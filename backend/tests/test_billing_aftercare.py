@@ -445,6 +445,76 @@ def test_stripe_tax_registration_checks_us_state_and_city(ledger, monkeypatch):
     assert not cfg.get_current(db, 'stripe').enabled
 
 
+def test_stripe_sandbox_invoice_preview_initial_and_renewal(ledger, monkeypatch):
+    from app import auth_svc, models
+    from app.payment_models import PaymentOrder
+    from tests.test_payments import http_app
+
+    db, tenant, operator, _ = ledger
+    config = dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic', environment='sandbox',
+                  public_origin='https://billing.example.test', enabled=False)
+    cfg.save(db, 'stripe', config,
+             dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic'))
+    tenant_admin = models.User(username='preview-tenant-admin', password_hash=operator.password_hash, is_active=True)
+    db.add(tenant_admin)
+    db.flush()
+    db.add(models.TenantMembership(user_id=tenant_admin.id, tenant_id=tenant.id, is_tenant_admin=True))
+    db.commit()
+    price = dict(object='price', id='price_Denver', livemode=False, active=True, type='recurring',
+                 billing_scheme='per_unit', currency='usd', unit_amount=10000,
+                 recurring=dict(interval='month', interval_count=1, usage_type='licensed'))
+    preview = dict(object='invoice', id='upcoming_in_Denver', livemode=False,
+        customer='cus_Denver', currency='usd', total_excluding_tax=10000, total=10915,
+        automatic_tax=dict(enabled=True, status='complete'),
+        total_taxes=[dict(amount=915, taxable_amount=10000, taxability_reason='standard_rated')],
+        lines=dict(has_more=False, data=[dict(quantity=1, pricing=dict(price_details=dict(price='price_Denver')),
+                                              period=dict(start=1798995600, end=1801674000))]))
+    calls = []
+
+    def transport(_, method, path, form=None):
+        calls.append((method, path, form))
+        return {'/account': {'id': 'acct_synthetic'}, '/prices/price_Denver': price,
+                '/invoices/create_preview': preview}[path]
+
+    monkeypatch.setattr(stripe, 'call', transport)
+    client = http_app(ledger, monkeypatch)
+    url = '/api/platform/payments/stripe/invoice-preview'
+    payload = dict(price_id='price_Denver', customer_id='cus_Denver')
+    assert client.post(url, json=payload).status_code == 401
+    assert client.post(url, json=payload, headers={
+        'Authorization': 'Bearer ' + auth_svc.make_token(tenant_admin.id, tenant.id)}).status_code == 403
+    assert not calls
+    headers = {'Authorization': 'Bearer ' + auth_svc.make_token(operator.id)}
+    order_count = db.query(PaymentOrder).count()
+    initial = client.post(url, json=payload, headers=headers)
+    assert initial.status_code == 200, initial.text
+    assert initial.headers['Cache-Control'] == 'private, no-store'
+    assert initial.json() == dict(kind='initial', currency='USD', subtotal=10000, amount=10915,
+        period_start=1798995600, period_end=1801674000, tax_amount=915,
+        taxes=[dict(amount=915, taxable_amount=10000, reason='standard_rated')])
+    assert calls[-1] == ('POST', '/invoices/create_preview', {
+        'customer': 'cus_Denver', 'automatic_tax[enabled]': 'true',
+        'subscription_details[items][0][price]': 'price_Denver', 'subscription_details[items][0][quantity]': 1})
+    preview['lines']['data'][0]['period'] = dict(start=1801674000, end=1804093200)
+    renewal = client.post(url, json=dict(payload, subscription_id='sub_Denver'), headers=headers)
+    assert renewal.json()['kind'] == 'renewal' and renewal.json()['period_end'] == 1804093200
+    assert calls[-1] == ('POST', '/invoices/create_preview', {
+        'customer': 'cus_Denver', 'automatic_tax[enabled]': 'true', 'subscription': 'sub_Denver',
+        'preview_mode': 'recurring'})
+    preview['automatic_tax']['status'] = 'requires_location_inputs'
+    assert client.post(url, json=payload, headers=headers).status_code == 409
+    preview['automatic_tax']['status'] = 'complete'
+    preview['lines']['data'][0]['pricing']['price_details']['price'] = 'price_Other'
+    assert client.post(url, json=payload, headers=headers).status_code == 409
+    calls.clear()
+    cfg.get_current(db, 'stripe').environment = 'production'
+    db.commit()
+    assert client.post(url, json=payload, headers=headers).status_code == 409
+    assert calls == []
+    assert db.query(PaymentOrder).count() == order_count
+    assert db.query(SubscriptionGrant).count() == 0
+
+
 def test_stripe_commercial_invoice_is_read_from_the_tenant_original_order(ledger, monkeypatch):
     from app import auth_svc, models
     from app.payment_models import PaymentOrder
@@ -469,7 +539,8 @@ def test_stripe_commercial_invoice_is_read_from_the_tenant_original_order(ledger
                    client_reference_id=original.order_no,payment_status='paid',payment_intent='pi_original',
                    amount_total=10000,currency='cny',customer='cus_original',invoice='in_original')
     invoice = dict(object='invoice',id='in_original',livemode=False,customer='cus_original',currency='cny',
-                   total=10000,status='paid',number='CW-SANDBOX-1',customer_email='hidden@example.test',
+                   total=10000,total_excluding_tax=9500,status='paid',number='CW-SANDBOX-1',customer_email='hidden@example.test',
+                   total_taxes=[dict(amount=500,taxable_amount=9500,taxability_reason='standard_rated')],
                    hosted_invoice_url='https://invoice.stripe.com/collect',invoice_pdf='https://pay.stripe.com/fixture/pdf')
 
     def transport(_,method,path):
@@ -486,6 +557,8 @@ def test_stripe_commercial_invoice_is_read_from_the_tenant_original_order(ledger
     r = client.get(url,headers=headers(tenant.id))
     assert r.status_code==200, r.text
     assert r.json()['status']=='paid' and r.json()['pdf_url']==invoice['invoice_pdf']
+    assert (r.json()['subtotal'], r.json()['tax_amount']) == (9500,500)
+    assert r.json()['taxes'] == [dict(amount=500,taxable_amount=9500,reason='standard_rated')]
     assert r.headers['Cache-Control']=='private, no-store'
     assert 'hidden@example.test' not in r.text and '/collect' not in r.text
     invoice['customer']='cus_another'

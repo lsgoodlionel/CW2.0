@@ -3,11 +3,12 @@ import {Alert,Button,Card,Descriptions,Space,Typography} from 'antd'
 import {http} from '../api'
 import {paymentStates,fulfillmentStates} from './PlatformPayments'
 import BillingAftercare from './BillingAftercare'
+import StripeInvoiceAmounts,{type StripeAmounts} from './StripeInvoiceAmounts'
 const stripeInvoiceStates:Record<string,string> = {
  not_issued:'原收银台未生成商业账单',unavailable:'原收银台记录不足，暂时无法核对',
  not_applicable:'原单尚未具备商业账单查询条件',draft:'草稿',open:'已开具',paid:'已结清',uncollectible:'无法收回',void:'已作废',
 }
-type StripeInvoice = {status:string;number?:string;amount?:number;currency?:string;pdf_url?:string;sandbox?:boolean}
+type StripeInvoice = StripeAmounts & {status:string;number?:string;pdf_url?:string;sandbox?:boolean}
 
 function StripeOrderInvoice({number}:{number:string}){
  const [invoice,setInvoice]=useState<StripeInvoice>()
@@ -20,10 +21,10 @@ function StripeOrderInvoice({number}:{number:string}){
  return <Card size="small" title="Stripe 商业账单" style={{marginTop:12}}>
   <Space wrap>
    <Button loading={loading} onClick={()=>void lookup().catch(()=>undefined)}>按原单查询商业账单</Button>
-   {invoice&&<Typography.Text>{stripeInvoiceStates[invoice.status]||'待核对'}{invoice.sandbox?' · 沙盒':''}{invoice.number?' · '+invoice.number:''}
-    {invoice.amount!=null?' · '+invoice.currency+' '+(invoice.amount/100).toFixed(2):''}</Typography.Text>}
+   {invoice&&<Typography.Text>{stripeInvoiceStates[invoice.status]||'待核对'}{invoice.sandbox?' · 沙盒':''}{invoice.number?' · '+invoice.number:''}</Typography.Text>}
    {invoice?.pdf_url&&<a href={invoice.pdf_url} target="_blank" rel="noopener noreferrer">查看 Stripe 商业账单 PDF</a>}
   </Space>
+  {invoice?.amount!=null&&<div><StripeInvoiceAmounts invoice={invoice}/></div>}
   <Typography.Paragraph type="secondary">商业账单与平台法定发票分开。查询不会开票或发起付款。</Typography.Paragraph>
  </Card>
 }
