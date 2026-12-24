@@ -111,6 +111,50 @@ def test_recovery_browser_upload_binds_to_local_origin_and_new_directory(configu
     assert client.post('/restore', headers=headers, content=payload).status_code == 409
 
 
+def test_browser_matches_historical_recipient_and_archive_before_writing(configured, monkeypatch):
+    import base64
+    from fastapi.testclient import TestClient
+    from app import platform_backup_restore_ui as browser
+
+    _, _, _, _, keys, path = configured
+    source = Path(run(configured).local_path)
+    payload = source.read_bytes()
+    target = path / 'browser-key-recovery'
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED', '1')
+    code = 'synthetic-browser-key-code'
+    app = browser.create_app(target, None, code, expected_sha256=archive.file_digest(source))
+    client = TestClient(app, base_url=browser.ORIGIN)
+    headers = {'origin': browser.ORIGIN, 'content-type': 'application/octet-stream', 'x-cw-restore-code': code}
+    assert 'id="private-key"' in client.get('/').text
+    assert client.post('/restore', headers=headers, content=payload).status_code == 400
+
+    def submit(private, encrypted):
+        return client.post('/restore', headers={**headers, 'x-cw-restore-key-bytes': str(len(private))},
+                           content=private + encrypted)
+
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    assert '公钥指纹不匹配' in submit(other, payload).json()['detail']
+    assert 'SHA-256 不一致' in submit(keys[1], payload[:-1]).json()['detail']
+    assert not target.exists()
+    private_der = serialization.load_pem_private_key(keys[1], password=None).private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    private_txt = base64.b64encode(private_der).decode().encode('utf-16')
+    response = submit(private_txt, payload)
+    assert response.status_code == 200
+    assert response.json()['external_delivery_paused']
+    assert submit(keys[1], payload).status_code == 409
+
+    staged_target = path / 'staged-browser-recovery'
+    staged = TestClient(browser.create_app(staged_target, None, code, staged_archive=source,
+                                         expected_sha256=archive.file_digest(source)), base_url=browser.ORIGIN)
+    assert '归档已暂存' in staged.get('/').text
+    framed = {**headers, 'x-cw-restore-key-bytes': str(len(keys[1]))}
+    assert staged.post('/restore', headers=framed, content=keys[1] + payload).status_code == 413
+    assert staged.post('/restore', headers=framed, content=keys[1]).status_code == 200
+    assert (staged_target / 'restore-result.json').is_file()
+
+
 def test_retention_only_runs_after_success_and_keeps_newest(configured):
     db,t,u,e,keys,path=configured
     record=db.get(PlatformBackupSettings,1);record.config={**record.config,'retention':1};db.commit()

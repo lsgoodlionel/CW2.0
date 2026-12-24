@@ -1622,25 +1622,24 @@ Stripe 公开密钥兼容超过 80 字符的标准值。旧 PostgreSQL 升级只
 
 ### 平台加密备份下载后的恢复
 
-在「平台管理 → 平台备份 → 恢复加密备份」可选取下载的文件，在当前浏览器检查文件头。若部署负责人已配置独立 HTTPS 恢复域名，点击「打开独立恢复上传页」。只有在同一台电脑运行恢复工具时，才展开本机入口并连接 127.0.0.1。请使用后端记录的备份摘要核对文件来源和完整下载。
+在来源站「平台管理 → 平台备份」下载已核验的任务归档。点击「打开独立恢复上传页」，在目标站的专用 HTTPS 页面一次选择加密备份和对应的恢复私钥。恢复工具从私钥推导公钥指纹，与归档中的历史指纹比较；更换来源站当前公钥不会影响旧归档。若部署负责人配置了来源任务的完整摘要，接收端先比对 SHA-256 再核验私钥、数据及附件。
 
 在受控电脑上，使用备份对应版本的 CW2.0 后端环境，从 `backend` 目录运行：
 
 ```bash
 CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui \
-  --destination "/未创建的本机恢复目录" \
-  --private-key "/离线恢复私钥.pem"
+  --destination "/未创建的本机恢复目录"
 ```
 
-按终端提示设置本机访问口令，打开 [本机恢复上传页](http://127.0.0.1:18742/)，输入同一口令并选择加密备份。工具只监听回环地址，只在新目录生成 SQLite 数据库、附件和受限恢复设置。选定文件在本机解密并校验，旧会话失效，外发暂停。退出时关闭本机工具；私钥不经 HTTP 上传。恢复到新 PostgreSQL 部署仍使用 `app.platform_backup_restore` 离线命令和受控切换流程。测试所恢复的数据库、附件及恢复设置包含敏感数据，按正式备份同等保管。
+按终端提示设置本机访问口令，打开 [本机恢复上传页](http://127.0.0.1:18742/)，输入同一口令并选择加密备份和私钥。工具只监听回环地址，默认在新目录生成 SQLite 数据库、附件和受限恢复设置。旧会话失效，外发暂停。私钥仅供单次恢复，工具不会保存到磁盘。已挂载私钥的自动化可以继续使用 `--private-key`。测试所恢复的数据库、附件及恢复设置包含敏感数据，按正式备份同等保管。
 
 #### 远程用户通过受控域名上传
 
-在**独立恢复主机**准备与备份同版本的源码、依赖、离线私钥（权限 600）及一个未创建的目标目录。该主机无需连接生产数据库，也不挂载生产上传或留存卷。通过 VPN、身份代理或独立反代认证限制访问，使用专用 HTTPS 域名，避免与平台站点共用主机名。在受控交互终端的 backend 目录运行：
+在**独立恢复主机**准备与备份同版本的源码、依赖及一个未创建的目标目录。要写入目标 PostgreSQL 时，由部署负责人通过权限受限的环境配置 `CW_RESTORE_ISOLATED_POSTGRES_URL`，使用独立宿主和专用账号，只授权访问以 `cw_restore_` 开头的新空数据库。网页不能填写或更换数据库。该主机无需连接生产数据库，也不挂载生产上传或留存卷。通过 VPN、身份代理或独立反代认证限制访问，使用专用 HTTPS 域名，避免与平台站点共用主机名。在受控交互终端的 backend 目录运行：
 
 ```bash
 CW_PLATFORM_RESTORE_ISOLATED=1 python -m app.platform_backup_restore_ui \
-  --destination "/隔离磁盘/新的恢复目录" --private-key "/受控路径/恢复私钥.pem" \
+  --destination "/隔离磁盘/新的恢复目录" \
   --public-origin https://restore.example.com
 ```
 
@@ -1651,7 +1650,7 @@ server_name restore.example.com;
 auth_basic "CW recovery";
 auth_basic_user_file /etc/nginx/cw-recovery.htpasswd;
 access_log off;
-client_max_body_size 3g;
+client_max_body_size 3073m;
 
 location ~ ^/(?:restore(?:\.js)?)?$ {
     proxy_pass http://127.0.0.1:18742;
@@ -1665,7 +1664,7 @@ location ~ ^/(?:restore(?:\.js)?)?$ {
 location / { return 404; }
 ```
 
-保留浏览器的原始 `Origin`，不要在代理中伪造该头。若上层代理限制单次上传大小或处理时长，归档超过上限时使用离线恢复命令。验证代理、TLS 和空目录恢复后，可通过平台部署的受控 Compose 覆盖给 **backend** 注入 `CW_RESTORE_PORTAL_ORIGIN=https://restore.example.com`，平台备份页只展示这条 HTTPS 链接。该配置不创建 DNS、TLS 或代理规则，无需把工具加入正式 Compose。
+保留浏览器的原始 `Origin`。私钥经受控 HTTPS 进入恢复进程内存；从入口到工具的各层代理均须关闭请求体落盘、请求录制及含正文的诊断。可选环境变量 `CW_RESTORE_EXPECTED_SHA256` 固定来源备份的完整摘要。已安全暂存归档时，可加 `--staged-archive`，页面只要求选择私钥，不重复传输归档。恢复结束后查看受限的 `restore-result.json`，核对表、行、附件和归档摘要，再关闭工具。若上层代理限制单次上传大小或处理时长，归档超过上限时使用离线恢复命令。验证代理、TLS 和空目录恢复后，可通过平台部署的受控 Compose 覆盖给 **backend** 注入 `CW_RESTORE_PORTAL_ORIGIN=https://restore.example.com`，平台备份页只展示这条 HTTPS 链接。该配置不创建 DNS、TLS 或代理规则，无需把工具加入正式 Compose。
 
 
 如果备份对应的旧版尚无上传工具，从该旧版的 `backend` 目录运行新版的独立入口：
@@ -1676,7 +1675,7 @@ CW_PLATFORM_RESTORE_ISOLATED=1 PYTHONPATH=. \
   --destination "/未创建的本机恢复目录" --private-key "/离线恢复私钥.pem"
 ```
 
-此时页面程序仍调用备份对应旧版的模型与恢复逻辑。
+此时页面程序仍调用备份对应旧版的模型与恢复逻辑，旧版不具备的落盘数据比对须独立完成。
 
 ### 可配置的数据留存规则
 

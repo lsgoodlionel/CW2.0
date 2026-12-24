@@ -66,8 +66,11 @@ def restore(engine, source, private_pem, upload_root):
             with engine.begin() as conn,ZipFile(plain) as z:
                 if any(conn.scalar(select(func.count()).select_from(table)) for table in tables.values()):raise ValueError('目标数据库必须为空，禁止覆盖现有平台或租户')
                 deferred=[]
+                expected_rows={}
                 for table in sequence:
                     if legacy and table.name not in archived:continue
+                    primary_keys=tuple(table.primary_key.columns.keys())
+                    expected_rows[table.name]={}
                     for raw in archived[table.name]['rows']:
                         values={column.name:value_for(column,raw[column.name]) for column in table.columns if column.name in archived[table.name]['columns']}
                         for key in ('stored_path',):
@@ -90,6 +93,7 @@ def restore(engine, source, private_pem, upload_root):
                         if table.name=='provider_messages' and values.get('state') in ('pending','processing','queued'):values['state']='cancelled'
                         later={c.name:values[c.name] for c in table.columns if c.nullable and c.foreign_keys and values[c.name] is not None}
                         identity={c.name:values[c.name] for c in table.primary_key.columns}
+                        expected_rows[table.name][tuple(identity[k] for k in primary_keys)]=values
                         conn.execute(insert(table).values(**{**values,**{key:None for key in later}}))
                         if later:deferred.append((table,identity,later))
                 for table,identity,values in deferred:
@@ -99,6 +103,19 @@ def restore(engine, source, private_pem, upload_root):
                 for name in manifest['files']:
                     path=root/PurePosixPath(name);path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                     path.write_bytes(z.read('files/'+name));path.chmod(0o600);created.append(path)
+                    if archive.file_digest(path)!=manifest['files'][name]['sha256']:
+                        raise ValueError('恢复后的附件摘要不一致')
+                for name,expected in expected_rows.items():
+                    table=tables[name]
+                    primary_keys=tuple(table.primary_key.columns.keys())
+                    seen=0
+                    for restored in conn.execute(select(table)).mappings():
+                        value=expected.get(tuple(restored[k] for k in primary_keys))
+                        if value is None or any(restored[k]!=v for k,v in value.items()):
+                            raise ValueError('恢复后的数据表内容不一致')
+                        seen+=1
+                    if seen!=len(expected):
+                        raise ValueError('恢复后的数据表行数不一致')
                 if engine.dialect.name=='postgresql':
                     for table in tables.values():
                         for col in table.primary_key.columns:

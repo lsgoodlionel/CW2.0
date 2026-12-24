@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from sqlalchemy import MetaData, select
 from .config import settings
+from .recovery_recipient import restore_recipient
 from .version import APP_VERSION, build_commit
 
 MAGIC=b'CWPB1\x00'
@@ -157,7 +158,7 @@ def _decrypt_digest(path, secret, output=None):
 
 def decrypt(path, private_pem, target):
     with open(path,'rb') as inp:_,head=envelope(inp)
-    key=serialization.load_pem_private_key(private_pem,password=None)
+    key=restore_recipient(private_pem,head)
     secret=key.decrypt(base64.b64decode(head['key']),padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
     try:
         with open(target,'wb') as out:
