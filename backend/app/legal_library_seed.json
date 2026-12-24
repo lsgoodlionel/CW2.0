@@ -13090,159 +13090,159 @@
     },
     {
       "path": "backend/app/payment_router.py",
-      "sha256": "591eb441f0449eb0a36ae74fd6a6de6738405400b1b2952815466af99466692b",
+      "sha256": "ec96d9377044878794f050ad2ea37c4ee154532dec600de975c71c721eacb32c",
       "symbols": [
         {
           "name": "bounded_body",
-          "line": 26
+          "line": 27
         },
         {
           "name": "tenant_admin",
-          "line": 34
+          "line": 35
         },
         {
           "name": "order_for",
-          "line": 46
+          "line": 47
         },
         {
           "name": "settings_list",
-          "line": 52
+          "line": 53
         },
         {
           "name": "settings_save",
-          "line": 56
+          "line": 57
         },
         {
           "name": "material_upload",
-          "line": 75
+          "line": 76
         },
         {
           "name": "connection_test",
-          "line": 88
+          "line": 89
         },
         {
           "name": "stripe_product_readiness",
-          "line": 107
+          "line": 108
         },
         {
           "name": "StripePriceMappingIn",
-          "line": 116
+          "line": 117
         },
         {
           "name": "StripeManagedPriceIn",
-          "line": 123
+          "line": 124
         },
         {
           "name": "StripeHeadOfficeIn",
-          "line": 130
+          "line": 131
         },
         {
           "name": "stripe_sync_price",
-          "line": 142
+          "line": 143
         },
         {
           "name": "stripe_tax_head_office_source",
-          "line": 151
+          "line": 152
         },
         {
           "name": "stripe_tax_head_office_update",
-          "line": 157
+          "line": 158
         },
         {
           "name": "StripeCheckoutDocumentsIn",
-          "line": 173
+          "line": 174
         },
         {
           "name": "stripe_checkout_documents_read",
-          "line": 181
+          "line": 182
         },
         {
           "name": "stripe_checkout_documents_save",
-          "line": 187
+          "line": 188
         },
         {
           "name": "StripeTaxCheckIn",
-          "line": 195
+          "line": 196
         },
         {
           "name": "stripe_price_mappings",
-          "line": 205
+          "line": 225
         },
         {
           "name": "stripe_price_mapping_save",
-          "line": 211
+          "line": 231
         },
         {
           "name": "stripe_tax_check",
-          "line": 220
+          "line": 240
         },
         {
           "name": "platform_orders",
-          "line": 230
+          "line": 250
         },
         {
           "name": "platform_refresh",
-          "line": 234
+          "line": 254
         },
         {
           "name": "platform_order_detail",
-          "line": 241
+          "line": 261
         },
         {
           "name": "ManualResolution",
-          "line": 252
+          "line": 272
         },
         {
           "name": "manual_resolution",
-          "line": 258
+          "line": 278
         },
         {
           "name": "billing",
-          "line": 275
+          "line": 295
         },
         {
           "name": "QuoteIn",
-          "line": 288
+          "line": 308
         },
         {
           "name": "OrderIn",
-          "line": 291
+          "line": 311
         },
         {
           "name": "price_quote",
-          "line": 300
+          "line": 320
         },
         {
           "name": "order_create",
-          "line": 304
+          "line": 324
         },
         {
           "name": "order_read",
-          "line": 312
+          "line": 332
         },
         {
           "name": "stripe_order_invoice",
-          "line": 323
+          "line": 343
         },
         {
           "name": "ArchiveIn",
-          "line": 333
+          "line": 353
         },
         {
           "name": "archive_order",
-          "line": 338
+          "line": 358
         },
         {
           "name": "order_checkout",
-          "line": 345
+          "line": 365
         },
         {
           "name": "order_refresh",
-          "line": 350
+          "line": 370
         },
         {
           "name": "notify",
-          "line": 355
+          "line": 375
         }
       ],
       "usage_indices": [

@@ -328,7 +328,8 @@ def test_stripe_product_setup_never_enables_billing(ledger, monkeypatch):
     price = dict(object='price', id='price_synthetic', livemode=False, active=True, type='recurring',
                  currency='cny', unit_amount=10000, billing_scheme='per_unit',
                  recurring=dict(interval='month', interval_count=1, usage_type='licensed'))
-    registration = dict(object='tax.registration', id='taxreg_Synthetic', livemode=False, country='US', status='active')
+    registration = dict(object='tax.registration', id='taxreg_Synthetic', livemode=False, country='US', status='active',
+                        country_options={'us': {'state': 'CO', 'type': 'state_sales_tax'}})
     settings = dict(object='tax.settings', livemode=False, status='active',
                     head_office={'address':{'country':'US','line1':'hidden-street'}},
                     defaults=dict(tax_code='txcd_10000000',tax_behavior='inclusive'))
@@ -361,17 +362,87 @@ def test_stripe_product_setup_never_enables_billing(ledger, monkeypatch):
 
     tax_url = '/api/platform/payments/stripe/tax-check'
     tax = dict(seller_country='US',registration_country='US',registration_id='taxreg_Synthetic',
-               tax_code='txcd_10000000',tax_behavior='inclusive')
+               tax_code='txcd_10000000',tax_behavior='inclusive',
+               registration_state='CO',registration_type='state_sales_tax')
     r = client.post(tax_url,json=tax,headers=headers)
     assert r.status_code == 200 and r.json()['ok'] and 'hidden-street' not in r.text
     registration['country'] = 'CA'
     assert not client.post(tax_url,json=tax,headers=headers).json()['ok']
+    ca_profile = {key: value for key, value in tax.items() if key not in ('registration_state', 'registration_type')}
+    assert client.post(tax_url,json={**ca_profile, 'registration_country':'CA'},headers=headers).json()['ok']
     settings['livemode'] = True
     assert client.post(tax_url,json=tax,headers=headers).status_code == 409
 
     assert all(method=='GET' for method,_ in calls)
     assert not cfg.get_current(db,'stripe').enabled
     assert db.query(PaymentOrder).count() == db.query(SubscriptionGrant).count() == 0
+
+
+def test_stripe_tax_registration_checks_us_state_and_city(ledger, monkeypatch):
+    from app import auth_svc
+    from tests.test_payments import http_app
+
+    db, _, actor, _ = ledger
+    cfg.save(db, 'stripe', dict(app_id='pk_test_synthetic', merchant_id='acct_synthetic',
+             environment='sandbox', public_origin='https://billing.example.test', enabled=False),
+             dict(stripe_secret_key='rk_test_synthetic', stripe_webhook_secret='whsec_synthetic'))
+    settings = dict(object='tax.settings', livemode=False, status='active',
+                    head_office={'address': {'country': 'US'}},
+                    defaults={'tax_code': 'txcd_10000000', 'tax_behavior': 'exclusive'})
+    registrations = {
+        'taxreg_State': {'state': 'CO', 'type': 'state_sales_tax'},
+        'taxreg_Denver': {'state': 'CO', 'type': 'home_rule_tax', 'home_rule_tax': {'jurisdiction': '20000'}},
+        'taxreg_MissingCity': {'state': 'CO', 'type': 'home_rule_tax'},
+    }
+    calls = []
+
+    def transport(_, method, path):
+        calls.append((method, path))
+        if path == '/account':
+            return {'id': 'acct_synthetic', 'charges_enabled': False}
+        if path == '/tax/settings':
+            return settings
+        registration_id = path.rsplit('/', 1)[-1]
+        return dict(object='tax.registration', id=registration_id, livemode=False, country='US', status='active',
+                    country_options={'us': registrations[registration_id]})
+
+    monkeypatch.setattr(stripe, 'call', transport)
+    client = http_app(ledger, monkeypatch)
+    headers = {'Authorization': 'Bearer ' + auth_svc.make_token(actor.id)}
+    url = '/api/platform/payments/stripe/tax-check'
+    common = dict(seller_country='US', registration_country='US',
+                  tax_code='txcd_10000000', tax_behavior='exclusive', registration_state='CO')
+    state = dict(common, registration_id='taxreg_State', registration_type='state_sales_tax')
+    city = dict(common, registration_id='taxreg_Denver', registration_type='home_rule_tax', city_jurisdiction='20000')
+
+    for payload in (state, city):
+        assert client.post(url, json=payload, headers=headers).json()['ok']
+
+    for payload, label, detail in (
+        (dict(city, registration_id='taxreg_State'), '登记类型', 'Stripe 返回 州级销售税'),
+        (dict(state, registration_id='taxreg_Denver'), '登记类型', 'Stripe 返回 市级自治销售税'),
+        (dict(city, registration_state='WA'), '登记州代码', 'Stripe 返回 CO'),
+        (dict(city, city_jurisdiction='20001'), '城市辖区', 'Stripe 返回 20000'),
+        (dict(city, registration_id='taxreg_MissingCity'), '城市辖区', '未返回有效城市辖区'),
+    ):
+        result = client.post(url, json=payload, headers=headers).json()
+        assert not result['ok']
+        mismatch = next(check for check in result['checks'] if check['label'] == label)
+        assert not mismatch['ok'] and detail in mismatch['detail']
+
+    before = list(calls)
+    for payload, detail in (
+        (dict(state, registration_state=None), '须填写州代码和登记类型'),
+        (dict(city, city_jurisdiction=None), '须填写城市辖区代码'),
+        (dict(city, city_jurisdiction='2000'), '五位城市代码'),
+        (dict(state, city_jurisdiction='20000'), '无需填写城市辖区'),
+        (dict(state, registration_country='CA'), '仅用于美国登记'),
+    ):
+        result = client.post(url, json=payload, headers=headers)
+        assert result.status_code == 422 and detail in result.text
+    assert calls == before
+    assert all(method == 'GET' for method, _ in calls)
+    assert not cfg.get_current(db, 'stripe').enabled
 
 
 def test_stripe_commercial_invoice_is_read_from_the_tenant_original_order(ledger, monkeypatch):
