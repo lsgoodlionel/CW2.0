@@ -1612,6 +1612,12 @@ Stripe 公开密钥兼容超过 80 字符的标准值。旧 PostgreSQL 升级只
 
 官方资料：[创建 Stripe Price](https://docs.stripe.com/api/prices/create)、[一次性付款的商业账单](https://docs.stripe.com/receipts#paid-invoice-receipts)、[更新 Stripe Tax 设置](https://docs.stripe.com/api/tax/settings/update)。
 
+#### 套餐分级、支付币种与已验证的沙盒税务记录
+
+- 套餐以人民币定价。支付宝和微信原单继续以人民币提交和验签。新 Stripe 托管收银台请求 Adaptive Pricing，由 Stripe 在支持的场景显示当地币种与应付金额。CW 仍按人民币原单核对同一账户、Checkout、PaymentIntent 和扣款。支付成功后，若 Stripe 返回付款币种与金额，订单详情另行显示。Apple Pay 可由合资格的 Stripe 收银台展示，独立的 App Store 内购入口仍为预留。
+- 平台可编辑标准、专业、企业的启用人数、账号总数（包括停用）、手工新增凭证阈值和扩展功能；建议档位由运营方主动带入。凭证阈值以凭证月份内的既有凭证数计，扩展功能限制录入与处理，保留历史查看。目录改动按新开通、付款确认和续订的快照生效，当前订阅不追溯。租户购买时可直接比较可售套餐。应用备份格式 52 保留两类快照。
+- Stripe Tax 可在沙盒重新读取已保存总部地址，也可在指定登记验证成功后保存最近的匹配结果、时间、登记类型、城市辖区和总部地址回读。历史记录可能晚于配置变动；更换 Stripe 连接时标注记录所属连接已更换。失败不会覆盖通过记录，保存不启用计税或收款。
+
 
 
 ### 平台加密备份下载后的恢复
