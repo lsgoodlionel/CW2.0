@@ -155,6 +155,31 @@ def test_browser_matches_historical_recipient_and_archive_before_writing(configu
     assert (staged_target / 'restore-result.json').is_file()
 
 
+def test_restore_readback_error_has_diagnostic_without_record_contents(configured, monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+    from app import platform_backup_restore_ui as browser
+
+    _, _, _, _, keys, path = configured
+    source = Path(run(configured).local_path)
+    target = path / 'failed-browser-recovery'
+    monkeypatch.setenv('CW_PLATFORM_RESTORE_ISOLATED', '1')
+    code = 'synthetic-browser-key-code'
+    app = browser.create_app(target, None, code, staged_archive=source,
+                             expected_sha256=archive.file_digest(source))
+    client = TestClient(app, base_url=browser.ORIGIN)
+
+    def fail(*_args):
+        raise recovery.RestoreReadbackMismatch('users', 'auth_version')
+
+    monkeypatch.setattr(browser, 'restore', fail)
+    headers = {'origin': browser.ORIGIN, 'content-type': 'application/octet-stream', 'x-cw-restore-code': code,
+               'x-cw-restore-key-bytes': str(len(keys[1]))}
+    response = client.post('/restore', headers=headers, content=keys[1])
+    assert response.status_code == 422 and '诊断编号' in response.json()['detail']
+    assert 'auth_version' not in response.text and 'auth_version' in caplog.text
+    assert 'PRIVATE KEY' not in caplog.text and not target.exists()
+
+
 def test_retention_only_runs_after_success_and_keeps_newest(configured):
     db,t,u,e,keys,path=configured
     record=db.get(PlatformBackupSettings,1);record.config={**record.config,'retention':1};db.commit()

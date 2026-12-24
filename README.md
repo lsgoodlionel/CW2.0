@@ -1664,7 +1664,7 @@ location ~ ^/(?:restore(?:\.js)?)?$ {
 location / { return 404; }
 ```
 
-保留浏览器的原始 `Origin`。私钥经受控 HTTPS 进入恢复进程内存；从入口到工具的各层代理均须关闭请求体落盘、请求录制及含正文的诊断。可选环境变量 `CW_RESTORE_EXPECTED_SHA256` 固定来源备份的完整摘要。已安全暂存归档时，可加 `--staged-archive`，页面只要求选择私钥，不重复传输归档。恢复结束后查看受限的 `restore-result.json`，核对表、行、附件和归档摘要，再关闭工具。若上层代理限制单次上传大小或处理时长，归档超过上限时使用离线恢复命令。验证代理、TLS 和空目录恢复后，可通过平台部署的受控 Compose 覆盖给 **backend** 注入 `CW_RESTORE_PORTAL_ORIGIN=https://restore.example.com`，平台备份页只展示这条 HTTPS 链接。该配置不创建 DNS、TLS 或代理规则，无需把工具加入正式 Compose。
+保留浏览器的原始 `Origin`。私钥经受控 HTTPS 进入恢复进程内存；从入口到工具的各层代理均须关闭请求体落盘、请求录制及含正文的诊断。可选环境变量 `CW_RESTORE_EXPECTED_SHA256` 固定来源备份的完整摘要。已安全暂存归档时，可加 `--staged-archive`，页面只要求选择私钥，不重复传输归档。恢复结束后查看受限的 `restore-result.json`，核对表、行、附件和归档摘要，再关闭工具。 PostgreSQL 的建表和数据写入在同一事务执行。恢复失败时保留页面诊断编号，受控日志仅记录异常类型及适用的表、字段、SQL 状态或系统错误编号。若上层代理限制单次上传大小或处理时长，归档超过上限时使用离线恢复命令。验证代理、TLS 和空目录恢复后，可通过平台部署的受控 Compose 覆盖给 **backend** 注入 `CW_RESTORE_PORTAL_ORIGIN=https://restore.example.com`，平台备份页只展示这条 HTTPS 链接。该配置不创建 DNS、TLS 或代理规则，无需把工具加入正式 Compose。
 
 
 如果备份对应的旧版尚无上传工具，从该旧版的 `backend` 目录运行新版的独立入口：

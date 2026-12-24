@@ -3,6 +3,7 @@ import argparse
 import getpass
 import hmac
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -18,9 +19,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import URL, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
 
-from app.platform_backup_restore import restore
+from app.platform_backup_restore import RestoreReadbackMismatch, restore
 from app.platform_backup_archive import envelope, file_digest
 from app.version import APP_VERSION
 
@@ -36,6 +38,22 @@ PORT = 18742
 ORIGIN = f"http://127.0.0.1:{PORT}"
 LIMIT = 3 * 1024**3
 KEY_LIMIT = 64 * 1024
+logger = logging.getLogger('uvicorn.error')
+
+
+def restore_failure(exc):
+    ref = secrets.token_hex(5)
+    context = {'type': type(exc).__name__}
+    if isinstance(exc, RestoreReadbackMismatch):
+        context.update(table=exc.table, column=exc.column)
+    if isinstance(exc, DBAPIError):
+        state = getattr(exc.orig, 'sqlstate', None)
+        if isinstance(state, str) and state.isascii() and state.isalnum() and len(state) == 5:
+            context['sqlstate'] = state
+    if isinstance(exc, OSError):
+        context['errno'] = exc.errno
+    logger.warning('恢复诊断 %s %s', ref, context)
+    return ref
 PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>CW2.0 本机隔离恢复</title>
 <h1>CW2.0 本机隔离恢复</h1>
@@ -239,11 +257,15 @@ def create_app(destination, private_key, access_code, *, public_origin=None, pos
                 except ValueError as exc:
                     safe = {'恢复私钥与此备份的公钥指纹不匹配', '目标数据库已有表，禁止覆盖',
                             '目标数据库须使用 public 空架构',
-                            '上传文件与来源任务登记的 SHA-256 不一致'}
-                    detail = str(exc) if str(exc) in safe else '恢复未完成。请核对备份对应版本、恢复私钥、文件完整性和可用空间'
+                            '上传文件与来源任务登记的 SHA-256 不一致',
+                            '请使用备份对应的同版本程序恢复，再执行升级迁移',
+                            '恢复后的数据表内容不一致','恢复后的数据表行数不一致','恢复后的附件摘要不一致'}
+                    detail = str(exc) if str(exc) in safe else f'恢复未完成。请联系部署负责人，诊断编号 {restore_failure(exc)}'
+                    if isinstance(exc, RestoreReadbackMismatch):
+                        detail += f'。诊断编号 {restore_failure(exc)}'
                     raise HTTPException(422, detail) from None
-                except Exception:
-                    raise HTTPException(422, "恢复未完成。请核对备份对应版本、恢复私钥、文件完整性和可用空间") from None
+                except Exception as exc:
+                    raise HTTPException(422, f'恢复未完成。请联系部署负责人，诊断编号 {restore_failure(exc)}') from None
                 finally:
                     browser_key.clear()
         finally:

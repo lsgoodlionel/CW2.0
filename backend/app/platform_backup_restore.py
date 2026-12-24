@@ -34,6 +34,13 @@ def order_tables(tables):
     return out
 
 
+class RestoreReadbackMismatch(ValueError):
+    def __init__(self, table, column):
+        super().__init__('恢复后的数据表内容不一致')
+        self.table = table
+        self.column = column
+
+
 def restore(engine, source, private_pem, upload_root):
     if os.getenv('CW_PLATFORM_RESTORE_ISOLATED')!='1':raise ValueError('恢复仅允许显式标记的新空隔离环境')
     # 只注册模型和路由，不进入lifespan，不启动外发或其他worker。
@@ -61,9 +68,9 @@ def restore(engine, source, private_pem, upload_root):
                 expected.remove('counterparty_change')
             if expected!=stored:raise ValueError('备份与当前程序数据列不同，未开始恢复')
         sequence=order_tables(tables)
-        Base.metadata.create_all(engine)
         try:
             with engine.begin() as conn,ZipFile(plain) as z:
+                Base.metadata.create_all(conn)
                 if any(conn.scalar(select(func.count()).select_from(table)) for table in tables.values()):raise ValueError('目标数据库必须为空，禁止覆盖现有平台或租户')
                 deferred=[]
                 expected_rows={}
@@ -111,8 +118,11 @@ def restore(engine, source, private_pem, upload_root):
                     seen=0
                     for restored in conn.execute(select(table)).mappings():
                         value=expected.get(tuple(restored[k] for k in primary_keys))
-                        if value is None or any(restored[k]!=v for k,v in value.items()):
-                            raise ValueError('恢复后的数据表内容不一致')
+                        if value is None:
+                            raise RestoreReadbackMismatch(name, 'primary_key')
+                        for k,v in value.items():
+                            if restored[k]!=v:
+                                raise RestoreReadbackMismatch(name, k)
                         seen+=1
                     if seen!=len(expected):
                         raise ValueError('恢复后的数据表行数不一致')
