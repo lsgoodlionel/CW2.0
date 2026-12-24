@@ -1,12 +1,13 @@
 """平台配置、租户收银台、仅验签后可处理的公开回调。"""
 import json
+import re
 import uuid
 import logging,time
 from typing import Literal
 from urllib.parse import parse_qsl
 from fastapi import APIRouter,Depends,HTTPException,Request,UploadFile,File,Form
 from fastapi.responses import PlainTextResponse,JSONResponse
-from pydantic import BaseModel,Field,ConfigDict
+from pydantic import BaseModel,Field,ConfigDict,model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -199,6 +200,25 @@ class StripeTaxCheckIn(BaseModel):
     registration_id: str = Field(pattern=r'^taxreg_[A-Za-z0-9]{1,190}$')
     tax_code: str = Field(pattern=r'^txcd_[0-9]{8}$')
     tax_behavior: Literal['inclusive', 'exclusive']
+    registration_state: str | None = Field(default=None, pattern=r'^[A-Z]{2}$')
+    registration_type: Literal['state_sales_tax', 'home_rule_tax'] | None = None
+    city_jurisdiction: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_-]{1,40}$')
+
+    @model_validator(mode='after')
+    def validate_scope(self):
+        if self.registration_country != 'US':
+            if any((self.registration_state, self.registration_type, self.city_jurisdiction)):
+                raise ValueError('州代码、登记类型和城市辖区仅用于美国登记')
+        elif not self.registration_state or not self.registration_type:
+            raise ValueError('美国登记须填写州代码和登记类型')
+        elif self.registration_type == 'home_rule_tax':
+            if not self.city_jurisdiction:
+                raise ValueError('市级自治销售税登记须填写城市辖区代码')
+            if self.registration_state == 'CO' and not re.fullmatch(r'[0-9]{5}', self.city_jurisdiction):
+                raise ValueError('Colorado 城市辖区须填写五位城市代码')
+        elif self.city_jurisdiction:
+            raise ValueError('州级销售税登记无需填写城市辖区')
+        return self
 
 
 @router.get('/api/platform/payments/stripe/price-mappings')

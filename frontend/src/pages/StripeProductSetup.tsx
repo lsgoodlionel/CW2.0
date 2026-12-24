@@ -7,7 +7,7 @@ type PricePlan = {
  price_id:string|null;managed:boolean;mapping_current:boolean
 }
 type PriceMappings = {revision:number;plans:PricePlan[]}
-type TaxResult = {ok:boolean;checks:{label:string;ok:boolean}[]}
+type TaxResult = {ok:boolean;checks:{label:string;ok:boolean;detail?:string}[]}
 const cycleNames:Record<string,string> = {month:'月付',year:'年付',manual:'非周期'}
 const prefix = '/platform/payments/stripe'
 
@@ -18,6 +18,9 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
  const [busy,setBusy]=useState(false)
  const [priceForm]=Form.useForm<{plan_code:string;price_id:string}>()
  const [taxForm]=Form.useForm()
+ const registrationCountry=Form.useWatch('registration_country',taxForm)
+ const registrationState=Form.useWatch('registration_state',taxForm)
+ const registrationType=Form.useWatch('registration_type',taxForm)
  const [headOffice]=Form.useForm()
  const [operatorAddress,setOperatorAddress]=useState('')
  const [useOperator,setUseOperator]=useState(false)
@@ -100,14 +103,26 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
    </Form>
   </Card>
   <Card size="small" title="Tax 指定登记配置校验">
-   <Form form={taxForm} layout="vertical" disabled={!sandbox||busy} onFinish={async values=>{
+   <Form form={taxForm} layout="vertical" disabled={!sandbox||busy} onValuesChange={()=>setTax(undefined)} onFinish={async values=>{
     setBusy(true);setTax(undefined)
-    try{const {data}=await http.post<TaxResult>(prefix+'/tax-check',values);setTax(data)}finally{setBusy(false)}
+    try{const {data}=await http.post<TaxResult>(prefix+'/tax-check',values);setTax(data)}catch{ /* 统一请求层提示 */ }finally{setBusy(false)}
    }}>
     <Space wrap>
      <Form.Item name="seller_country" label="总部国家代码" rules={[{required:true,pattern:/^[A-Z]{2}$/}]}><Input placeholder="两位大写国家代码"/></Form.Item>
      <Form.Item name="registration_country" label="登记国家代码" rules={[{required:true,pattern:/^[A-Z]{2}$/}]}><Input placeholder="两位大写国家代码"/></Form.Item>
      <Form.Item name="registration_id" label="Stripe 税务登记 ID" rules={[{required:true,pattern:/^taxreg_[A-Za-z0-9]+$/}]}><Input placeholder="taxreg_..."/></Form.Item>
+     {registrationCountry==='US'&&<>
+      <Form.Item name="registration_state" label="登记州代码" preserve={false} normalize={value=>value.trim().toUpperCase()}
+        rules={[{required:true,pattern:/^[A-Z]{2}$/,message:'请输入两位州代码，例如 CO'}]}><Input placeholder="例如 CO" maxLength={2}/></Form.Item>
+      <Form.Item name="registration_type" label="登记类型" preserve={false} rules={[{required:true,message:'请选择预期登记类型'}]}>
+       <Select style={{minWidth:160}} options={[{value:'state_sales_tax',label:'州级销售税'},{value:'home_rule_tax',label:'市级自治销售税'}]}/>
+      </Form.Item>
+      {registrationType==='home_rule_tax'&&<Form.Item name="city_jurisdiction" label="城市辖区代码" preserve={false}
+        normalize={value=>value.trim()} rules={[{required:true,pattern:registrationState==='CO'?/^[0-9]{5}$/:/^[A-Za-z0-9_-]{1,40}$/,
+         message:registrationState==='CO'?'请输入五位城市辖区代码，例如 Denver 的 20000':'请输入 Stripe 城市辖区代码'}]}>
+       <Input placeholder="例如 Denver：20000" maxLength={40}/>
+      </Form.Item>}
+     </>}
      <Form.Item name="tax_code" label="默认商品税码" rules={[{required:true,pattern:/^txcd_[0-9]{8}$/}]}><Input placeholder="txcd_..."/></Form.Item>
      <Form.Item name="tax_behavior" label="默认价格税务行为" rules={[{required:true}]}>
       <Select style={{minWidth:120}} options={[{value:'inclusive',label:'价格含税'},{value:'exclusive',label:'价格外加税'}]}/>
@@ -116,7 +131,9 @@ export default function StripeProductSetup({sandbox,configId}:{sandbox:boolean;c
     <Button htmlType="submit">只读核对 Tax 配置</Button>
    </Form>
    {tax&&<Descriptions size="small" column={1} title={tax.ok?'指定配置匹配':'指定配置仍有差异'}>
-    {tax.checks.map(item=><Descriptions.Item key={item.label} label={item.label}><Tag color={item.ok?'green':'orange'}>{item.ok?'通过':'不匹配'}</Tag></Descriptions.Item>)}
+    {tax.checks.map(item=><Descriptions.Item key={item.label} label={item.label}>
+     <Tag color={item.ok?'green':'orange'}>{item.ok?'通过':'不匹配'}</Tag>{item.detail}
+    </Descriptions.Item>)}
    </Descriptions>}
    <p>结果核对 Stripe 沙盒配置，不能用来认定实际税务义务或启用自动计税。</p>
   </Card>

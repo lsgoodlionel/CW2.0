@@ -14,6 +14,10 @@ from .payment_providers import PaymentError
 PRICE_MAP_KEY = 'stripe_billing_prices'
 CHECKOUT_DOC_KEY = 'stripe_checkout_documents'
 CYCLES = {'month', 'year'}
+US_REGISTRATION_TYPE_LABELS = {
+    'state_sales_tax': '州级销售税',
+    'home_rule_tax': '市级自治销售税',
+}
 
 
 def sandbox_config(db):
@@ -240,7 +244,30 @@ def tax_config_check(config, material, profile):
         ('指定国家的税务登记', registration.get('country') == profile.registration_country
             and registration.get('status') == 'active'),
     ]
-    return dict(ok=all(ok for _, ok in checks), checks=[dict(label=label, ok=ok) for label, ok in checks])
+    results = [dict(label=label, ok=ok) for label, ok in checks]
+    if profile.registration_country == 'US':
+        country_options = registration.get('country_options')
+        us = country_options.get('us') if isinstance(country_options, dict) else None
+        us = us if registration.get('country') == 'US' and isinstance(us, dict) else {}
+        state = us.get('state')
+        registration_type = us.get('type')
+        checked_state = state if isinstance(state, str) and re.fullmatch(r'[A-Z]{2}', state) else '未返回有效州代码'
+        type_label = (US_REGISTRATION_TYPE_LABELS.get(registration_type, '其他登记类型')
+                      if isinstance(registration_type, str) and registration_type else '未返回登记类型')
+        results.extend([
+            dict(label='登记州代码', ok=state == profile.registration_state,
+                 detail=f'预期 {profile.registration_state}，Stripe 返回 {checked_state}'),
+            dict(label='登记类型', ok=registration_type == profile.registration_type,
+                 detail=f'预期 {US_REGISTRATION_TYPE_LABELS[profile.registration_type]}，Stripe 返回 {type_label}'),
+        ])
+        if profile.registration_type == 'home_rule_tax':
+            local = us.get('home_rule_tax') if registration_type == 'home_rule_tax' else None
+            jurisdiction = local.get('jurisdiction') if isinstance(local, dict) else None
+            checked_city = (jurisdiction if isinstance(jurisdiction, str)
+                            and re.fullmatch(r'[A-Za-z0-9_-]{1,40}', jurisdiction) else '未返回有效城市辖区')
+            results.append(dict(label='城市辖区', ok=jurisdiction == profile.city_jurisdiction,
+                                detail=f'预期 {profile.city_jurisdiction}，Stripe 返回 {checked_city}'))
+    return dict(ok=all(check['ok'] for check in results), checks=results)
 
 
 def invoice_for_order(db, order):
