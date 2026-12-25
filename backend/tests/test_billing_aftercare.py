@@ -72,6 +72,32 @@ def test_operator_info_revision_and_urls(ledger):
     with pytest.raises(HTTPException):business_save(OperatorIn(expected_revision=1,website_url='javascript:alert(1)'),db,u)
 
 
+def test_operator_public_security_filing_url(ledger):
+    db, _, operator, _ = ledger
+    official_urls = [
+        'https://beian.mps.gov.cn/#/query/webSearch?code=11010102000001',
+        'https://www.beian.gov.cn/portal/registerSystemInfo?recordcode=11010102000001',
+        'https://beian.gov.cn/',
+    ]
+    revision = 0
+    for url in official_urls:
+        saved = business_save(OperatorIn(expected_revision=revision, public_security_url=url), db, operator)
+        revision = saved['revision']
+        assert saved['value']['public_security_url'] == url
+        assert about(db)['operator']['public_security_url'] == url
+    for url in (
+        'https://beian.pms.gov.cn/',
+        'https://beian.mps.gov.cn.example.test/',
+        'http://beian.mps.gov.cn/',
+        'https://operator@beian.mps.gov.cn/',
+        'https://[beian.mps.gov.cn',
+    ):
+        with pytest.raises(HTTPException) as exc:
+            business_save(OperatorIn(expected_revision=revision, public_security_url=url), db, operator)
+        assert exc.value.status_code == 422
+    assert about(db)['operator']['public_security_url'] == official_urls[-1]
+
+
 def test_stripe_secrets_private_and_environment_bound(ledger):
     db,t,u,_=ledger
     result=cfg.save(db,'stripe',dict(app_id='pk_test_synthetic',merchant_id='acct_synthetic',public_origin='https://billing.example.test',environment='sandbox',encryption_mode='none'),dict(stripe_secret_key='sk_test_syntheticsecret',stripe_webhook_secret='whsec_syntheticsecret'))

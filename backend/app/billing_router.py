@@ -14,6 +14,7 @@ from .billing_models import PlatformBusinessConfig,PaymentRefund,SubscriptionInv
 from . import billing_aftercare as service,payment_service as payments,models
 
 router=APIRouter(tags=['subscription-aftercare'])
+PUBLIC_SECURITY_FILING_HOSTS = {'beian.mps.gov.cn', 'beian.gov.cn', 'www.beian.gov.cn'}
 OPERATOR_FIELDS={'company_name','website_name','website_url','credit_code','registered_address','contact_email','contact_phone','icp_number','public_security_number','public_security_url','copyright'}
 
 
@@ -51,9 +52,15 @@ def business_save(payload:OperatorIn,db:Session=Depends(get_db),_=Depends(requir
     value={k:v.strip() for k,v in payload.model_dump(exclude={'expected_revision'}).items()}
     for key in ('website_url','public_security_url'):
         if value[key]:
-            p=urlsplit(value[key])
-            if p.scheme!='https' or not p.hostname or p.username or p.password:raise HTTPException(422,'网站及备案链接须为无账号的HTTPS地址')
-            if key=='public_security_url' and p.hostname not in {'beian.gov.cn','www.beian.gov.cn'}:raise HTTPException(422,'公安备案链接须使用官方beian.gov.cn域名')
+            try:
+                address = urlsplit(value[key])
+                host = address.hostname
+            except ValueError as exc:
+                raise HTTPException(422, '网站及备案链接格式无效') from exc
+            if address.scheme != 'https' or not host or address.username is not None:
+                raise HTTPException(422, '网站及备案链接须为无账号的 HTTPS 地址')
+            if key == 'public_security_url' and host not in PUBLIC_SECURITY_FILING_HOSTS:
+                raise HTTPException(422, '公安备案链接须使用官方域名 beian.mps.gov.cn、beian.gov.cn 或 www.beian.gov.cn')
     if value['contact_email'] and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',value['contact_email']):raise HTTPException(422,'联系邮箱格式无效')
     if row:row.value=value;row.revision+=1
     else:row=PlatformBusinessConfig(key='operator',value=value);db.add(row)
