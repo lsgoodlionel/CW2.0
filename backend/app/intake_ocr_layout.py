@@ -1,4 +1,4 @@
-"""数电票 OCR 双栏与合计行，坐标为原图像素，遇模糊或缺列不补值。"""
+"""OCR 双栏及标注金额行，坐标为原图像素；缺少明确标签不补值。"""
 import re
 from decimal import Decimal
 
@@ -12,6 +12,9 @@ def supplement(fields, blocks, source):
 
     def xy(block):
         return block[1][0]
+
+    if "order_no" in fields and "invoice_no" not in fields:
+        _order_paid_total(fields, blocks, source)
 
     headings = [[b for b in blocks if b[0] == label] for label in ("购买方信息", "销售方信息")]
     if any(len(items) != 1 for items in headings):
@@ -53,3 +56,29 @@ def supplement(fields, blocks, source):
     if all(amounts) and sum(map(Decimal, amounts)) == Decimal(gross["value"]):
         for name, value, block in zip(("net_amount", "tax_amount"), amounts, prices):
             add(name, value, block)
+
+
+
+def _order_paid_total(fields, blocks, source):
+    """Match the explicitly labelled paid row, not the adjacent discount or item price."""
+    from .intake_service import _append_candidate, _money
+
+    labels = [block for block in blocks if "".join(block[0].split()).rstrip(":：") in {"实付款", "实付金额"}]
+    if len(labels) != 1:
+        return
+    _, anchor = labels[0]
+
+    def middle(box):
+        return sum(point[1] for point in box) / len(box)
+
+    height = max(point[1] for point in anchor) - min(point[1] for point in anchor)
+    if height <= 0:
+        return
+    right = max(point[0] for point in anchor)
+    row = sorted((block for block in blocks if min(p[0] for p in block[1]) >= right
+                  and abs(middle(block[1]) - middle(anchor)) <= height * .6),
+                 key=lambda block: min(p[0] for p in block[1]))
+    text = " ".join(raw for raw, _ in row)
+    totals = re.findall(r"合计\s*[:：]?\s*[￥¥]\s*([0-9,]+\.\d{2})(?![\d.])", text)
+    if len(totals) == 1 and (value := _money(totals[0])) is not None:
+        _append_candidate(fields, "total_amount", value, source + ":paid-row", text, {"box": anchor})

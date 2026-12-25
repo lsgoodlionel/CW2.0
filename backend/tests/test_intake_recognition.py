@@ -198,3 +198,31 @@ def test_tax_table_title_after_body_and_late_fee():
     assert fields["occurred_on"]["value"] == "2026-04-12"
     assert not validation_warnings(fields)
     assert validation_warnings(extract_text_fields(text.replace("买卖合同", "滞纳金"), "pdf:text:page1"))
+
+
+def test_cover_page_with_no_fields_uses_bounded_ocr_on_details():
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    page = SimpleNamespace(extract_text=lambda **kwargs: "")
+    pdf = SimpleNamespace(pages=[page, page, page, page])
+    render_page = SimpleNamespace(get_size=lambda: (300, 300),
+                                  render=lambda **kwargs: SimpleNamespace(to_pil=lambda: object()))
+    class RasterDocument:
+        def __len__(self):
+            return 4
+
+        def __getitem__(self, index):
+            return render_page
+
+    ocr = Mock(side_effect=[
+        '仅有封面',
+        '网约车行程单\n行程时间：2026-09-01 至 2026-09-02\n行程总金额：101.69元',
+    ])
+    with patch('pypdf.PdfReader', return_value=pdf), \
+         patch('pypdfium2.PdfDocument', return_value=RasterDocument()), \
+         patch('app.intake_service._ocr_image', ocr):
+        fields = extract_pdf_fields(Path('synthetic.pdf'))
+    assert ocr.call_count == 2
+    assert fields['total_amount']['value'] == '101.69'
+    assert fields['total_amount']['source'] == 'pdf:ocr:page2'
+    assert fields['service_period']['value'] == '2026-09'

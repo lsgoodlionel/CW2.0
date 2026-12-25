@@ -7,7 +7,7 @@ def supplement(fields, text, source):
     def add(key, value, match):
         if value is not None:
             _append_candidate(fields, key, value, source, match[0], {"start":match.start(),"end":match.end()})
-    day=r'(20\d{2}[-年/.]\d{1,2}[-月/.]\d{1,2}日?)'
+    day=r'(20\d{2}\s*[-年/.]\s*\d{1,2}\s*[-月/.]\s*\d{1,2}\s*日?)'
     money=r'(?:[￥¥]|CNY|RMB)?\s*(-?\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])'
     # An order's checkout date is a settlement clue, never the delivery/expense date.
     if 'order_no' in fields and not 'invoice_no' in fields:
@@ -35,12 +35,13 @@ def supplement(fields, text, source):
         if 'transaction_amount' in fields:
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
     # An itinerary proves trip dates/amount, not company identity, payment or approval.
-    itinerary=re.search(r'行程单|行程总计|行程起止日期|行程时间',text)
+    itinerary=re.search(r'行\s*程\s*单|行程总计|行程起止日期|行程时间|行程明细表',text)
     if itinerary and not 'invoice_no' in fields:
         add('attachment_type','出行行程单',itinerary)
-        for m in re.finditer(r'(?:合计|总计可开票金额)\s*'+money+r'\s*元',text):add('total_amount',_money(m[1]),m)
-        dates=[]
-        for m in re.finditer(r'(?:行程起止日期|行程时间|行程日期)\s*[:：]?\s*'+day+r'(?:\s*至\s*'+day+r')?',text):
+        for m in re.finditer(r'(?:合计|总计可开票金额|行程总金额)\s*[:：]?\s*'+money+r'\s*元',text):add('total_amount',_money(m[1]),m)
+        for m in re.finditer(r'(?:对应|关联|引用)发票号(?:码)?\s*[:：]?\s*([0-9]{8,20})(?![0-9])',text):
+            add('reference_invoice_no',m[1],m)
+        for m in re.finditer(r'(?:行程起止日期|行程时间|行程日期)\s*[:：]?\s*'+day+r'(?:\s*(?:至|—|～|~)\s*'+day+r')?',text):
             start,end=_date(m[1]),_date(m[2] or m[1]);add('service_from',start,m);add('service_until',end,m)
             if start and end and start==end:add('occurred_on',start,m)
             if start and end and start[:7]==end[:7]:add('service_period',start[:7],m)

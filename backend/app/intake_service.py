@@ -365,7 +365,7 @@ def extract_text_fields(text: str, source: str) -> dict:
     line = r"[ \t]*[:：][ \t]*([^\r\n]{1,100}?)(?=\s+\S{2,12}[:：]|\r|\n|$)"
     patterns = {
         "tax_display": r"(?:税率|税额|税款|征税方式)\s*[:：]?\s*(免税)",
-        "invoice_no": r"(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})",
+        "invoice_no": r"(?<!对应)(?<!关联)(?<!引用)(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})(?![0-9])",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
         "issued_on": r"(?:开票日期|开具日期|填开日期)\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
         "total_amount": rf"(?:价税合计\s*(?:[（(]小写[）)])?|[（(]小写[）)]|小写)\s*[:：]?\s*{money}",
@@ -701,50 +701,53 @@ def extract_pdf_fields(path: Path) -> dict:
     except Exception:
         return {}
     fields = {}
+
+    def merge_page(items):
+        from .intake_description import merge
+        for name, item in items.items():
+            if name not in fields:
+                fields[name] = item
+            elif fields[name]["value"] != item["value"]:
+                combined = merge(fields[name], item) if name == "description" else None
+                if combined is not None:
+                    fields[name] = combined
+                else:
+                    fields[name].setdefault("conflicts", []).append(item)
+            elif item.get("conflicts"):
+                fields[name].setdefault("conflicts", []).extend(item["conflicts"])
+
     for index, text, blocks in pages:
         _invoice_columns(fields, blocks, index)
-        for name, item in extract_text_fields(text, f"pdf:text:page{index}").items():
-            if name not in fields:
-                fields[name] = item
-            elif fields[name]["value"] != item["value"]:
-                from .intake_description import merge
-                combined = merge(fields[name], item) if name == "description" else None
-                if combined is not None:
-                    fields[name] = combined
-                else:
-                    fields[name].setdefault("conflicts", []).append(item)
-    # 有文本层的发票也可能只包含抬头或抽取顺序混乱；关键字段缺失时补一次 OCR。
-    if fields.get("attachment_type", {}).get("value") in {"税收缴款凭证", "费用报销单", "委托代领授权书", "费用分割单", "分割结算确认单"} and "total_amount" in fields:
-        return fields
-    if ({"invoice_no", "issued_on", "total_amount"} <= fields.keys()
-            or ({"transaction_amount", "transaction_on"} <= fields.keys()
-                and "invoice_no" not in fields)):
-        _complete_amounts(fields)
-        return fields
-    try:
-        import pypdfium2 as pdfium
-        document = pdfium.PdfDocument(str(path))
-        if len(document) == 0:
-            return fields
-        page = document[0]
-        width, height = page.get_size()
-        if width * height * 4 > 40_000_000:
-            return fields
-        image = page.render(scale=2).to_pil()
-        for name, item in _ocr_fields(image, "pdf:ocr:page1").items():
-            if name not in fields:
-                fields[name] = item
-            elif fields[name]["value"] != item["value"]:
-                from .intake_description import merge
-                combined = merge(fields[name], item) if name == "description" else None
-                if combined is not None:
-                    fields[name] = combined
-                else:
-                    fields[name].setdefault("conflicts", []).append(item)
-        _complete_amounts(fields)
-        return fields
-    except Exception:
-        return fields
+        merge_page(extract_text_fields(text, f"pdf:text:page{index}"))
+
+    def complete():
+        label = fields.get("attachment_type", {}).get("value")
+        if label in {"税收缴款凭证", "费用报销单", "委托代领授权书", "费用分割单", "分割结算确认单"}:
+            return "total_amount" in fields
+        if "invoice_no" in fields:
+            return {"issued_on", "total_amount", "buyer_tax_id", "seller_tax_id"} <= fields.keys()
+        if label == "出行行程单":
+            return {"total_amount", "service_from", "service_until"} <= fields.keys()
+        return label == "银行回单" and {"transaction_amount", "transaction_on", "payer_name", "payee_name"} <= fields.keys()
+
+    if not complete():
+        # 首页可能只是封面，或文本层只有抬头。只补扫前三页，保留实际来源及冲突。
+        try:
+            import pypdfium2 as pdfium
+            document = pdfium.PdfDocument(str(path))
+            for index in range(min(len(document), 3)):
+                page = document[index]
+                width, height = page.get_size()
+                if width * height * 4 > 10_000_000:
+                    continue
+                image = page.render(scale=2).to_pil()
+                merge_page(_ocr_fields(image, f"pdf:ocr:page{index+1}"))
+                if complete():
+                    break
+        except Exception:
+            pass
+    _complete_amounts(fields)
+    return fields
 
 
 def extract_ofd_fields(content: bytes) -> dict:
