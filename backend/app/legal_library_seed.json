@@ -15480,7 +15480,7 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "8fd96e6decbc8d99dcac684cfed05ebf556ddf80bfa002c93896272a81757dc8",
+      "sha256": "c498ed03cfe0cc2020828b8a3cbfc586ba7beb62c6225b59ae65e950599751f7",
       "symbols": [
         {
           "name": "fen",
@@ -15503,8 +15503,12 @@
           "line": 96
         },
         {
+          "name": "_csv_rows",
+          "line": 100
+        },
+        {
           "name": "statement_rows",
-          "line": 119
+          "line": 123
         }
       ],
       "usage_indices": [

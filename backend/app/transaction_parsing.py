@@ -93,7 +93,11 @@ class MissingFundsHeader(ValueError):
     """This member is not a cash ledger detail."""
 
 
-def csv_rows(text):
+def csv_rows(raw):
+    return _csv_rows(decode(raw))
+
+
+def _csv_rows(text):
     lines=csv.reader(io.StringIO(text))
     header=None;result=[]
     def clean(s):return re.sub(r'[\s\t（）()元+\-]+','',s).lstrip('#')
@@ -137,7 +141,7 @@ def statement_rows(raw, merchant_id, *, allow_empty=False):
         if owners and owners!={merchant_id}:raise ValueError('账单商户与当前连接不一致，禁止跨企业导入')
         # 同一个 ZIP 可能附有汇总或说明。只根据真实的资金明细表头认定文件类型。
         try:
-            detail_rows=csv_rows(text)
+            detail_rows=_csv_rows(text)
         except MissingFundsHeader:
             continue
         rows.extend(detail_rows)
