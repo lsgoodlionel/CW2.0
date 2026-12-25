@@ -12057,31 +12057,43 @@
     },
     {
       "path": "backend/app/intake_ocr_layout.py",
-      "sha256": "54df0af9697569f2a097688a6cbd08d1c445f2562c56648190c579a8fa6447e8",
+      "sha256": "a94056cc759d5de120b5a0d31efc3fb60f4153a1aad88bf79236211e0fd66001",
       "symbols": [
         {
+          "name": "_has_amount_location",
+          "line": 14
+        },
+        {
+          "name": "merge_located_amount",
+          "line": 19
+        },
+        {
+          "name": "_record_located_amount",
+          "line": 48
+        },
+        {
           "name": "supplement",
-          "line": 6
+          "line": 55
         },
         {
           "name": "_order_paid_total",
-          "line": 65
+          "line": 115
         },
         {
           "name": "_foreign_order_payment_row",
-          "line": 91
+          "line": 141
         },
         {
           "name": "_middle",
-          "line": 128
+          "line": 178
         },
         {
           "name": "_height",
-          "line": 132
+          "line": 182
         },
         {
           "name": "_card_local_amount",
-          "line": 136
+          "line": 186
         }
       ],
       "usage_indices": [
@@ -12339,7 +12351,7 @@
     },
     {
       "path": "backend/app/intake_router.py",
-      "sha256": "c00ffaa30f2fe15d29d44fdc1e41a265127942bacbfb6a0fb42602f250ff789b",
+      "sha256": "67d2b70cde34d4d4be6b84acda995ebb38b5af5b6973ef2b6a92aa8e7393326a",
       "symbols": [
         {
           "name": "DocumentSelection",
@@ -12427,119 +12439,119 @@
         },
         {
           "name": "preview_document",
-          "line": 262
+          "line": 267
         },
         {
           "name": "list_documents",
-          "line": 274
+          "line": 279
         },
         {
           "name": "preview_groups",
-          "line": 283
+          "line": 288
         },
         {
           "name": "confirm_attachment",
-          "line": 299
+          "line": 304
         },
         {
           "name": "confirm_claim_attachment",
-          "line": 307
+          "line": 312
         },
         {
           "name": "confirm_draft",
-          "line": 320
+          "line": 325
         },
         {
           "name": "preview_prepaid",
-          "line": 328
+          "line": 333
         },
         {
           "name": "preview_draft_proposal",
-          "line": 335
+          "line": 340
         },
         {
           "name": "perspective_preview",
-          "line": 347
+          "line": 352
         },
         {
           "name": "create_auto_draft",
-          "line": 354
+          "line": 359
         },
         {
           "name": "account_suggestion",
-          "line": 388
+          "line": 393
         },
         {
           "name": "review_account_suggestion",
-          "line": 398
+          "line": 403
         },
         {
           "name": "confirm_voucher_review",
-          "line": 406
+          "line": 411
         },
         {
           "name": "voucher_review_state",
-          "line": 414
+          "line": 419
         },
         {
           "name": "ReversalConfirmation",
-          "line": 439
+          "line": 444
         },
         {
           "name": "preview_reversal",
-          "line": 445
+          "line": 450
         },
         {
           "name": "confirm_reversal",
-          "line": 456
+          "line": 461
         },
         {
           "name": "ReconcileApply",
-          "line": 469
-        },
-        {
-          "name": "_can_match_claim",
           "line": 474
         },
         {
-          "name": "reconcile_preview",
+          "name": "_can_match_claim",
           "line": 479
         },
         {
+          "name": "reconcile_preview",
+          "line": 484
+        },
+        {
           "name": "_lock_intake_tenant",
-          "line": 485
+          "line": 490
         },
         {
           "name": "reconcile_apply",
-          "line": 496
+          "line": 501
         },
         {
           "name": "_save_reconciled_draft",
-          "line": 523
+          "line": 528
         },
         {
           "name": "_review_step",
-          "line": 571
+          "line": 576
         },
         {
           "name": "_finish_group",
-          "line": 604
+          "line": 609
         },
         {
           "name": "complete_upload",
-          "line": 662
+          "line": 667
         },
         {
           "name": "expense_policy",
-          "line": 750
+          "line": 755
         },
         {
           "name": "settlement_catalog",
-          "line": 757
+          "line": 762
         },
         {
           "name": "allocation_preview",
-          "line": 767
+          "line": 772
         }
       ],
       "usage_indices": [],

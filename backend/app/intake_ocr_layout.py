@@ -1,6 +1,55 @@
 """OCR 双栏及标注金额行，坐标为原图像素；缺少明确标签不补值。"""
 import re
+from copy import deepcopy
 from decimal import Decimal
+
+
+_AMOUNT_LOCATIONS = {
+    "transaction_amount": (":consumption-row",),
+    "total_amount": (":tender-row",),
+    "currency": (":consumption-row", ":tender-row"),
+}
+
+
+def _has_amount_location(item, name):
+    return bool((item.get("position") or {}).get("box")
+                and (item.get("source") or "").endswith(_AMOUNT_LOCATIONS.get(name, ())))
+
+
+def merge_located_amount(name, old, incoming):
+    """Promote a uniquely located amount over weak OCR, retaining distinct candidates."""
+    if not _has_amount_location(incoming, name):
+        return None
+    existing = [old, *old.get("conflicts", [])]
+    current = [incoming, *incoming.get("conflicts", [])]
+    located = [item for item in [*existing, *current] if _has_amount_location(item, name)]
+    primary = incoming if len({item["value"] for item in located}) == 1 else old
+    result = {key: deepcopy(value) for key, value in primary.items()
+              if key not in {"conflicts", "non_total_candidates"}}
+    differences = []
+    for item in [*existing, *current]:
+        if item["value"] == primary["value"]:
+            continue
+        evidence = {key: deepcopy(value) for key, value in item.items()
+                    if key not in {"conflicts", "non_total_candidates"}}
+        if evidence not in differences:
+            differences.append(evidence)
+    if differences:
+        result["conflicts"] = differences
+    components = []
+    for item in [*old.get("non_total_candidates", []), *incoming.get("non_total_candidates", [])]:
+        if item not in components:
+            components.append(deepcopy(item))
+    if components:
+        result["non_total_candidates"] = components
+    return result
+
+
+def _record_located_amount(fields, name, value, source, raw, box):
+    from .intake_service import _field
+
+    incoming = {**_field(value, source, raw[:300]), "position": {"box": box}}
+    fields[name] = merge_located_amount(name, fields[name], incoming) if name in fields else incoming
 
 
 def supplement(fields, blocks, source):
@@ -16,7 +65,8 @@ def supplement(fields, blocks, source):
     if "order_no" in fields and "invoice_no" not in fields:
         _order_paid_total(fields, blocks, source)
         _foreign_order_payment_row(fields, blocks, source)
-    if "card_last4" in fields and "original_currency" in fields:
+    if ("card_last4" in fields and fields.get("original_currency", {}).get("value") not in {None, "CNY"}
+            and not fields["original_currency"].get("conflicts")):
         _card_local_amount(fields, blocks, source)
 
     headings = [[b for b in blocks if b[0] == label] for label in ("购买方信息", "销售方信息")]
@@ -122,7 +172,7 @@ def _foreign_order_payment_row(fields, blocks, source):
         fields["total_amount"]["non_total_candidates"]=candidates
     else:
         _append_candidate(fields,"total_amount",value,source+":tender-row",raw,{"box":box})
-    _append_candidate(fields,"currency",currency,source+":tender-row",raw,{"box":box})
+    _record_located_amount(fields, "currency", currency, source+":tender-row", raw, box)
 
 
 def _middle(box):
@@ -135,7 +185,7 @@ def _height(box):
 
 def _card_local_amount(fields, blocks, source):
     """Find the currency-marked consumption amount below the consumption heading."""
-    from .intake_service import _append_candidate, _money
+    from .intake_service import _money
 
     anchors=[box for raw,box in blocks if "".join(raw.split())=="消费"]
     if len(anchors)!=1 or (size:=_height(anchors[0]))<=0:
@@ -146,4 +196,5 @@ def _card_local_amount(fields, blocks, source):
     if len(candidates)==1:
         raw,box,m=candidates[0]
         if (value:=_money(m[1])) is not None:
-            _append_candidate(fields,"transaction_amount",value,source+":consumption-row",raw,{"box":box})
+            _record_located_amount(fields, "transaction_amount", value, source+":consumption-row", raw, box)
+            _record_located_amount(fields, "currency", "CNY", source+":consumption-row", raw, box)
