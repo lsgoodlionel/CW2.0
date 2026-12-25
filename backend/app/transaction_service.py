@@ -105,7 +105,9 @@ def sync(db,conn,day):
         if conn.settings_json['sync_mode']=='accountlog':
             rows,raw=provider.account_logs(identity,material,day);filename='alipay-accountlog-'+day+'.json';mime='application/json'
         else:
-            raw=provider.bill(identity,material,day);rows=parsing.statement_rows(raw,identity.merchant_id);filename='alipay-funds-'+day+'.zip';mime='application/zip'
+            raw=provider.bill(identity,material,day)
+            rows=parsing.statement_rows(raw,identity.merchant_id,allow_empty=True)
+            filename='alipay-funds-'+day+'.zip';mime='application/zip'
         if merchant.managed(conn):
             lock(db)
             conn=db.scalar(select(TransactionConnection).where(TransactionConnection.id==conn.id).with_for_update().execution_options(populate_existing=True))

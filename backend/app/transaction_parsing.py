@@ -89,8 +89,12 @@ def decode(raw):
         except UnicodeError:pass
     raise ValueError('账单须为UTF-8或GB18030文本')
 
-def csv_rows(raw):
-    text=decode(raw);lines=list(csv.reader(io.StringIO(text)))
+class MissingFundsHeader(ValueError):
+    """This member is not a cash ledger detail."""
+
+
+def csv_rows(text):
+    lines=csv.reader(io.StringIO(text))
     header=None;result=[]
     def clean(s):return re.sub(r'[\s\t（）()元+\-]+','',s).lstrip('#')
     for values in lines:
@@ -101,17 +105,18 @@ def csv_rows(raw):
             for canonical,aliases in ALIASES.items():
                 candidates=[(rank,i) for rank,alias in enumerate(aliases) for i,key in enumerate(keys) if key==clean(alias)]
                 if candidates:header[min(candidates)[1]]=canonical
-            if 'trans_dt' not in header.values() or not ({'trans_amount','income','expense'} & set(header.values())):header=None
+            columns=set(header.values())
+            if not {'account_log_id','trans_dt'} <= columns or not {'trans_amount','income','expense'} & columns:header=None
             continue
         if all(not v.strip() for v in values):continue
         first=values[0].strip()
         if first.startswith('#') or first.startswith(('合计','总计','汇总','账单结束','期初余额','期末余额')):continue
         if len(values)<max(header)+1:raise ValueError('账单列数不完整，未导入部分数据')
         result.append({key:values[i].strip() for i,key in header.items()})
-    if header is None:raise ValueError('未找到资金账单表头；交易汇总/费用汇总不得冒充资金明细')
+    if header is None:raise MissingFundsHeader('未找到资金账单表头；交易汇总/费用汇总不得冒充资金明细')
     return result
 
-def statement_rows(raw, merchant_id):
+def statement_rows(raw, merchant_id, *, allow_empty=False):
     if len(raw)>MAX_FILE:raise ValueError('账单文件不能超过8MB')
     files=[]
     if zipfile.is_zipfile(io.BytesIO(raw)):
@@ -125,16 +130,20 @@ def statement_rows(raw, merchant_id):
     else:files=[raw]
     if not files:raise ValueError('压缩包中没有CSV/TXT资金明细')
     rows=[]
+    found_details=False
     for content in files:
         text=decode(content)
         owners=set(re.findall(r'(?:支付宝账户编号|账户编号|商户PID)\s*[:：,，]\s*(2088\d{12})',text[:4000]))
         if owners and owners!={merchant_id}:raise ValueError('账单商户与当前连接不一致，禁止跨企业导入')
-        # ZIP可能同时包含汇总/说明，仅解析真正有资金流水号列的明细文件。
-        if not any(name in text[:8000] for name in ALIASES['account_log_id']):continue
-        try:rows.extend(csv_rows(content))
-        except ValueError as exc:
-            if str(exc).startswith('未找到资金账单表头'):continue
-            raise
-    if not rows:raise ValueError('文件不含可识别的资金账务明细；请下载资金账单而非交易汇总')
+        # 同一个 ZIP 可能附有汇总或说明。只根据真实的资金明细表头认定文件类型。
+        try:
+            detail_rows=csv_rows(text)
+        except MissingFundsHeader:
+            continue
+        rows.extend(detail_rows)
+        found_details=True
+    # 仅官方取账路径允许已识别的零流水账单；人工导入仍须有实际明细。
+    if not rows and not (allow_empty and found_details):
+        raise ValueError('文件不含可识别的资金账务明细；请下载资金账单而非交易汇总')
     if len(rows)>MAX_ROWS:raise ValueError('账单明细超过20000行，请按日拆分')
     return rows
