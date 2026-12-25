@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { http, Account } from '../api'
 import AuthorizationReview from '../components/AuthorizationReview'
 import SettlementOperationsReview from '../components/SettlementOperationsReview'
@@ -222,6 +222,10 @@ function fieldText(value: unknown) {
 
 export default function Intake() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedDraft = searchParams.get('supplementDraft') ?? ''
+  const draftTarget = /^\d+$/.test(requestedDraft) && Number.isSafeInteger(Number(requestedDraft))
+    ? Number(requestedDraft) : 0
   const [documents, setDocuments] = useState<CollectedDocument[]>([])
   const [loading, setLoading] = useState(false)
   const [rescanning, setRescanning] = useState(false)
@@ -435,6 +439,11 @@ export default function Intake() {
       if (!ids.length) { await loadDocuments(); return }
       setSelectedIds(ids)
       setSelectedId(ids[0])
+      if (draftTarget) {
+        await loadDocuments()
+        message.info('已收集原件，请核对所选文件后确认补入原草稿')
+        return
+      }
       if (failed.length) {
         // 用户选择的证据不完整，避免把存疑的未付款或单票误判成独立业务。
         await loadDocuments()
@@ -458,6 +467,28 @@ export default function Intake() {
       await loadDocuments().catch(()=>undefined)
       message.warning('请核对原件归属及附件是否可读，已保存草稿保留')
     } finally { uploadLock.current = false; setProcessing(false) }
+  }
+
+  const confirmDraftSupplement = async () => {
+    if (!draftTarget || !selectedIds.length || selectedIds.length > 100) return
+    const documentIds = [...selectedIds]
+    const {data} = await http.get<{voucher_no:string;status:string;workflow_instance_id?:number}>(`/vouchers/${draftTarget}`)
+    if (data.status !== 'draft' || data.workflow_instance_id) {
+      message.warning('目标凭证已进入审批或已入账，请返回原凭证核对')
+      return
+    }
+    Modal.confirm({
+      title: `补入草稿 ${data.voucher_no}？`,
+      content: `确认 ${documentIds.length} 份所选原件均属于该草稿。补件保留原分录，已复核的草稿需重新复核。`,
+      okText: '确认补件',
+      onOk: async () => {
+        await http.post('/intake/groups/attach',{
+          document_ids:documentIds,voucher_id:draftTarget,draft_only:true,
+        })
+        message.success('已补入原待复核草稿')
+        navigate(`/vouchers/${draftTarget}`)
+      },
+    })
   }
 
   const references = documents.filter(d=>d.voucher_id && !d.expense_claim_id)
@@ -780,6 +811,10 @@ export default function Intake() {
           <Button size="small" onClick={()=>navigate('/expense')}>核对报销及代付关系</Button>
           <span>他人代付不改变申请人；身份证明、付款证明、授权与审批分别核验。混合企业付款请按组处理，不启用统一垫付政策。</span>
         </Space>}/>
+        {!!draftTarget && <Alert type="info" showIcon style={{marginBottom:12}}
+          message={`给原草稿 #${draftTarget} 补件`}
+          description="只勾选或上传属于该草稿的原件，核对凭证字号后确认补件。上传时只收集文件。"
+          action={<Button onClick={()=>navigate('/intake')}>返回普通收集</Button>}/>}
         <Space wrap style={{ marginBottom: 16 }}>
           <Select disabled={processing || batchBusy} style={{ minWidth: 260 }} value={batchId ?? 'all'}
             onChange={(value) => { currentIds.current=[]; setQueue([]); setUploadItems([]); setFailedFiles([]); setBatchId(value === 'all' ? null : Number(value)); setSelectedId(null); setSelectedIds([]); setGroups([]); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }}
@@ -788,10 +823,10 @@ export default function Intake() {
               label: `批次 #${batch.id} · ${batch.status === 'open' ? '收集中' : '已结束'} · ${batch.total} 份`,
             }))]} />
           <Button disabled={processing} onClick={() => void createNewBatch()} loading={batchBusy}>新建收集批次</Button>
-          {activeBatch?.status === 'open' && <Button disabled={processing} onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
-          {activeBatch && <Button disabled={processing || batchBusy || !activeBatch.document_ids.length}
+          {!draftTarget && activeBatch?.status === 'open' && <Button disabled={processing} onClick={() => void closeBatch()} loading={batchBusy}>结束当前批次</Button>}
+          {!draftTarget && activeBatch && <Button disabled={processing || batchBusy || !activeBatch.document_ids.length}
             onClick={() => void supplementBatch()}>补识别并继续制证</Button>}
-          {activeBatch?.status === 'finished' && <Button disabled={processing || !activeBatch.document_ids.length}
+          {!draftTarget && activeBatch?.status === 'finished' && <Button disabled={processing || !activeBatch.document_ids.length}
             onClick={() => void retryBatch()} loading={batchBusy}>重新核对本批（含跨批次）</Button>}
         </Space>
         {activeBatch && <div style={{ maxWidth: 520, marginBottom: 16 }}>
@@ -818,13 +853,15 @@ export default function Intake() {
               void processUploads(Array.from(event.dataTransfer.files))
           }}>
             <Button type="primary" icon={<InboxOutlined />} loading={processing} onClick={()=>picker.current?.click()}
-              disabled={processing || batchBusy || activeBatch?.status === 'finished'}>上传附件并生成待复核草稿</Button>
+              disabled={processing || batchBusy || activeBatch?.status === 'finished'}>{draftTarget?'上传待补原件':'上传附件并生成待复核草稿'}</Button>
             <Typography.Text type="secondary"> 可多选或拖放至此，最多 100 份</Typography.Text>
           </div>
-          <Button disabled={processing || !selectedIds.length || selectedIds.length>100}
-            onClick={()=>{setManualReason('经核对原件属于同一笔业务');setManualOpen(true)}}>手动关联所选原件（{selectedIds.length} 份）</Button>
+          {draftTarget ? <Button type="primary" disabled={processing || !selectedIds.length || selectedIds.length>100}
+            onClick={()=>void confirmDraftSupplement()}>补入选定草稿（{selectedIds.length} 份）</Button> :
+            <Button disabled={processing || !selectedIds.length || selectedIds.length>100}
+              onClick={()=>{setManualReason('经核对原件属于同一笔业务');setManualOpen(true)}}>手动关联所选原件（{selectedIds.length} 份）</Button>}
           {!!selectedIds.length && <Button disabled={processing} onClick={()=>setSelectedIds([])}>清空勾选</Button>}
-          {!!selectedIds.length && <Button disabled={processing} onClick={() => void retrySelection()}>
+          {!draftTarget && !!selectedIds.length && <Button disabled={processing} onClick={() => void retrySelection()}>
             重新匹配并生成草稿（{selectedIds.length} 份）
           </Button>}
           <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起' : '展开'}科目与规则诊断</Button>

@@ -302,3 +302,30 @@ def test_linked_travel_material_stays_with_group_when_payment_missing(ledger):
     assert result["status"] in {"review", "prefill"}, result
     assert result["document_ids"] == [invoice.id, itinerary.id]
     assert not db.query(models.Voucher).count()
+
+
+def test_manual_supplement_to_selected_draft_keeps_original_number_and_requires_review(ledger):
+    from app.intake_guard import IntakePostingReview
+    from app.intake_router import AttachSelection, confirm_attachment
+    db, doc, invoice = ledger
+    draft = models.Voucher(tenant_id=1,voucher_no="ORIGINAL-1",voucher_date=datetime(2026, 11, 21).date(),
+                           status="draft",total_debit=200,total_credit=200)
+    db.add(draft)
+    db.flush()
+    order = doc("order", order_no="ORDER123", total_amount="200.00")
+    request = AttachSelection(document_ids=[order.id], voucher_id=draft.id, draft_only=True)
+    assert confirm_attachment(request, db, None) == {"voucher_id": draft.id, "status": "draft"}
+    assert confirm_attachment(request, db, None)["voucher_id"] == draft.id
+    assert order.voucher_id == draft.id and db.query(models.Attachment).count()==1
+    assert draft.voucher_no=="ORIGINAL-1" and draft.total_debit==draft.total_credit==200
+    review=db.query(IntakePostingReview).filter_by(voucher_id=draft.id).one()
+    review.fingerprint="old"
+    review.reviewed_at=datetime(2026,12,21)
+    fresh=doc("order", order_no="ORDER123", total_amount="200.00")
+    confirm_attachment(AttachSelection(document_ids=[fresh.id],voucher_id=draft.id,draft_only=True),db,None)
+    assert review.reviewed_at is None and review.fingerprint==""
+    draft.status="posted"
+    db.commit()
+    with pytest.raises(HTTPException,match="已提交审批或已入账"):
+        confirm_attachment(AttachSelection(document_ids=[invoice.id],voucher_id=draft.id,draft_only=True),db,None)
+    assert invoice.voucher_id is None

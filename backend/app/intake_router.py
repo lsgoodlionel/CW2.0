@@ -50,6 +50,7 @@ class UploadSelection(DocumentSelection):
 
 class AttachSelection(DocumentSelection):
     voucher_id: int
+    draft_only: bool = Field(default=False, strict=True)
 
 
 class AttachClaimSelection(DocumentSelection):
@@ -298,7 +299,7 @@ def preview_groups(payload: DocumentSelection, db: Session = Depends(get_db),
 def confirm_attachment(payload: AttachSelection, db: Session = Depends(get_db),
                        user=Depends(current_user)):
     _guard(user, "edit")
-    voucher = attach_to_voucher(db, payload.document_ids, payload.voucher_id)
+    voucher = attach_to_voucher(db, payload.document_ids, payload.voucher_id, draft_only=payload.draft_only)
     return {"voucher_id": voucher.id, "status": voucher.status}
 
 

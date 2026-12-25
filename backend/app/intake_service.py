@@ -510,6 +510,9 @@ def extract_text_fields(text: str, source: str) -> dict:
         for match in list(re.finditer(pattern, text, flags=re.I))[:20]:
             if name in {"invoice_no", "invoice_code"} and any(a <= match.start() < b for a, b in blue_spans):
                 continue
+            if name == "transaction_amount" and re.search(r"原\s*始\s*$", text[max(0, match.start()-24):match.start()]):
+                # OCR can place spaces or a line break before the label for original currency.
+                continue
             if name == "total_amount" and "交易金额" in text[text.rfind("\n", 0, match.start()) + 1:match.end()]:
                 # 回单“交易金额(小写)”不是发票价税合计。
                 continue

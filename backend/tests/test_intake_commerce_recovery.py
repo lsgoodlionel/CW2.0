@@ -147,3 +147,40 @@ def test_ride_recognizer_salvages_missing_heading_without_treating_application_d
     assert fields['travel_platform']['value']=='享道'
     assert fields['total_amount']['value']=='79.30'
     assert 'occurred_on' not in fields and 'payer_name' not in fields
+
+
+def _ocr_block(text, x, y, width):
+    return text, [[x,y],[x+width,y],[x+width,y+18],[x,y+18]]
+
+
+def test_card_original_currency_label_can_wrap_without_overwriting_bill_amount():
+    from app.intake_ocr_layout import supplement
+    fields=extract_text_fields("消费\n交易卡号（末四位） 1111\n原始 \n交易金额 89.00\n原始交易币种 USD",
+                               "image:ocr")
+    assert fields["original_amount"]["value"]=="89.00"
+    assert "transaction_amount" not in fields
+    supplement(fields,[_ocr_block("消费",20,40,55),_ocr_block("¥598.57",21,72,160)],"image:ocr")
+    assert fields["transaction_amount"]["value"]=="598.57"
+    assert fields["original_currency"]["value"]=="USD"
+    assert not fields["transaction_amount"].get("conflicts")
+    assert _document_type(fields,[])=="payment_proof"
+    assert "payer_name" not in fields
+
+
+def test_order_tender_row_separates_total_from_item_and_tax_without_confirming_payment():
+    from app.intake_ocr_layout import supplement
+    text="电子收据\n税额 US$0.99\n项目 US$9.99\nPayPal\nUS$10.98\n订单号 SYNTHETIC1234"
+    fields=extract_text_fields(text,"image:ocr")
+    assert fields["total_amount"].get("conflicts")
+    blocks=[_ocr_block("US$0.99",480,190,82),_ocr_block("US$9.99",480,230,85),
+            _ocr_block("PayPal",42,326,70),_ocr_block("US$10.98",480,328,92),
+            _ocr_block("订单号",42,375,80)]
+    supplement(fields,blocks,"image:ocr")
+    assert fields["total_amount"]["value"]=="10.98"
+    assert not fields["total_amount"].get("conflicts")
+    assert {i["value"] for i in fields["total_amount"]["non_total_candidates"]}=={"0.99","9.99","10.98"}
+    assert fields["currency"]["value"]=="USD"
+    assert "transaction_amount" not in fields and "settlement_status" not in fields
+    incomplete=extract_text_fields(text,"image:ocr")
+    supplement(incomplete,[b for b in blocks if b[0]!="订单号"],"image:ocr")
+    assert incomplete["total_amount"].get("conflicts")

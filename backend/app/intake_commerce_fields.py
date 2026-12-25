@@ -22,15 +22,18 @@ def supplement(fields, text, source):
             m=re.search(r'实付款|实付金额',text);add('settlement_status','已付款',m)
         # Successful/finished status does not identify the owner of a masked card.
     if 'order_no' in fields and not 'invoice_no' in fields:
-        for m in re.finditer(r'(US\s*\$|USD|HKD|EUR|€)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])',text):
+        foreign = r'(US\s*\$|USD|HKD|EUR|€)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])'
+        labelled = list(re.finditer(r'(?:实付总额|订单总额|订单合计|总计|合计)\s*[:：]?\s*'+foreign,text))
+        # Fallback candidates retain ambiguity when item, tax and total all appear.
+        for m in labelled or re.finditer(foreign,text):
             add('total_amount',_money(m[2]),m)
             add('currency',{'US$':'USD','€':'EUR'}.get(''.join(m[1].split()),m[1]),m)
     card = re.search(r'交易卡号\s*[（(]末(?:四|4)位[）)]\s*[:：]?\s*(\d{4})(?!\d)',text)
     if card:
         add('attachment_type','支付记录',card);add('card_last4',card[1],card)
         for m in re.finditer(r'交易时间\s*[:：]?\s*'+day,text):add('transaction_on',_date(m[1]),m)
-        for m in re.finditer(r'原始交易金额\s*[:：]?\s*'+money,text):add('original_amount',_money(m[1]),m)
-        for m in re.finditer(r'原始交易币种\s*[:：]?\s*([A-Z]{3})(?![A-Z])',text):add('original_currency',m[1],m)
+        for m in re.finditer(r'原\s*始\s*交易金额\s*[:：]?\s*'+money,text):add('original_amount',_money(m[1]),m)
+        for m in re.finditer(r'原\s*始\s*交易币种\s*[:：]?\s*([A-Z]{3})(?![A-Z])',text):add('original_currency',m[1],m)
         for m in re.finditer(r'消费\s*\n?\s*[￥¥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)',text):add('transaction_amount',_money(m[1]),m)
         if 'transaction_amount' in fields:
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
