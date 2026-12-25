@@ -201,6 +201,7 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
     """补识别未归属原件；封批只停止上传，新增识别证据保留来源并重建分组快照。"""
     import hashlib
     from copy import deepcopy
+    from .intake_ocr_layout import merge_located_amount
     from .intake_service import detect_file_type, recognize, validation_warnings
 
     _guard(user, "edit")
@@ -233,6 +234,10 @@ def recognize_again(document_id: int, db: Session = Depends(get_db),
             fields[key] = item
             continue
         old = fields[key]
+        located = merge_located_amount(key, old, item)
+        if located is not None:
+            fields[key] = located
+            continue
         if key == "description":
             from .intake_description import merge
             combined = merge(old, item)

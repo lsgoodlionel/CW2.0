@@ -200,7 +200,17 @@ const eventLabels: Record<string, string> = {
 
 const roleLabels: Record<string, string> = { buyer: '购买方', seller: '销售方', neutral: '银行往来', unknown: '待确认' }
 
-function fieldText(value: unknown) {
+function recognitionLabel(name: string, value: unknown, documentType: string) {
+  const source = (value as { source?: string } | null)?.source || ''
+  if (name === 'total_amount' && documentType === 'expense_split') return '本企业承担金额'
+  if (source.endsWith(':tender-row') && name === 'total_amount') return 'PayPal 实付'
+  if (source.endsWith(':tender-row') && name === 'currency') return '实付币种'
+  if (source.endsWith(':consumption-row') && name === 'transaction_amount') return '人民币扣款金额'
+  if (source.endsWith(':consumption-row') && name === 'currency') return '扣款币种'
+  return fieldLabels[name] || name
+}
+
+function fieldText(value: unknown, showAmountEvidence = false) {
   if (value == null || value === '') return <Typography.Text type="secondary">—</Typography.Text>
   if (typeof value === 'object' && !Array.isArray(value)) {
     const field = value as Record<string, unknown>
@@ -210,11 +220,21 @@ function fieldText(value: unknown) {
     const confidence = typeof field.confidence === 'number'
       ? `置信度 ${Math.round(field.confidence * 100)}%` : ''
     const source = field.source ? `来源 ${String(field.source)}` : ''
+    const conflicts = showAmountEvidence && Array.isArray(field.conflicts) ? field.conflicts : []
+    const components = showAmountEvidence && Array.isArray(field.non_total_candidates) ? field.non_total_candidates : []
     return <Space direction="vertical" size={0}>
       <Typography.Text>{display}</Typography.Text>
       {(evidence || confidence || source) && <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {[evidence, confidence, source].filter(Boolean).join(' · ')}
       </Typography.Text>}
+      {conflicts.length > 0 && <details>
+        <summary>待核对金额或币种（{conflicts.length}）</summary>
+        <ul>{conflicts.map((candidate, index) => <li key={index}>{fieldText(candidate)}</li>)}</ul>
+      </details>}
+      {components.length > 0 && <details>
+        <summary>识别金额依据（{components.length}）</summary>
+        <ul>{components.map((candidate, index) => <li key={index}>{fieldText(candidate)}</li>)}</ul>
+      </details>}
     </Space>
   }
   return String(value)
@@ -1010,7 +1030,8 @@ export default function Intake() {
             {selected.warnings?.length > 0 && <Alert type="warning" showIcon message="需要核对" description={selected.warnings.join('；')} />}
             <List size="small" bordered dataSource={Object.entries(selected.extracted_fields || {})}
               locale={{ emptyText: '暂无可确认的识别字段，请核对原件' }}
-              renderItem={([name, value]) => <List.Item><strong style={{ minWidth: 145 }}>{name === 'total_amount' && selected.document_type === 'expense_split' ? '本企业承担金额' : fieldLabels[name] || name}</strong>{fieldText(value)}</List.Item>} />
+              renderItem={([name, value]) => <List.Item><strong style={{ minWidth: 145 }}>{recognitionLabel(name, value, selected.document_type)}</strong>{fieldText(value,
+                ['total_amount', 'transaction_amount', 'original_amount', 'currency', 'original_currency'].includes(name))}</List.Item>} />
             {selected.voucher_id && <Button href={`/vouchers/${selected.voucher_id}`}>查看关联凭证</Button>}
             {selected.expense_claim_id && <Button onClick={() => navigate('/expense')}>前往费用报销（#{selected.expense_claim_id}）</Button>}
           </Space> : <Empty description="选择左侧文件查看识别结果" />}

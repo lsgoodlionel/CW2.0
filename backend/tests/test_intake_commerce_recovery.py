@@ -161,6 +161,8 @@ def test_card_original_currency_label_can_wrap_without_overwriting_bill_amount()
     assert "transaction_amount" not in fields
     supplement(fields,[_ocr_block("消费",20,40,55),_ocr_block("¥598.57",21,72,160)],"image:ocr")
     assert fields["transaction_amount"]["value"]=="598.57"
+    assert fields["transaction_amount"]["source"]=="image:ocr:consumption-row"
+    assert fields["currency"]["value"]=="CNY"
     assert fields["original_currency"]["value"]=="USD"
     assert not fields["transaction_amount"].get("conflicts")
     assert _document_type(fields,[])=="payment_proof"
@@ -184,3 +186,22 @@ def test_order_tender_row_separates_total_from_item_and_tax_without_confirming_p
     incomplete=extract_text_fields(text,"image:ocr")
     supplement(incomplete,[b for b in blocks if b[0]!="订单号"],"image:ocr")
     assert incomplete["total_amount"].get("conflicts")
+
+
+def test_rerecognition_promotes_located_amount_and_keeps_legacy_evidence():
+    from app.intake_ocr_layout import merge_located_amount
+    from app.intake_service import validation_warnings
+
+    legacy = {"value": "0.99", "source": "image:ocr", "original_text": "US$0.99"}
+    total = {"value": "10.98", "source": "image:ocr:tender-row", "original_text": "US$10.98",
+             "position": {"box": _ocr_block("US$10.98", 480, 328, 92)[1]},
+             "non_total_candidates": [legacy]}
+    updated = merge_located_amount("total_amount", legacy, total)
+    assert updated == {**total, "conflicts": [legacy]}
+    assert validation_warnings({"total_amount": updated})
+    assert merge_located_amount("total_amount", updated, total) == updated
+    other_located = {**total, "value": "11.98", "original_text": "US$11.98"}
+    conflict = merge_located_amount("total_amount", updated, other_located)
+    assert conflict["value"] == "10.98"
+    assert [item["value"] for item in conflict["conflicts"]] == ["0.99", "11.98"]
+    assert merge_located_amount("total_amount", legacy, {**total, "position": None}) is None
