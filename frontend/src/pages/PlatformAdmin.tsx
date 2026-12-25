@@ -3,7 +3,7 @@ import {
   Card, Tabs, Table, Tag, Button, Space, Modal, Form, Input, Select, Popconfirm,
   message, Switch, DatePicker, InputNumber, Alert, Collapse,
 } from 'antd'
-import { PlusOutlined } from '@ant-design/icons'
+import { EditOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { http } from '../api'
 import PlatformPayments from './PlatformPayments'
@@ -15,7 +15,7 @@ import PlatformNotifications from './PlatformNotifications'
 import PlatformBackups from './PlatformBackups'
 import PlatformAgreements from './PlatformAgreements'
 import DataLifecycle from './DataLifecycle'
-import {planModuleNames,planSuggestions,type ComparablePlan} from './SubscriptionPlanComparison'
+import {describePlanModules,planModuleNames,planSuggestions,type ComparablePlan} from './SubscriptionPlanComparison'
 import {useSearchParams} from 'react-router-dom'
 
 // 平台管理返回结构(本地 interface,后端契约见页面头部说明,不改生成文件)
@@ -431,15 +431,29 @@ function PlanTab({ plans, reload }: { plans: PlatformPlan[]; reload: () => Promi
       restrictModules:value.plan_limits?.modules!=null})
   }
   return <>
-    <Alert type="info" showIcon message="月/年周期且价格大于0的启用套餐可在线购买；人工约定或0元套餐不进入收银台。价格、人数、周期在下单时冻结，目录改价不追溯改旧订单/订阅。支付管理配置并启用通道后，租户管理员可在“套餐与支付”购买。停用套餐阻止新选择，保留既有订单与订阅。" style={{ marginBottom: 12 }} />
+    <Alert type="info" showIcon message="月/年周期且价格大于0的启用套餐可在线购买；人工约定或0元套餐不进入收银台。价格、周期和权益在下单时冻结，修改目录不追溯调整既有订单或订阅。支付管理配置并启用通道后，租户管理员可在“套餐与支付”购买。停用套餐阻止新选择，保留既有订单与订阅。" style={{ marginBottom: 12 }} />
     <Button onClick={() => open()} style={{ marginBottom: 12 }}>新增套餐</Button>
-    <Table rowKey="code" dataSource={plans} pagination={false} columns={[
-      { title: '编码', dataIndex: 'code' }, { title: '名称', dataIndex: 'name' },
-      { title: '人数上限', dataIndex: 'max_users', render: v => v || '不限' },
-      { title: '参考价格（元）', dataIndex: 'price' },
-      { title: '周期', dataIndex: 'billing_cycle', render: v => ({ manual: '人工约定', month: '月', year: '年' }[v as string] || v) },
-      { title: '状态', dataIndex: 'is_active', render: v => v ? '启用' : '停用' },
-      { title: '说明', dataIndex: 'note' }, { title: '操作', render: (_, p) => <a onClick={() => open(p)}>编辑</a> },
+    <Table rowKey="code" dataSource={plans} pagination={false} scroll={{x:1120}} columns={[
+      { title: '套餐', width: 175, render: (_, p) => <Space direction="vertical" size={2}>
+        <strong>{p.name}</strong><small style={{overflowWrap:'anywhere'}}>{p.code}</small>
+      </Space> },
+      { title: '参考价格（元）', dataIndex: 'price', width: 105 },
+      { title: '周期', dataIndex: 'billing_cycle', width: 85, render: v => ({ manual: '人工约定', month: '月', year: '年' }[v as string] || v) },
+      { title: '状态', dataIndex: 'is_active', width: 65, render: v => v ? '启用' : '停用' },
+      { title: '套餐额度', width: 185, render: (_, p) => <Space direction="vertical" size={2}>
+        <span>启用人数 {p.max_users || '不限'}</span>
+        <span>账号总数（含停用） {p.plan_limits?.max_members || '不限'}</span>
+        <span>每月手工凭证 {p.plan_limits?.monthly_manual_vouchers ? `${p.plan_limits.monthly_manual_vouchers} 张` : '不限'}</span>
+      </Space> },
+      { title: '扩展功能', width: 165, render: (_, p) => {
+        const modules = describePlanModules(p.plan_limits)
+        return p.plan_limits?.modules == null
+          ? <>全部扩展功能<br />{modules.available.join('、')}</>
+          : modules.summary
+      } },
+      { title: '说明', dataIndex: 'note' },
+      { title: '操作', width: 125, fixed: 'right', render: (_, p) =>
+        <Button icon={<EditOutlined />} aria-label={`编辑套餐：${p.name}`} onClick={() => open(p)}>编辑套餐</Button> },
     ]} />
     <Modal title="维护套餐" open={editing !== null} onCancel={() => setEditing(null)} onOk={async () => {
       const v = await form.validateFields()
