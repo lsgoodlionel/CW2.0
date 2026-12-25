@@ -8,7 +8,7 @@ import BillingAftercare from './BillingAftercare'
 import AgreementConsent from '../components/AgreementConsent'
 import SubscriptionRenewal from './SubscriptionRenewal'
 import SubscriptionOrderDetail from './SubscriptionOrderDetail'
-import SubscriptionPlanComparison,{type ComparablePlan} from './SubscriptionPlanComparison'
+import SubscriptionPlanComparison,{describePlanModules,type ComparablePlan,type PlanLimits} from './SubscriptionPlanComparison'
 
 export default function Subscription(){
  const [data,setData]=useState<any>(null),[plan,setPlan]=useState<string>(),[provider,setProvider]=useState<string>(),[quote,setQuote]=useState<any>(null),[replace,setReplace]=useState(false),[busy,setBusy]=useState(false),[checkout,setCheckout]=useState<any>(null),[selected,setSelected]=useState<any>(null)
@@ -33,6 +33,9 @@ export default function Subscription(){
  async function create(){if(!quote || !provider)return;setBusy(true);try{const r=await http.post('/billing/orders',{plan_code:plan,provider,idempotency_key:retry.current,accept_replace_period:replace,quote_token:quote.quote_token,replacement_for:parent,agreements});setParent(undefined);await load();await pay(r.data)}finally{setBusy(false)}}
  async function restart(o:any){setParent(o.order_no);setPlan(o.plan_code);setProvider(o.provider);retry.current=crypto.randomUUID();const r=await http.post('/billing/quote',{plan_code:o.plan_code});setQuote(r.data);setReplace(false);message.info('已带入当前报价，请核对后创建新订单')}
  function archive(o:any){Modal.confirm({title:o.tenant_hidden?'恢复订单显示？':'隐藏过期订单？',content:'保留到账核对和审计记录；隐藏不会关闭第三方交易，延迟到账仍正常处理。',onOk:async()=>{await http.post('/billing/orders/'+o.order_no+'/archive',{hidden:!o.tenant_hidden});await load()}})}
+ const currentLimits:PlanLimits|null|undefined=data?.current.plan_limits
+ const currentModules=describePlanModules(currentLimits)
+ const manualVoucherLimit=currentLimits?.monthly_manual_vouchers
  const days=data?.expiry_reminder?.days_to_expiry
  const currentPlan=data?.plans.find((p:any)=>p.code===data.current.plan&&p.is_active&&['month','year'].includes(p.billing_cycle)&&Number(p.price)>0)
  const pending=data?.pending_manual_order
@@ -49,12 +52,18 @@ export default function Subscription(){
  if(params.get('order_detail'))return <SubscriptionOrderDetail number={params.get('order_detail')!} onPay={o=>{setParams(previous=>{const next=new URLSearchParams(previous);next.delete('order_detail');return next});void pay(o)}} onBack={()=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete('order_detail');return next})}/>
  return <Space direction="vertical" style={{width:'100%'}}>
   <Alert type="info" showIcon message="当前租户的套餐与支付" description="仅本租户管理员可操作。价格、配额和周期由服务端核定，支付完成后由验签回调或主动查单确认；收银台返回页面、付款截图不能作为已到账依据。"/>
-  <Card title="当前订阅" extra={<Button onClick={()=>void load()}>刷新</Button>}><Descriptions column={2}>
+  <Card title="当前订阅" extra={<Button onClick={()=>void load()}>刷新</Button>}>
+   <Typography.Paragraph type="secondary">以下权益按本企业当前订阅记录显示。下方可购套餐使用最新目录。</Typography.Paragraph>
+   <Descriptions column={{xs:1,sm:2}}>
     <Descriptions.Item label="套餐">{data?.plans.find((p:any)=>p.code===data.current.plan)?.name || data?.current.plan}</Descriptions.Item>
     <Descriptions.Item label="有效期至">{data?.current.expires_at || (data?'人工不限期':'加载中')}</Descriptions.Item>
     <Descriptions.Item label="剩余服务期">{days==null?'无固定期限或待核实':days===0?'今天到期，当日仍有效':days<0?'已到期 '+(-days)+' 天':'距到期日 '+days+' 天'}</Descriptions.Item>
     <Descriptions.Item label="到期提醒邮件">{data?.expiry_reminder?.email_status||'正在核对'}</Descriptions.Item>
-    <Descriptions.Item label="人数上限">{data?.current.max_users || '不限'}</Descriptions.Item>
+    <Descriptions.Item label="启用人数上限">{data ? data.current.max_users || '不限' : '—'}</Descriptions.Item>
+    <Descriptions.Item label="账号总数上限（含停用）">{data ? currentLimits?.max_members || '不限' : '—'}</Descriptions.Item>
+    <Descriptions.Item label="每月手工凭证">{data ? manualVoucherLimit ? `当月凭证达到 ${manualVoucherLimit} 张后停增` : '不限' : '—'}</Descriptions.Item>
+    <Descriptions.Item label="已开通的扩展功能" span="filled">{data ? currentModules.available.join('、') || '仅基础账务' : '—'}</Descriptions.Item>
+    <Descriptions.Item label="未开通的扩展功能" span="filled">{data ? currentModules.unavailable.join('、') || '无' : '—'}</Descriptions.Item>
     <Descriptions.Item label="状态">{paused?'已停用':days!=null&&days<0?'已到期':({trial:'试用',active:'有效',expired:'已到期',suspended:'已停用'} as any)[data?.current.status]}</Descriptions.Item>
   </Descriptions>
   {data&&<Space direction="vertical">
@@ -63,7 +72,7 @@ export default function Subscription(){
     {paused?'租户已停用，请联系平台核验。':pending?'已有待付款订单，请先核对原单，避免重复下单。':!data.current.expires_at?'当前为人工不限期，改为付费周期须核对替换规则。':!currentPlan?'原套餐不在当前可售目录中，请自行选择。':'此入口仅预选套餐和普通支付方式，核对报价与协议后再下单。'}
   </Space>}</Card>
   {selected?.awaiting_payment_time&&<Alert type="info" showIcon message="正在从官方网关重新核对支付时间与套餐生效结果" description="请勿重复付款。页面每10秒核对，最多12次；取得有效支付时间后按订单快照自动续办，已经生效的订单不会重复发放。仍未解决时可点击订单的核对到账，或联系平台检查具体例外。"/>}
-  <div ref={purchase}><Card title="购买或续费">
+  <div ref={purchase}><Card title="可购套餐 · 购买或续费">
    {parent && <Alert type="info" closable onClose={()=>setParent(undefined)} message={'重新发起订单：'+parent} description="按当前价格重新报价。若旧单和新单均到账，重复权益转平台人工处理，不重复延长订阅。"/>}
    <Space direction="vertical" style={{width:'100%'}}>
     <SubscriptionPlanComparison plans={(data?.plans || []).filter((p:ComparablePlan)=>p.is_active && ['month','year'].includes(p.billing_cycle) && Number(p.price)>0)}

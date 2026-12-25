@@ -5,6 +5,18 @@ export const planModuleNames = {
 }
 type PlanModule = keyof typeof planModuleNames
 export type PlanLimits = {max_members:number;monthly_manual_vouchers:number;modules:PlanModule[]|null}
+
+export function describePlanModules(limits?:PlanLimits|null) {
+ const modules=limits?.modules
+ const choices=Object.entries(planModuleNames) as [PlanModule,string][]
+ const available=choices.filter(([module])=>modules==null||modules.includes(module)).map(([,name])=>name)
+ const unavailable=choices.filter(([module])=>modules!=null&&!modules.includes(module)).map(([,name])=>name)
+ return {
+  available,
+  unavailable,
+  summary: modules==null?'全部':available.join('、')||'仅基础账务',
+ }
+}
 export const planSuggestions:Record<string,{seats:number;limits:PlanLimits}> = {
  standard:{seats:3,limits:{max_members:5,monthly_manual_vouchers:200,modules:[]}},
  pro:{seats:10,limits:{max_members:15,monthly_manual_vouchers:1500,modules:['expense_apply','expense','contract']}},
@@ -26,8 +38,7 @@ export default function SubscriptionPlanComparison({plans,selected,onSelect}:{
   {title:'账号总数（含停用）',render:(_,p)=>p.plan_limits?.max_members||'不限'},
   {title:'手工新增凭证',render:(_,p)=>p.plan_limits?.monthly_manual_vouchers?
    `当月凭证达到 ${p.plan_limits.monthly_manual_vouchers} 张后停增`:'不限'},
-  {title:'可录入与处理的扩展功能',render:(_,p)=>p.plan_limits?.modules==null?'全部':
-   p.plan_limits.modules.map(module=>planModuleNames[module]).join('、')||'仅基础账务'},
+  {title:'可录入与处理的扩展功能',render:(_,p)=>describePlanModules(p.plan_limits).summary},
   {title:'套餐说明',dataIndex:'note'},
   {title:'选择',render:(_,p)=><Button size="small" type={selected===p.code?'primary':'default'}
    onClick={()=>onSelect(p.code)}>{selected===p.code?'已选':'选择套餐'}</Button>},
