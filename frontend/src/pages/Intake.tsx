@@ -76,7 +76,7 @@ export type UploadItem = {
   related_ids?: number[]
   prior_voucher_ids?: number[]
 } & (
-  | { status: 'draft'; voucher_id: number; existing: boolean; matched_rule?: {name:string} }
+  | { status: 'draft'; voucher_id: number; existing: boolean; supplemented?:boolean; matched_rule?: {name:string} }
   | { status: 'prefill'; business_context: string; issues: string[] }
   | { status: 'review'; issues?: string[] }
   | { status: 'related'; group_id: number; issues?: string[] }
@@ -90,7 +90,7 @@ interface Reconciliation {
   open_prefill?:boolean
   invoice_id:number|null
   document_ids:number[]
-  action:'draft'|'claim'|null
+  action:'draft'|'claim'|'supplement'|null
   context:string
   evidence:string[]
   issues:string[]
@@ -330,7 +330,7 @@ export default function Intake() {
     if (data.status === 'draft') {
       const rule = data.matched_rule?.name
       const related = data.related_ids?.length ? '，已并入此前原件 '+data.related_ids.join('、') : ''
-      message.success(data.existing ? '已找到原件对应的待复核草稿' :
+      message.success(data.supplemented ? '已补入原待复核草稿' : data.existing ? '已找到原件对应的待复核草稿' :
         `已生成待复核草稿${rule ? ' · ' + rule : ''}${related}`)
       navigate('/vouchers/'+data.voucher_id)
     } else if (data.status === 'claim_draft') {
@@ -993,7 +993,7 @@ export default function Intake() {
             <span>原件 {m.document_ids.join('、')} · {m.context} · {m.evidence.join(' / ')}</span>
             {m.proposal && <span>{m.proposal.voucher_date} · {m.proposal.note} · {m.proposal.matched_rule?.name}</span>}
             {m.action ? <Button disabled={applying} onClick={() => applyMatches([m])}>
-              {m.action === 'claim'?'补到报销单':'创建待复核草稿'}</Button> :
+              {m.action === 'claim'?'补到报销单':m.action==='supplement'?'补入原待复核草稿':'创建待复核草稿'}</Button> :
               <span><Tag color="orange">例外</Tag>{m.issues.join(' / ')}</span>}
             {!m.action && (m.evidence.length>0 || m.open_prefill) && <Button onClick={() => navigate('/vouchers/new?'+new URLSearchParams({
               intakeDocumentIds:m.document_ids.join(','), businessContext:m.context,

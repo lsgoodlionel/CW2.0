@@ -33,6 +33,7 @@ def test_whole_order_group_and_manual_proposal(ledger):
     result = relation_candidates(db, docs[::-1], {docs[-1].id})
     assert len(result) == 1 and result[0]["strength"] == "strong" and not result[0]["missing"]
     assert result[0]["document_ids"] == sorted(d.id for d in docs)
+    assert all(item["present"] for item in result[0]["checklist"])
     proposal = manual_proposal(db, docs, REASON)
     assert proposal["ready_to_save"], proposal["missing"]
     assert len(proposal["entries"]) == 3
@@ -217,3 +218,35 @@ def test_counterparty_auto_prepare_respects_permissions_identity_inactive_and_id
     assert prepare(db,1,[invoice],root)==0 and not saved.is_active
     change(invoice,seller_name='同税号不同抬头')
     assert prepare(db,1,[invoice],root)==0 and saved.name=='合成供应商乙'
+
+
+def test_rank_original_currency_clue_ahead_of_filename_without_promoting_it(ledger):
+    db, doc, _ = ledger
+    order = doc("order", currency="USD", total_amount="19.99", order_date="2026-11-20")
+    order.original_name = "07_境外软件订单.jpg"
+    filename = doc("payment_proof", original_currency="EUR", original_amount="19.99", transaction_on="2026-11-20")
+    filename.original_name = "07_消费截图.png"
+    actual = doc("payment_proof", original_currency="USD", original_amount="19.99",
+                 transaction_amount="142.11", transaction_on="2026-11-21")
+    ranked = relation_candidates(db, [order, filename, actual], {order.id})
+    assert ranked[0]["document_ids"] == [order.id, actual.id]
+    assert any("原币币种" in reason for reason in ranked[0]["reasons"])
+    assert all(row["strength"] == "weak" for row in ranked)
+    assert not any("原币币种" in reason for reason in ranked[1]["reasons"])
+    checklist = {item["label"]:item["present"] for item in ranked[0]["checklist"]}
+    assert checklist == {"发票或其他业务凭据":False,"结算或报销依据":False,
+                         "订单或业务明细":True,"原币、本币及汇率依据":False}
+    assert not manual_proposal(db, [order, actual], REASON)["ready_to_save"]
+
+
+def test_ride_platform_clue_does_not_link_solely_by_brand(ledger):
+    db, doc, _ = ledger
+    invoice = doc("invoice", description="交通运输服务客运服务费", seller_name="享道出行合成商家",
+                  total_amount="101.69", buyer_name="本企业")
+    trip = doc("travel_itinerary", travel_platform="享道", total_amount="101.69")
+    row, = relation_candidates(db, [invoice, trip], {trip.id})
+    assert row["strength"] == "weak"
+    assert "出行平台与销方名称线索一致，仅供核对" in row["reasons"]
+    assert not manual_proposal(db, [invoice, trip], REASON)["ready_to_save"]
+    change(trip,total_amount="102.00")
+    assert not relation_candidates(db, [invoice, trip], {trip.id})

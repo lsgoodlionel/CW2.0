@@ -1,4 +1,5 @@
 """同批独立归组、跨批次补件和失败重试。"""
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -211,3 +212,93 @@ def test_real_xml_upload_batch_and_later_supplement_http(tmp_path, monkeypatch):
         assert db.query(models.Voucher).filter_by(status="draft").count() == 2
         assert db.query(models.Attachment).count() == 4
     engine.dispose()
+
+
+def test_two_batches_produce_one_draft_and_supplement_reuses_it(ledger):
+    from app.intake_guard import IntakePostingReview
+    db, doc, invoice = ledger
+    original_batch = IntakeBatch(tenant_id=1, idempotency_key="original", status="finished")
+    extra_batch = IntakeBatch(tenant_id=1, idempotency_key="extra", status="open")
+    db.add_all([original_batch, extra_batch])
+    db.flush()
+    invoice.batch_id = original_batch.id
+    accepted = acceptance(doc)
+    accepted.batch_id = original_batch.id
+    itinerary = doc("travel_itinerary", reference_invoice_no="12345678", total_amount="200.00")
+    itinerary.batch_id = extra_batch.id
+    completed = upload(db, invoice, accepted)
+    assert completed["status"] == "draft", completed
+    assert set(completed["document_ids"]) == {invoice.id, accepted.id, itinerary.id}
+    voucher = db.get(models.Voucher, completed["voucher_id"])
+    assert voucher.status == "draft" and len(voucher.attachments) == 3
+    assert voucher.total_debit == voucher.total_credit == 200
+    before = [(e.account_id, e.debit, e.credit) for e in voucher.entries]
+    assert upload(db, itinerary)["existing"]
+
+    order = doc("order", order_no="ORDER123", total_amount="200.00")
+    order.batch_id = extra_batch.id
+    late = upload(db, invoice, order)
+    assert late["status"] == "draft" and late["supplemented"] and late["voucher_id"] == voucher.id, late
+    db.refresh(voucher)
+    assert len(voucher.attachments) == 4
+    assert [(e.account_id, e.debit, e.credit) for e in voucher.entries] == before
+    assert upload(db, order)["existing"] and db.query(models.Voucher).count() == 1
+    assert db.query(models.OperationLog).filter_by(action="自动补入凭证附件").count() == 1
+
+    review = db.query(IntakePostingReview).filter_by(voucher_id=voucher.id).one()
+    review.reviewed_at = datetime(2026, 12, 20)
+    protected = doc("order", order_no="ORDER123", total_amount="200.00")
+    assert upload(db, protected)["status"] == "review"
+    assert protected.voucher_id is None
+
+
+@pytest.mark.parametrize("problem", ["weak", "amount", "currency", "ambiguous", "duplicate_support", "cross_tenant", "recorded"])
+def test_supplement_conflict_leaves_original_and_requires_review(ledger, problem):
+    db, doc, invoice = ledger
+    result = upload(db, acceptance(doc))
+    voucher = db.get(models.Voucher, result["voucher_id"])
+    fields = {"order_no": "ORDER123", "total_amount": "200.00"}
+    if problem == "weak":
+        fields.pop("order_no")
+    elif problem == "amount":
+        fields["total_amount"] = "201.00"
+    elif problem == "currency":
+        fields["currency"] = "USD"
+    elif problem == "ambiguous":
+        duplicate = doc("invoice", order_no="ORDER123", invoice_no="87654321", total_amount="201.00")
+        assert duplicate.id != invoice.id
+    elif problem == "duplicate_support":
+        doc("order", **fields)
+    elif problem == "cross_tenant":
+        fields["buyer_name"] = "另一账套"
+    elif problem == "recorded":
+        voucher.status = "posted"
+    support = doc("order", **fields)
+    assert upload(db, support)["status"] in {"review", "prefill"}
+    assert support.voucher_id is None and db.query(models.Voucher).count() == 1
+    assert len(voucher.attachments) == 2
+
+
+def test_uploading_only_auxiliary_rechecks_older_pending_group(ledger):
+    db, doc, invoice = ledger
+    accepted = acceptance(doc)
+    original = IntakeBatch(tenant_id=1, idempotency_key="older", status="open")
+    later = IntakeBatch(tenant_id=1, idempotency_key="later", status="open")
+    db.add_all([original, later])
+    db.flush()
+    invoice.batch_id = accepted.batch_id = original.id
+    itinerary = doc("travel_itinerary", reference_invoice_no="12345678", total_amount="200.00")
+    itinerary.batch_id = later.id
+    result = upload(db, itinerary)
+    assert result["status"] == "draft", result
+    assert set(result["document_ids"]) == {invoice.id, accepted.id, itinerary.id}
+    assert db.query(models.Voucher).count() == 1
+
+
+def test_linked_travel_material_stays_with_group_when_payment_missing(ledger):
+    db, doc, invoice = ledger
+    itinerary = doc("travel_itinerary", reference_invoice_no="12345678", total_amount="200.00")
+    result = upload(db, itinerary)
+    assert result["status"] in {"review", "prefill"}, result
+    assert result["document_ids"] == [invoice.id, itinerary.id]
+    assert not db.query(models.Voucher).count()

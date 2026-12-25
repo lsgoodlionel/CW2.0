@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, List, Space, Tag, Typography } from 'antd'
 import { http } from '../api'
-type Candidate={document_ids:number[];reasons:string[];strength:string;missing:string[]}
+type ChecklistItem={label:string;present:boolean;hint:string}
+type Candidate={document_ids:number[];reasons:string[];strength:string;missing:string[];checklist?:ChecklistItem[]}
 type Group={group_id:string;document_ids:number[];reason:string;voucher_ids:number[]}
 export default function RelationSuggestions({ids,revision,disabled,choose}:{ids:number[];revision:number;disabled:boolean;choose:(ids:number[],reason:string)=>Promise<void>}) {
   const [candidates,setCandidates]=useState<Candidate[]>([])
@@ -30,7 +31,7 @@ export default function RelationSuggestions({ids,revision,disabled,choose}:{ids:
   if(!error && !candidates.length && !groups.length)return null
   return <Card title="多附件关联与待补证业务" size="small">
     {error && <Alert type="warning" message={error} action={<Button onClick={()=>setReload(v=>v+1)}>重试</Button>}/>}
-    <Typography.Paragraph type="secondary">同一组只计算真实业务金额，发票、订单、回单及审批材料不重复相加。弱线索先核对，再确认关联。</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">同一组只计算真实业务金额，发票、订单、回单及审批材料不重复相加。建议按编号及其他依据排序。材料清单只列收集进度，归属和制证条件另行核对。</Typography.Paragraph>
     <List size="small" dataSource={groups} renderItem={g=><List.Item><Space wrap>
       <Tag>已保存关联，待补证</Tag><span>{g.document_ids.map(i=>'#'+i).join('、')} · {g.reason}</span>
       <Button disabled={disabled} onClick={()=>void select(g.document_ids,g.reason)}>继续核对</Button>
@@ -42,6 +43,13 @@ export default function RelationSuggestions({ids,revision,disabled,choose}:{ids:
         <Button disabled={disabled} onClick={()=>void select(c.document_ids,'已核对关联依据：'+c.reasons.join('；'))}>核对并关联</Button>
       </Space>
       <span>{c.reasons.join('；')}</span>
+      {!!c.checklist?.length && <details>
+        <summary>材料清单（{c.checklist.filter(item=>item.present).length}/{c.checklist.length} 已见）</summary>
+        <ul>{c.checklist.map(item=><li key={item.label}>
+          <Tag color={item.present?'blue':'orange'}>{item.present?'已见原件':'待补或核对'}</Tag>
+          <span>{item.label}</span><Typography.Text type="secondary">　{item.hint}</Typography.Text>
+        </li>)}</ul>
+      </details>}
       {!!c.missing.length && <Typography.Text type="warning">{c.missing.join('；')}</Typography.Text>}
     </Space></List.Item>}/>
   </Card>

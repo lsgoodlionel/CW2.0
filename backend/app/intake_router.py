@@ -481,11 +481,22 @@ def reconcile_preview(payload: DocumentSelection, db: Session = Depends(get_db),
     return reconcile(db, _tenant_id(), payload.document_ids, _can_match_claim(user))
 
 
+def _lock_intake_tenant(db, tenant):
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        db.scalar(select(models.CompanyInfo.id).where(
+            models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
+
+
 @router.post("/groups/reconcile/apply")
 def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user=Depends(current_user)):
     from .intake_reconcile import reconcile, verify_sources
     _guard(user, "view")
     tenant = _tenant_id()
+    _lock_intake_tenant(db, tenant)
     docs = _load_documents(db, payload.document_ids)
     if payload.claim_id and _can_match_claim(user):
         db.scalar(select(models.ExpenseClaim).where(models.ExpenseClaim.tenant_id == tenant,
@@ -499,6 +510,12 @@ def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user
         return confirm_claim_attachment(AttachClaimSelection(document_ids=payload.document_ids,
                                         expense_claim_id=payload.claim_id), db, user)
     _guard(user, "create")
+    if rows[0]["action"] == "supplement":
+        _guard(user, "edit")
+        from .intake_supplements import attach_existing
+        voucher_id = attach_existing(db, docs, rows[0]["target_voucher_id"])
+        db.commit()
+        return dict(voucher_id=voucher_id, status="draft", existing=True, supplemented=True)
     return _save_reconciled_draft(db, payload.document_ids, rows[0]["proposal"])
 
 
@@ -583,7 +600,7 @@ def _review_step(row, docs):
     return "请核对原件类型、编号和归属，补齐同笔业务的相关附件后重新匹配。"
 
 
-def _finish_group(db, row, members, selected, include_related, overlap):
+def _finish_group(db, row, members, selected, include_related, overlap, user):
     from .intake_reconcile import verify_sources
 
     keys = row["document_ids"]
@@ -598,6 +615,18 @@ def _finish_group(db, row, members, selected, include_related, overlap):
     if overlap:
         issues.append("原件同时出现在多组业务，请先确认唯一归属")
         return readonly
+    if row["action"] == "supplement" and not issues:
+        from .intake_supplements import attach_existing
+        try:
+            _guard(user, "edit")
+        except HTTPException:
+            issues.append("补入原凭证需要凭证编辑权限，请交财务人员处理")
+            return readonly
+        with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as group:
+            voucher_id = attach_existing(group, _load_documents(group, keys), row["target_voucher_id"])
+            group.commit()
+        return dict(status="draft", voucher_id=voucher_id, existing=True, supplemented=True,
+                    document_ids=keys, evidence=row["evidence"])
     if not row["open_prefill"] or row["action"] == "claim":
         return readonly
     readonly.update(status="prefill", business_context=row["context"])
@@ -612,7 +641,9 @@ def _finish_group(db, row, members, selected, include_related, overlap):
             isinstance(marker := (d.extracted_fields or {}).get("_manual_relation"), dict)
             and marker.get("group_id") == group_id and d.sha256 in marker.get("hashes", []) for d in members)
         # 补传仅可向前找已收集的原件。拒绝吸入并发新增、已归属或待重识别的资料。
-        if ((not confirmed_group and (not include_related or (extra and max(extra) >= max(selected.intersection(keys)))))
+        economic_extra = extra - set(row.get("support_ids", []))
+        if ((not confirmed_group and (not include_related or
+                (economic_extra and max(economic_extra) >= max(selected.intersection(keys)))))
                 or any(d.status not in ("needs_review", "recognized", "unassigned")
                        or d.expense_claim_id or d.voucher_id for d in members)):
             issues.append("关联到其他原件，请核对全部附件后再制证")
@@ -634,13 +665,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
     _guard(user, "create")
     tenant = _tenant_id()
     ids = payload.document_ids
-    if db.get_bind().dialect.name == "sqlite":
-        connection = db.connection()
-        if not connection.connection.driver_connection.in_transaction:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-    else:
-        db.scalar(select(models.CompanyInfo.id).where(
-            models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
+    _lock_intake_tenant(db, tenant)
     docs = _load_documents(db, ids)
     from .financial_automation import prepare_defaults
     defaults = prepare_defaults(db, tenant, '/api/intake/groups/complete-upload')
@@ -687,7 +712,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         try:
             items.append(_finish_group(db, row, [by_id[key] for key in keys], selected,
                                        getattr(payload, "include_related", False),
-                                       any(used[key] > 1 for key in keys)))
+                                       any(used[key] > 1 for key in keys), user))
         except (HTTPException, IntegrityError, ValidationError) as exc:
             if isinstance(exc, HTTPException) and (not multi or exc.status_code not in (400, 404, 409, 422)):
                 raise
@@ -698,9 +723,19 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
             items.append(dict(status="review", document_ids=keys, issues=[detail]))
     from .intake_expense_defaults import prepare as prepare_expense
     claim_drafts=prepare_expense(db,tenant,[row for row in rows if getattr(payload,'include_related',False) or set(row['document_ids'])<=selected],by_id,user)
+    if any(item.get("supplemented") for item in items):
+        supplements = {item["voucher_id"]: item for item in items if item.get("supplemented")}
+        merged = []
+        for item in items:
+            supplement = supplements.get(item.get("voucher_id"))
+            if supplement is not None and supplement is not item and item.get("existing"):
+                supplement["document_ids"] = sorted(set(supplement["document_ids"] + item["document_ids"]))
+            else:
+                merged.append(item)
+        items = merged
     claimed={key for item in claim_drafts for key in item['document_ids']}
     items=[item for item in items if not claimed.intersection(item['document_ids'])]+claim_drafts
-    if defaults['created'] or prepared_customers or claim_drafts or any(item["status"] == "draft" and not item["existing"] for item in items):
+    if defaults['created'] or prepared_customers or claim_drafts or any(item["status"] == "draft" and (not item["existing"] or item.get("supplemented")) for item in items):
         db.commit()
         db.expire_all()
     if len(items) == 1:

@@ -101,3 +101,49 @@ def test_short_description_cannot_hide_two_distinct_long_items_and_retries_are_b
     for _ in range(10):result=merge(result,ocr)
     assert len(result['equivalent_candidates'])<=3
     assert all('equivalent_candidates' not in c for c in result['equivalent_candidates'])
+
+
+def test_itinerary_keeps_explicit_invoice_reference_and_actual_period():
+    fields=extract_text_fields(
+        '网约车行 程 单\n关联发票号码：12345678901234567890\n'
+        '行程起止日期：2026 年 9 月 1 日 ～ 2026 年 9 月 2 日\n'
+        '行程总金额：101.69元', 'pdf:ocr:page2')
+    assert _document_type(fields,[]) == 'travel_itinerary'
+    assert fields['reference_invoice_no']['value'] == '12345678901234567890'
+    assert fields['total_amount']['value'] == '101.69'
+    assert fields['service_period']['value'] == '2026-09'
+    assert 'invoice_no' not in fields and 'occurred_on' not in fields and 'payer_name' not in fields
+
+
+def test_ocr_order_uses_paid_row_never_discount_or_unrelated_amount():
+    from app.intake_ocr_layout import supplement
+
+    def block(text,x,y,width):
+        return text, [[x,y],[x+width,y],[x+width,y+18],[x,y+18]]
+
+    fields=extract_text_fields('订单编号 SYNORDER12345', 'image:ocr')
+    blocks=[
+        block('合计 ¥812.10',410,140,120),
+        block('¥71.63',520,201,55),
+        block('实付款',20,200,55),
+        block('共减 ¥17.97',290,200,105),
+        block('合计',455,200,45),
+    ]
+    supplement(fields,blocks,'image:ocr')
+    assert fields['total_amount']['value']=='71.63'
+    assert fields['total_amount']['source']=='image:ocr:paid-row'
+    assert 'transaction_amount' not in fields and 'payer_name' not in fields
+
+    missing=extract_text_fields('订单编号 SYNORDER12345', 'image:ocr')
+    supplement(missing, [b for b in blocks if b[0]!='合计'], 'image:ocr')
+    assert 'total_amount' not in missing
+
+
+def test_ride_recognizer_salvages_missing_heading_without_treating_application_date_as_trip():
+    fields=extract_text_fields(
+        '享道出行\n申请日期：2026-09-23\n共 3 笔行程\n合计：¥79.30元\n上车时间 下车时间',
+        'pdf:ocr:page2')
+    assert _document_type(fields,[])=='travel_itinerary'
+    assert fields['travel_platform']['value']=='享道'
+    assert fields['total_amount']['value']=='79.30'
+    assert 'occurred_on' not in fields and 'payer_name' not in fields

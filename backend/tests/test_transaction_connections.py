@@ -103,6 +103,37 @@ def test_gb18030_zip_totals_and_negative_expense_column():
     item=parser.normalized(rows[0]);assert item['amount_fen']==250 and item['direction']=='out' and item['description']=='费用,含逗号'
     with pytest.raises(ValueError):parser.statement_rows(buf.getvalue(),'2088000000000099')
 
+@pytest.mark.parametrize(('details','status'), [
+    ('# 收入合计：0.00元\n# 支出合计：0.00元\n', 'no_data'),
+    (None, 'failed'),
+    ('BROKEN-FUNDS-ROW\n', 'failed'),
+])
+def test_signed_funds_sync_distinguishes_empty_detail_from_wrong_file(connected,monkeypatch,details,status):
+    db,_,_,_,conn=connected
+    conn.settings_json={**conn.settings_json,'sync_mode':'bill'}
+    conn.auto_draft=True
+    db.commit()
+    assert svc.test(db,conn,'2026-12-22')['ok']
+    raw=io.BytesIO()
+    with zipfile.ZipFile(raw,'w') as archive:
+        archive.writestr('统计.csv','业务类型,收入笔数,收入金额,支出笔数,支出金额,备注\n合计,0,0,0,0,')
+        if details is not None:
+            header='账务流水号,业务流水号,商户订单号,商品名称,发生时间,对方账号,收入金额（+元）,支出金额（-元）,账户余额（元）,资金渠道,业务类型,备注'
+            body=f'# 支付宝账务明细查询\n# 支付宝账户编号：{PID}\n{header}\n{details}'
+            archive.writestr('明细.csv',body.encode('gb18030'))
+    payload=raw.getvalue()
+    monkeypatch.setattr(provider,'bill',lambda *_:payload)
+    if status=='no_data':
+        with pytest.raises(ValueError,match='文件不含可识别'):
+            parser.statement_rows(payload,PID)
+        with pytest.raises(ValueError,match='账单商户与当前连接不一致'):
+            parser.statement_rows(payload,'2088000000000099',allow_empty=True)
+    run=svc.sync(db,conn,'2026-12-22')
+    assert run.status==status
+    assert (run.imported,run.duplicate,run.exceptions)==(0,0,0)
+    assert db.query(TransactionStatement).count()==db.query(ExternalTransaction).count()==db.query(models.Voucher).count()==0
+
+
 def test_download_ssrf_and_archive_limits():
     for url in ['http://127.0.0.1/bill','https://dwbillcenter.alipay.com.evil.test/x','https://dwbillcenter.alipay.com@127.0.0.1/x','file:///tmp/x']:
         with pytest.raises(ValueError):provider.safe_download(url)

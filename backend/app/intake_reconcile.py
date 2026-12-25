@@ -257,6 +257,12 @@ def reconcile(db, tenant, ids, can_claim):
         peers[invoice.id] = matched, records_for
         used.update(d.id for d in matched + records_for)
     output, covered = [], set()
+    from . import intake_supplements as supplements
+    by_id = {d.id: d for d in pool}
+    support_links = supplements.candidates(pool)
+    # 补传的是辅助件时，也重新核对尚未制证的凭证主体及付款/验收证据。
+    selected.update(support_links[key].id for key in tuple(selected)
+                    if key in support_links and not support_links[key].voucher_id and not support_links[key].expense_claim_id)
     # 已核对保存的关系须先恢复，后续重识别/补证无需再次选择整组。
     # 关系只证明归属，proposal仍逐次检查付款、税额、期间、科目和专项原件。
     from .intake_manual_groups import relation_rows
@@ -265,6 +271,10 @@ def reconcile(db, tenant, ids, can_claim):
             raise HTTPException(409,"关联候选超过100组，请缩小选择范围")
         covered.update(row["document_ids"])
         _seal_action(row,members)
+        output.append(row)
+    for row, members in supplements.existing_draft_rows(db, tenant, selected, covered, support_links, by_id):
+        covered.update(row["document_ids"])
+        _seal_action(row, members)
         output.append(row)
     from .intake_evidence import joint_rows, later_evidence, payment_gap
     for row, members in joint_rows(db, tenant, pool, selected, can_claim, identities, claims_by_invoice, peers):
@@ -472,8 +482,8 @@ def reconcile(db, tenant, ids, can_claim):
             issues.append("同主体同金额且日期相近，但缺共同订单号，请核对是否同笔付款")
         _seal_action(row, docs)
     unresolved = selected - covered
-    by_id = {doc.id: doc for doc in pool if doc.id in unresolved}
-    for key, doc in sorted(by_id.items()):
+    for key in sorted(unresolved):
+        doc = by_id[key]
         blocked = (doc.voucher_id or doc.expense_claim_id or doc.status == "assigned" or field(doc, "claim_no")
                    or doc.warnings or is_red(doc) or any(isinstance(v, dict) and v.get("conflicts")
                    for v in (doc.extracted_fields or {}).values()))
@@ -506,7 +516,7 @@ def reconcile(db, tenant, ids, can_claim):
                     payment_gap(doc)))
         _seal_action(row, [doc])
         output.append(row)
-    return output
+    return supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
 
 
 def verify_sources(documents):
