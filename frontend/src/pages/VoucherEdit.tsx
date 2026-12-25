@@ -691,7 +691,7 @@ export default function VoucherEdit() {
       {bankTransaction && <Alert type={missingAttachmentKinds.includes('receipt') ? 'warning' : 'info'}
         showIcon style={{ marginBottom: 12 }}
         message="本凭证涉及银行存款：须上传本次交易的银行回单。关联凭证或合同的历史回单仅供查阅，不计作本次回单。" />}
-      {!isEdit && <Text type="secondary">保存凭证后即可上传附件。</Text>}
+      {!isEdit && <Text type="secondary">可先保存已核实的平衡分录为草稿，后续再上传或关联所缺附件。</Text>}
       {isEdit && (
         <>
           {!lockedFields && (!revisionEditing || amendState?.is_generated) && <Space style={{ marginBottom: 12 }}>
@@ -700,6 +700,12 @@ export default function VoucherEdit() {
             <Upload {...uploadProps}>
               <Button icon={<UploadOutlined />}>{revisionEditing ? '补充更正资料' : '上传附件'}</Button>
             </Upload>
+            {voucherStatus==='draft' && !revisionEditing && <Button
+              onClick={()=>Modal.confirm({title:'前往智能收集补件？',
+                content:'请先保存当前分录变更。可在智能收集上传新附件或选择已收集原件，再补入这张草稿。',
+                okText:'前往补件',onOk:()=>navigate(`/intake?supplementDraft=${id}`)})}>
+              从智能收集补件
+            </Button>}
           </Space>}
           {revisionEditing && stagedFiles.length > 0 && <Space wrap>
             {stagedFiles.map(item => <Tag key={item.id} closable onClose={event => {

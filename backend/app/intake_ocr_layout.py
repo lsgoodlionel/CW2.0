@@ -15,6 +15,9 @@ def supplement(fields, blocks, source):
 
     if "order_no" in fields and "invoice_no" not in fields:
         _order_paid_total(fields, blocks, source)
+        _foreign_order_payment_row(fields, blocks, source)
+    if "card_last4" in fields and "original_currency" in fields:
+        _card_local_amount(fields, blocks, source)
 
     headings = [[b for b in blocks if b[0] == label] for label in ("购买方信息", "销售方信息")]
     if any(len(items) != 1 for items in headings):
@@ -82,3 +85,65 @@ def _order_paid_total(fields, blocks, source):
     totals = re.findall(r"合计\s*[:：]?\s*[￥¥]\s*([0-9,]+\.\d{2})(?![\d.])", text)
     if len(totals) == 1 and (value := _money(totals[0])) is not None:
         _append_candidate(fields, "total_amount", value, source + ":paid-row", text, {"box": anchor})
+
+
+
+def _foreign_order_payment_row(fields, blocks, source):
+    """On an order receipt, a single PayPal tender row directly before the order number gives its total."""
+    from .intake_service import _append_candidate, _money
+
+    anchors = [box for raw, box in blocks if raw.strip().casefold() == "paypal"]
+    keys = [box for raw, box in blocks if re.match(r"^订单(?:号码|编号|号)", "".join(raw.split()))]
+    if len(anchors) != 1 or len(keys) != 1:
+        return
+    anchor, key = anchors[0], keys[0]
+    size = _height(anchor)
+    gap = _middle(key) - _middle(anchor)
+    if size <= 0 or not 0 < gap <= size * 7:
+        return
+    marker = r"(US\s*\$|USD|HKD|EUR|€)\s*(\d+(?:,\d{3})*\.\d{2})"
+    totals = [(raw,box,match) for raw,box in blocks if (match:=re.fullmatch(marker,raw.strip()))
+              and min(x for x,_ in box) > max(x for x,_ in anchor)
+              and abs(_middle(box)-_middle(anchor)) <= size * .65]
+    if len(totals)!=1:
+        return
+    raw,box,match=totals[0]
+    value=_money(match[2])
+    currency={"US$":"USD","€":"EUR"}.get("".join(match[1].split()), match[1])
+    existing=fields.get("total_amount",{})
+    candidates=[existing,*existing.get("conflicts",[])] if existing else []
+    if not value or (fields.get("currency",{}).get("value") not in {None,currency}
+                      or fields.get("currency",{}).get("conflicts")):
+        return
+    if candidates and all(re.fullmatch(marker, i["original_text"].strip()) for i in candidates):
+        # Preserve visually distinct line prices/tax as provenance, not as total conflicts.
+        fields.pop("total_amount")
+        _append_candidate(fields,"total_amount",value,source+":tender-row",raw,{"box":box})
+        fields["total_amount"]["non_total_candidates"]=candidates
+    else:
+        _append_candidate(fields,"total_amount",value,source+":tender-row",raw,{"box":box})
+    _append_candidate(fields,"currency",currency,source+":tender-row",raw,{"box":box})
+
+
+def _middle(box):
+    return sum(y for _,y in box) / len(box)
+
+
+def _height(box):
+    return max(y for _,y in box)-min(y for _,y in box)
+
+
+def _card_local_amount(fields, blocks, source):
+    """Find the currency-marked consumption amount below the consumption heading."""
+    from .intake_service import _append_candidate, _money
+
+    anchors=[box for raw,box in blocks if "".join(raw.split())=="消费"]
+    if len(anchors)!=1 or (size:=_height(anchors[0]))<=0:
+        return
+    anchor=anchors[0]
+    candidates=[(raw,box,m) for raw,box in blocks if (m:=re.fullmatch(r"[￥¥]\s*([0-9,]+\.\d{2})",raw.strip()))
+                and abs(box[0][0]-anchor[0][0]) <= size*2 and 0 < _middle(box)-_middle(anchor) <= size*4]
+    if len(candidates)==1:
+        raw,box,m=candidates[0]
+        if (value:=_money(m[1])) is not None:
+            _append_candidate(fields,"transaction_amount",value,source+":consumption-row",raw,{"box":box})

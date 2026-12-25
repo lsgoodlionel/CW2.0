@@ -53,13 +53,34 @@ def _attach(db: Session, documents: list[IntakeDocument], voucher: models.Vouche
         document.status = "assigned"
 
 
-def attach_to_voucher(db: Session, document_ids: list[int], voucher_id: int) -> models.Voucher:
-    """人工确认补件；允许已入账凭证补原件，保持分录和状态不变。"""
+def attach_to_voucher(db: Session, document_ids: list[int], voucher_id: int,
+                      *, draft_only: bool = False) -> models.Voucher:
+    """人工确认补件，始终保留凭证的状态和分录。"""
     documents = _load_documents(db, document_ids)
-    voucher = tenant_get(db, models.Voucher, voucher_id)
+    voucher = db.scalar(select(models.Voucher).where(
+        models.Voucher.id == voucher_id, models.Voucher.tenant_id == documents[0].tenant_id,
+    ).with_for_update().execution_options(populate_existing=True))
     if voucher is None:
         raise HTTPException(404, "目标凭证不存在")
+    new_documents = [doc for doc in documents if doc.voucher_id != voucher.id]
+    if draft_only:
+        if voucher.status != "draft" or voucher.workflow_instance_id is not None:
+            raise HTTPException(409, "目标凭证已提交审批或已入账，请按原凭证流程补件")
+        if any(doc.status == "assigned" for doc in new_documents):
+            raise HTTPException(409, "部分原件已有归属，请从原业务核对")
+        from .intake_reconcile import verify_sources
+        verify_sources(documents)
     _attach(db, documents, voucher)
+    if draft_only and new_documents:
+        review = db.scalar(select(IntakePostingReview).where(
+            IntakePostingReview.tenant_id == voucher.tenant_id, IntakePostingReview.voucher_id == voucher.id,
+        ))
+        if review is None:
+            db.add(IntakePostingReview(tenant_id=voucher.tenant_id, voucher_id=voucher.id, fingerprint=""))
+        else:
+            review.fingerprint = ""
+            review.reviewed_at = None
+            review.reviewer_id = None
     db.commit()
     db.refresh(voucher)
     return voucher
