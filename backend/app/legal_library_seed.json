@@ -11528,7 +11528,7 @@
     },
     {
       "path": "backend/app/intake_commerce_fields.py",
-      "sha256": "5f8624b1ae6ccbcec82b5a608fed5c0a9b248f068ab7fd4ca4dc92856abf5203",
+      "sha256": "05f1293a8d2de36f763bfa9a8664c6da9fc5625a8bd00edafd3831040a9880a0",
       "symbols": [
         {
           "name": "supplement",
@@ -12189,7 +12189,7 @@
     },
     {
       "path": "backend/app/intake_relation_candidates.py",
-      "sha256": "fd17fd71a7511d92e573385aace06b794061f9f7388279946fe1bdfbbead6e04",
+      "sha256": "8cd3ff23242256f04db42dd2d9f60ac6e05c5fa588a8bf77da37f54225f3f4c4",
       "symbols": [
         {
           "name": "_norm",
@@ -12213,39 +12213,59 @@
         },
         {
           "name": "_money",
-          "line": 62
+          "line": 63
         },
         {
           "name": "_types",
-          "line": 69
+          "line": 70
         },
         {
           "name": "_identifiers_disagree",
-          "line": 73
+          "line": 74
         },
         {
           "name": "_checks",
-          "line": 78
+          "line": 79
+        },
+        {
+          "name": "_currency",
+          "line": 167
+        },
+        {
+          "name": "_original_money",
+          "line": 173
+        },
+        {
+          "name": "_party_names",
+          "line": 190
+        },
+        {
+          "name": "_evidence_checklist",
+          "line": 194
+        },
+        {
+          "name": "_priority",
+          "line": 222
         },
         {
           "name": "_weak_match",
-          "line": 166
+          "line": 236
         },
         {
           "name": "_claim_matches",
-          "line": 213
+          "line": 291
         },
         {
           "name": "relation_candidates",
-          "line": 237
+          "line": 315
         },
         {
           "name": "_accepted_context",
-          "line": 326
+          "line": 408
         },
         {
           "name": "manual_proposal",
-          "line": 354
+          "line": 436
         }
       ],
       "usage_indices": [

@@ -137,3 +137,13 @@ def test_ocr_order_uses_paid_row_never_discount_or_unrelated_amount():
     missing=extract_text_fields('订单编号 SYNORDER12345', 'image:ocr')
     supplement(missing, [b for b in blocks if b[0]!='合计'], 'image:ocr')
     assert 'total_amount' not in missing
+
+
+def test_ride_recognizer_salvages_missing_heading_without_treating_application_date_as_trip():
+    fields=extract_text_fields(
+        '享道出行\n申请日期：2026-09-23\n共 3 笔行程\n合计：¥79.30元\n上车时间 下车时间',
+        'pdf:ocr:page2')
+    assert _document_type(fields,[])=='travel_itinerary'
+    assert fields['travel_platform']['value']=='享道'
+    assert fields['total_amount']['value']=='79.30'
+    assert 'occurred_on' not in fields and 'payer_name' not in fields

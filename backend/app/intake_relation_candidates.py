@@ -54,7 +54,8 @@ def _day(doc):
     if business_date(doc):
         return business_date(doc)
     try:
-        return date.fromisoformat(field(doc, "issued_on") or field(doc, "acceptance_on"))
+        return date.fromisoformat(field(doc, "issued_on") or field(doc, "acceptance_on") or
+                                  field(doc, "order_paid_on") or field(doc, "order_date"))
     except ValueError:
         return None
 
@@ -163,11 +164,80 @@ def _checks(docs, company):
     return list(dict.fromkeys(issues)), facts
 
 
+def _currency(doc):
+    value = _norm(field(doc, "currency"))
+    return {"": "CNY", "人民币": "CNY", "人民币元": "CNY", "RMB": "CNY",
+            "美元": "USD", "港币": "HKD", "欧元": "EUR", "日元": "JPY"}.get(value, value)
+
+
+def _original_money(doc):
+    if doc.document_type not in {"order", "payment_proof", "payment"}:
+        return None
+    currency = _norm(field(doc, "original_currency")) or _currency(doc)
+    if not re.fullmatch(r"[A-Z]{3}", currency) or currency == "CNY":
+        return None
+    if raw := field(doc, "original_amount"):
+        if not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2})?", raw):
+            return None
+        value = Decimal(raw)
+    elif _currency(doc) == currency:
+        value = _money(doc)
+    else:
+        return None
+    return (currency, value) if value and value > 0 else None
+
+
+def _party_names(doc):
+    return {_norm(field(doc, key)) for key in ("seller_name", "payee_name", "merchant", "claimant_name")} - {""}
+
+
+def _evidence_checklist(docs):
+    """Only report inventory of documents, never that accounting checks passed."""
+    kinds = {doc.document_type for doc in docs}
+    rows = []
+
+    def append(label, present, hint):
+        rows.append(dict(label=label, present=present, hint=hint))
+
+    if "tax_payment" in kinds:
+        append("税收缴款凭据", True, "核对税种、所属期和实缴金额")
+        append("扣税回单", "payment" in kinds, "核对实际扣款及原计提，确认滞纳金是否需单列")
+    elif kinds & {"invoice", "order", "payment", "payment_proof", "travel_itinerary", "acceptance"}:
+        append("发票或其他业务凭据", "invoice" in kinds,
+               "核对发票及购销主体；无票业务需提供适用的合法原始凭据")
+        unpaid = any(d.document_type == "acceptance" and field(d, "settlement_status") in {"未付款", "尚未付款"}
+                     for d in docs)
+        append("结算或报销依据", unpaid or bool(kinds & {"payment", "expense_claim"}),
+               "补银行回单、报销审批或明确的未付依据。订单和支付截图不能单独确认企业付款")
+    if kinds & {"order", "acceptance", "travel_itinerary"}:
+        append("订单或业务明细", bool(kinds & {"order", "travel_itinerary"}),
+               "核对完整订单编号；差旅材料需核对实际发生期和公务用途")
+    if "acceptance" in kinds or any(re.search("原材料采购|库存商品采购|入库",field(d,"description")) for d in docs):
+        append("验收或入库记录", "acceptance" in kinds, "核对验收日期、结论、金额和采购主体")
+    if any(_original_money(d) for d in docs):
+        append("原币、本币及汇率依据", False, "另核对实际人民币结算金额与适用汇率；同原币金额仅供找单")
+    return rows
+
+
+def _priority(reasons):
+    # Borrow the independent signals from Invoice Sorting, not its auto-accept threshold.
+    weights = {
+        "交易对方、金额及服务期间一致": 90,
+        "交易对方、金额一致且日期相差不超过三天": 90,
+        "原币币种、金额一致，且日期相近或交易对方一致，仅供核对": 70,
+        "出行平台与销方名称线索一致，仅供核对": 55,
+        "交通发票与行程合计一致，需核对行程归属和实际发生期；不证明付款": 40,
+        "文件名主体相同，仅作核对线索": 10,
+        "文件名前缀序号一致，仅作核对线索": 5,
+    }
+    return max((weights.get(reason, 0) for reason in reasons), default=0)
+
+
 def _weak_match(a, b):
     if _identifiers_disagree([a, b]):
         return []
     if a.document_type == b.document_type:
-        if (a.document_type == "payment" and _money(a) and _money(a) == _money(b)
+        if (a.document_type == "payment" and _currency(a) == _currency(b) and _money(a) and _money(a) == _money(b)
                 and business_date(a) and business_date(a) == business_date(b)
                 and field(a, "payer_name") and field(a, "payee_name")
                 and field(a, "payer_name") != field(a, "payee_name")
@@ -179,10 +249,15 @@ def _weak_match(a, b):
     if is_red(a) or is_red(b):
         return []
     reasons = []
-    if _money(a) and _money(a) == _money(b):
-        left = {field(a, k) for k in ("seller_name", "payee_name", "merchant", "claimant_name")} - {""}
-        right = {field(b, k) for k in ("seller_name", "payee_name", "merchant", "claimant_name")} - {""}
-        if left & right:
+    same_party = bool(_party_names(a) & _party_names(b))
+    both_dates = _day(a), _day(b)
+    original = _original_money(a)
+    if (original and original == _original_money(b) and {a.document_type, b.document_type} & {"order"}
+            and (same_party or (all(both_dates) and abs((both_dates[0]-both_dates[1]).days) <= 3))):
+        reasons.append("原币币种、金额一致，且日期相近或交易对方一致，仅供核对")
+    same_amount = _currency(a) == _currency(b) and _money(a) and _money(a) == _money(b)
+    if same_amount:
+        if same_party:
             if service_period(a) and service_period(a) == service_period(b):
                 reasons.append("交易对方、金额及服务期间一致")
             elif _day(a) and _day(b) and abs((_day(a)-_day(b)).days) <= 3:
@@ -199,10 +274,13 @@ def _weak_match(a, b):
                     and "报销" in field(pay, "description") and "通讯" in field(pay, "description")
                     and field(inv, "billing_type") == "通信月结账单"):
                 reasons.append("通信报销用途、账期及金额相同，需补垫付依据")
-    if {a.document_type, b.document_type} == {"invoice", "travel_itinerary"} and _money(a) and _money(a) == _money(b):
+    if {a.document_type, b.document_type} == {"invoice", "travel_itinerary"} and same_amount:
         bill, trip = (a,b) if a.document_type == "invoice" else (b,a)
         if any(word in field(bill, "description") for word in ("客运", "交通运输", "网约车", "出租车")):
             reasons.append("交通发票与行程合计一致，需核对行程归属和实际发生期；不证明付款")
+            platform = _norm(field(trip, "travel_platform"))
+            if platform and _norm(field(bill, "seller_name")).startswith(platform):
+                reasons.append("出行平台与销方名称线索一致，仅供核对")
     if _file_key(a) and _file_key(a) == _file_key(b):
         reasons.append("文件名主体相同，仅作核对线索")
     if _file_sequence(a) and _file_sequence(a) == _file_sequence(b):
@@ -265,6 +343,8 @@ def relation_candidates(db, pool, selected):
             payments[_money(doc)].append(doc)
         if value := _money(doc):
             indexes["amount", value].append(doc)
+        if original := _original_money(doc):
+            indexes["original", original].append(doc)
         if name := _file_key(doc):
             indexes["file", name].append(doc)
         if sequence := _file_sequence(doc):
@@ -282,7 +362,8 @@ def relation_candidates(db, pool, selected):
                 truncated=True
                 return
             missing, facts = _checks(members, company)
-            found[ids] = dict(document_ids=list(ids), reasons=facts, strength="weak", missing=missing)
+            found[ids] = dict(document_ids=list(ids), reasons=facts, strength="weak", missing=missing,
+                              checklist=_evidence_checklist(members))
         result = found[ids]
         if strong and not _identifiers_disagree(members):
             result["strength"] = "strong"
@@ -320,7 +401,8 @@ def relation_candidates(db, pool, selected):
         elif any(multiplicity[i] > 1 for i in row["document_ids"]):
             row["missing"].append("同一原件对应多组编号，请核实唯一业务归属")
             row["strength"] = "weak"
-    return sorted(rows, key=lambda r: (r["strength"] != "strong", bool(r["missing"]), r["document_ids"]))[:100]
+    return sorted(rows, key=lambda r: (r["strength"] != "strong", bool(r["missing"]),
+                                       -_priority(r["reasons"]), r["document_ids"]))[:100]
 
 
 def _accepted_context(company, invoices, accepted, payments):

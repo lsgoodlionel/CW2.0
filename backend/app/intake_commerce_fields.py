@@ -36,8 +36,14 @@ def supplement(fields, text, source):
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
     # An itinerary proves trip dates/amount, not company identity, payment or approval.
     itinerary=re.search(r'行\s*程\s*单|行程总计|行程起止日期|行程时间|行程明细表',text)
+    if not itinerary and re.search(r'上车时间|下车时间|起点.{0,16}终点',text):
+        itinerary=re.search(r'共\s*\d+\s*[笔个]行程',text)
     if itinerary and not 'invoice_no' in fields:
         add('attachment_type','出行行程单',itinerary)
+        platforms = list(re.finditer(r'滴滴|享道|高德|曹操|T3出行|首汽|美团打车|如祺|花小猪',text))
+        if len({m[0] for m in platforms}) == 1:
+            platform = platforms[0]
+            add('travel_platform',platform[0],platform)
         for m in re.finditer(r'(?:合计|总计可开票金额|行程总金额)\s*[:：]?\s*'+money+r'\s*元',text):add('total_amount',_money(m[1]),m)
         for m in re.finditer(r'(?:对应|关联|引用)发票号(?:码)?\s*[:：]?\s*([0-9]{8,20})(?![0-9])',text):
             add('reference_invoice_no',m[1],m)
