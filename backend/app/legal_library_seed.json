@@ -15548,7 +15548,7 @@
     },
     {
       "path": "backend/app/transaction_parsing.py",
-      "sha256": "487d4df84c6a7a034a64b33e7b06a1c87145ae62980541312d06683a10b7a64a",
+      "sha256": "c498ed03cfe0cc2020828b8a3cbfc586ba7beb62c6225b59ae65e950599751f7",
       "symbols": [
         {
           "name": "fen",
@@ -15563,12 +15563,20 @@
           "line": 86
         },
         {
-          "name": "csv_rows",
+          "name": "MissingFundsHeader",
           "line": 92
         },
         {
+          "name": "csv_rows",
+          "line": 96
+        },
+        {
+          "name": "_csv_rows",
+          "line": 100
+        },
+        {
           "name": "statement_rows",
-          "line": 114
+          "line": 123
         }
       ],
       "usage_indices": [
@@ -16053,7 +16061,7 @@
     },
     {
       "path": "backend/app/transaction_service.py",
-      "sha256": "df3a78f3d7818fc8c0ae07b7aada9e5e00b6ccd222c69a8b69c8331cf7438c5a",
+      "sha256": "30d856885bcf79a9043f36b95f1e9a8e29e3a4628bad6a8bef980fa89fcb86bc",
       "symbols": [
         {
           "name": "now",
@@ -16089,39 +16097,39 @@
         },
         {
           "name": "associations",
-          "line": 151
+          "line": 153
         },
         {
           "name": "account",
-          "line": 163
+          "line": 165
         },
         {
           "name": "proposal",
-          "line": 167
+          "line": 169
         },
         {
           "name": "row_out",
-          "line": 242
-        },
-        {
-          "name": "evidence_blob",
           "line": 244
         },
         {
+          "name": "evidence_blob",
+          "line": 246
+        },
+        {
           "name": "generate",
-          "line": 247
+          "line": 249
         },
         {
           "name": "fingerprint",
-          "line": 300
+          "line": 302
         },
         {
           "name": "review",
-          "line": 336
+          "line": 338
         },
         {
           "name": "ensure_postable",
-          "line": 376
+          "line": 378
         }
       ],
       "usage_indices": [
