@@ -57,6 +57,27 @@ def lock(path):
 class Runner:
     def __init__(self,root,logs):self.root=Path(root);self.logs=Path(logs);self.logs.mkdir(parents=True,exist_ok=True,mode=0o700)
     def run(self,args,*,op,timeout=120,stdin=None,output=None,check=True,env=None):
+        if op != 'native_uploads' or output is None:
+            return self._run(args, op=op, timeout=timeout, stdin=stdin, output=output, check=check, env=env)
+        target = Path(output)
+        if target.is_symlink():
+            raise Halt('unsafe_output_link')
+        # A failed producer must never expose a partial stream at the archive path.
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix='.uploads-') as directory:
+            staged = Path(directory) / target.name
+            result = self._run(args, op=op, timeout=timeout, stdin=stdin, output=staged, check=check, env=env)
+            if result.returncode == 0:
+                with staged.open('rb+') as stream:
+                    os.fsync(stream.fileno())
+                os.replace(staged, target)
+                fd = os.open(target.parent, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            return result
+
+    def _run(self,args,*,op,timeout,stdin,output,check,env):
         # Output is never printed or persisted verbatim. stderr commonly contains credentials/SQL parameters.
         begin=time.monotonic();out=open(output,'wb') if output else subprocess.PIPE
         source=open(stdin,'rb') if stdin else None
