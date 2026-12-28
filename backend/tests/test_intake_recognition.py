@@ -226,3 +226,27 @@ def test_cover_page_with_no_fields_uses_bounded_ocr_on_details():
     assert fields['total_amount']['value'] == '101.69'
     assert fields['total_amount']['source'] == 'pdf:ocr:page2'
     assert fields['service_period']['value'] == '2026-09'
+
+
+def test_invoice_tax_totals_preserve_source_and_distinguish_missing_from_exempt():
+    from app.intake_service import _invoice_columns
+
+    blocks = [(10, 300, "购"), (300, 300, "销"), (30, 380, "电子发票（普通发票）"),
+              (12, 210, "合计"), (287, 210, "¥"), (302, 210, "85.77"),
+              (411, 210, "¥11.15"), (12, 170, "价税合计"), (450, 170, "¥96.92")]
+    fields = {}
+    _invoice_columns(fields, blocks, 1)
+    assert fields["net_amount"]["value"] == "85.77"
+    assert fields["tax_amount"]["value"] == "11.15"
+    assert fields["tax_amount"]["source"] == "pdf:columns:page1"
+    assert fields["currency"]["value"] == "CNY"
+    fields = {}
+    _invoice_columns(fields, [*blocks[:-1], (450, 170, "¥96.93")], 1)
+    assert "tax_amount" not in fields
+
+    base = "发票号码：10000001\n不含税金额：CNY 100.00\n价税合计：CNY "
+    tax = extract_text_fields(base + "113.00", "pdf:text")["tax_amount"]
+    assert (tax["value"], tax["source"]) == ("13.00", "derived:total-minus-net")
+    assert "tax_amount" not in extract_text_fields(base + "100.00", "pdf:text")
+    exempt = extract_text_fields(base + "100.00\n税率：免税", "pdf:text")["tax_amount"]
+    assert (exempt["value"], exempt["source"]) == ("0.00", "derived:explicit-exempt-equal-net-gross")

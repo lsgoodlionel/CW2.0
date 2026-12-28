@@ -10886,7 +10886,7 @@
     },
     {
       "path": "backend/app/financial_rules.py",
-      "sha256": "a7680383b60726847071c22d751f6e2bf490fbb7bcedf578854c6c8f02c543f2",
+      "sha256": "775190b6732627d03a1589a1dc8571832c4f56e649cc1300196ae243b833a50f",
       "symbols": [
         {
           "name": "PresetChart",
@@ -11033,32 +11033,36 @@
           "line": 749
         },
         {
-          "name": "match_approved",
+          "name": "approved_matches",
           "line": 761
         },
         {
+          "name": "match_approved",
+          "line": 770
+        },
+        {
           "name": "preview_rule",
-          "line": 772
+          "line": 776
         },
         {
           "name": "DocumentPreviewIn",
-          "line": 781
+          "line": 785
         },
         {
           "name": "document_preview",
-          "line": 787
+          "line": 791
         },
         {
           "name": "AccountMigrationIn",
-          "line": 823
+          "line": 827
         },
         {
           "name": "account_migration_preview",
-          "line": 830
+          "line": 834
         },
         {
           "name": "account_migration_apply",
-          "line": 836
+          "line": 840
         }
       ],
       "usage_indices": [
@@ -11528,7 +11532,7 @@
     },
     {
       "path": "backend/app/intake_commerce_fields.py",
-      "sha256": "f432d5b56ee0b3ac9f92820c77b804358dafad8d87c1a3bd9558224b5cdb6038",
+      "sha256": "bb5318d8bffb4d58765c3ee89ba967a1a6e3924c2770d2df1411b0a96be4f408",
       "symbols": [
         {
           "name": "supplement",
@@ -11572,27 +11576,27 @@
     },
     {
       "path": "backend/app/intake_draft_proposal.py",
-      "sha256": "43f0a2e5fca80308d6c9602677c6bde5fe10eb8354ac13066a8c4e8b263f3f7b",
+      "sha256": "8b7ff20329d3aae47327c195b8d539b4170b76e00a72034bcf4baf8b76ffd4aa",
       "symbols": [
         {
           "name": "_money",
-          "line": 21
+          "line": 22
         },
         {
           "name": "draft_proposal",
-          "line": 30
+          "line": 31
         },
         {
           "name": "_bill_date",
-          "line": 117
+          "line": 121
         },
         {
           "name": "_single",
-          "line": 136
+          "line": 140
         },
         {
           "name": "_multiple",
-          "line": 490
+          "line": 531
         }
       ],
       "usage_indices": [
@@ -12151,6 +12155,22 @@
       "status": "有整理映射，仍须核适用性"
     },
     {
+      "path": "backend/app/intake_prefill.py",
+      "sha256": "892b5f3a36e67b195b4eb8ca63701160efbf2ddbedf2b2214836cbc3e233c22d",
+      "symbols": [
+        {
+          "name": "invoice_amount_fields",
+          "line": 18
+        },
+        {
+          "name": "review_document",
+          "line": 26
+        }
+      ],
+      "usage_indices": [],
+      "status": "支撑实现/专项条文待补核，不声明合规覆盖"
+    },
+    {
       "path": "backend/app/intake_prepaid.py",
       "sha256": "4f73a9832691dd866cd95dbd50a57a552d4cf69612478a8d63393e72c6a74411",
       "symbols": [
@@ -12351,7 +12371,7 @@
     },
     {
       "path": "backend/app/intake_router.py",
-      "sha256": "67d2b70cde34d4d4be6b84acda995ebb38b5af5b6973ef2b6a92aa8e7393326a",
+      "sha256": "36258ceb3d8debf061ee4091b84b7b4d11c3de2454f62336043075758b82bf73",
       "symbols": [
         {
           "name": "DocumentSelection",
@@ -12463,95 +12483,95 @@
         },
         {
           "name": "preview_prepaid",
-          "line": 333
+          "line": 341
         },
         {
           "name": "preview_draft_proposal",
-          "line": 340
+          "line": 348
         },
         {
           "name": "perspective_preview",
-          "line": 352
+          "line": 366
         },
         {
           "name": "create_auto_draft",
-          "line": 359
+          "line": 373
         },
         {
           "name": "account_suggestion",
-          "line": 393
+          "line": 408
         },
         {
           "name": "review_account_suggestion",
-          "line": 403
+          "line": 418
         },
         {
           "name": "confirm_voucher_review",
-          "line": 411
+          "line": 426
         },
         {
           "name": "voucher_review_state",
-          "line": 419
+          "line": 434
         },
         {
           "name": "ReversalConfirmation",
-          "line": 444
+          "line": 459
         },
         {
           "name": "preview_reversal",
-          "line": 450
+          "line": 465
         },
         {
           "name": "confirm_reversal",
-          "line": 461
+          "line": 476
         },
         {
           "name": "ReconcileApply",
-          "line": 474
+          "line": 489
         },
         {
           "name": "_can_match_claim",
-          "line": 479
+          "line": 494
         },
         {
           "name": "reconcile_preview",
-          "line": 484
+          "line": 499
         },
         {
           "name": "_lock_intake_tenant",
-          "line": 490
+          "line": 505
         },
         {
           "name": "reconcile_apply",
-          "line": 501
+          "line": 516
         },
         {
           "name": "_save_reconciled_draft",
-          "line": 528
+          "line": 543
         },
         {
           "name": "_review_step",
-          "line": 576
+          "line": 591
         },
         {
           "name": "_finish_group",
-          "line": 609
+          "line": 624
         },
         {
           "name": "complete_upload",
-          "line": 667
+          "line": 682
         },
         {
           "name": "expense_policy",
-          "line": 755
+          "line": 770
         },
         {
           "name": "settlement_catalog",
-          "line": 762
+          "line": 777
         },
         {
           "name": "allocation_preview",
-          "line": 772
+          "line": 787
         }
       ],
       "usage_indices": [],
@@ -12574,7 +12594,7 @@
     },
     {
       "path": "backend/app/intake_service.py",
-      "sha256": "364bfc7bf956c047e6c289072eda6abb09067f6adb44b9ec77b9fbd441d696e3",
+      "sha256": "d3a942d438389991c683c553fa551ebe0e712a664f216c61aaa1124dca1875cc",
       "symbols": [
         {
           "name": "_docx_text",
@@ -12610,71 +12630,71 @@
         },
         {
           "name": "_append_candidate",
-          "line": 165
+          "line": 169
         },
         {
           "name": "_complete_amounts",
-          "line": 177
+          "line": 181
         },
         {
           "name": "validation_warnings",
-          "line": 208
+          "line": 218
         },
         {
           "name": "extract_xml_fields",
-          "line": 233
+          "line": 243
         },
         {
           "name": "_bank_upper_amount",
-          "line": 322
+          "line": 333
         },
         {
           "name": "extract_text_fields",
-          "line": 354
+          "line": 365
         },
         {
           "name": "_ocr_engine",
-          "line": 584
+          "line": 597
         },
         {
           "name": "_ocr_image",
-          "line": 589
+          "line": 602
         },
         {
           "name": "_ocr_fields",
-          "line": 608
+          "line": 621
         },
         {
           "name": "extract_image_fields",
-          "line": 616
+          "line": 629
         },
         {
           "name": "_invoice_columns",
-          "line": 627
+          "line": 640
         },
         {
           "name": "extract_pdf_fields",
-          "line": 691
+          "line": 712
         },
         {
           "name": "extract_ofd_fields",
-          "line": 756
+          "line": 792
         },
         {
           "name": "attachment_kind",
-          "line": 781
+          "line": 817
         },
         {
           "name": "_document_type",
-          "line": 786
+          "line": 822
         },
         {
           "name": "recognize",
-          "line": 837
+          "line": 873
         },
         {
           "name": "ingest",
-          "line": 859
+          "line": 895
         }
       ],
       "usage_indices": [
@@ -12827,39 +12847,47 @@
     },
     {
       "path": "backend/app/intake_supplements.py",
-      "sha256": "d56bcacfdc462d1cd339c28f364e02915ff36402e6a6f2ee3e7a7c4ac64b3ab5",
+      "sha256": "f099ecac797d711d2cc84dfb7fdf0a74e56fb2c8f1aa042b2953ef3c0b131cc7",
       "symbols": [
         {
           "name": "_reference",
-          "line": 18
+          "line": 19
         },
         {
           "name": "_supporting",
-          "line": 23
+          "line": 24
         },
         {
           "name": "_match",
-          "line": 29
+          "line": 30
         },
         {
           "name": "candidates",
-          "line": 52
+          "line": 53
+        },
+        {
+          "name": "support_group_issue",
+          "line": 82
         },
         {
           "name": "_reviewable",
-          "line": 78
+          "line": 97
+        },
+        {
+          "name": "order_payment_issue",
+          "line": 121
         },
         {
           "name": "existing_draft_rows",
-          "line": 102
+          "line": 133
         },
         {
           "name": "expand_new_drafts",
-          "line": 116
+          "line": 147
         },
         {
           "name": "attach_existing",
-          "line": 145
+          "line": 184
         }
       ],
       "usage_indices": [],
@@ -12959,7 +12987,7 @@
     },
     {
       "path": "backend/app/intake_vouchers.py",
-      "sha256": "576102853b8d1c14bdb312381c3f0a7d0fdbb4ecdd35b09b25bed18c7a448773",
+      "sha256": "2926e89fbde5ab6a800b4180fa024ae4f908bd6c00f4bccd9095e76be74a0220",
       "symbols": [
         {
           "name": "_load_documents",
@@ -12971,11 +12999,15 @@
         },
         {
           "name": "attach_to_voucher",
-          "line": 56
+          "line": 63
+        },
+        {
+          "name": "same_voucher_documents",
+          "line": 96
         },
         {
           "name": "create_draft",
-          "line": 89
+          "line": 104
         }
       ],
       "usage_indices": [

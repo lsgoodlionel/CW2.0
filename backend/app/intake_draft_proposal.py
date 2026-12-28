@@ -9,28 +9,29 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models
-from .financial_rules import PresetChart, match_approved, match_system_preset
+from .financial_rules import PresetChart, approved_matches, match_system_preset
 from .intake_account_rules import Evidence, classify
 from .intake_bank import bank_context, bank_detail, posted_fee_detail
+from .intake_prefill import invoice_amount_fields
 from .intake_grouping import business_date, field, group_documents, is_red
 from .intake_vouchers import _load_documents
 from .intake_llm import suggest_account
 from .tenant import get_current_tenant
 
 
-def _money(document, name: str) -> Decimal | None:
-    raw = field(document, name)
+def _money(document, name: str, raw=None) -> Decimal | None:
+    raw = field(document, name) if raw is None else raw
     try:
         value = Decimal(raw)
         return value if value.is_finite() and value >= 0 else None
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, TypeError):
         return None
 
 
 def draft_proposal(db: Session, document_ids: list[int], context: str = "未说明",
                    gross_expense_confirmed: bool = False,
                    tax_choices: dict[int, str] | None = None, confirmed_date: date | None = None, *, allow_model=True) -> dict:
-    documents = _load_documents(db, document_ids)
+    documents = _load_documents(db, document_ids, lock=False)
     tenant_id = get_current_tenant() or 1
     warnings = [warning for doc in documents for warning in (doc.warnings or [])]
     if any(isinstance(item, dict) and item.get("conflicts")
@@ -62,6 +63,9 @@ def draft_proposal(db: Session, document_ids: list[int], context: str = "未说�
               "entries": [], "matched_rule": None, "account_candidate": None,
               "business_context": context, "warnings": warnings,
               "missing": [], "ready_to_save": False}
+    if any(doc.voucher_id or doc.expense_claim_id or doc.status == "assigned" for doc in documents):
+        result["missing"].append("原件已有归属，请打开原凭证或报销单核对")
+        return result
     from .intake_perspective import group_perspective
     result["perspective"] = group_perspective(db, documents)
     if result["perspective"]["blocking"]:
@@ -155,6 +159,20 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         return result
     company = db.scalar(select(models.CompanyInfo).where(
         models.CompanyInfo.tenant_id == tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    supporting = [d for d in documents if d.document_type in {"order", "travel_itinerary"}]
+    if supporting and not payment_only:
+        from .intake_supplements import support_group_issue
+        if issue := support_group_issue(db, documents):
+            partial = _single(db, [invoice], invoices, [], result, critical_warnings,
+                              gross_expense_confirmed, tax_choices, confirmed_date, allow_model=False)
+            partial["entries"] = []
+            partial["matched_rule"] = None
+            partial["ready_to_save"] = False
+            partial["missing"].insert(0, issue)
+            return partial
+        documents = [doc for doc in documents if doc not in supporting]
+        if not payments and any(field(doc, "order_paid_on") for doc in supporting):
+            warnings.append("订单已识别支付日期。请核对付款人、本账套用途与结算归属，并补企业付款回单或垫付报销依据")
     records = [d for d in documents if d.document_type == "acceptance"]
     if records:
         from .intake_reconcile import acceptance_context
@@ -173,21 +191,26 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         confirmed_date = accepted
         warnings.append("已关联采购验收记录，请核对原件、签收及结算")
     elif len(documents) > 1:
-        groups = group_documents(db, document_ids)
-        if len(groups) != 1 or set(groups[0].document_ids) != set(document_ids):
+        core_ids = [d.id for d in documents]
+        groups = group_documents(db, core_ids)
+        if len(groups) != 1 or set(groups[0].document_ids) != set(core_ids):
             # 原件未成组时仅取发票字段，不借用其它材料的日期或付款事实。
             partial = draft_proposal(db, [invoice.id], context, gross_expense_confirmed, tax_choices, confirmed_date, allow_model=allow_model)
             partial["document_ids"] = document_ids
             partial["perspective"] = result["perspective"]
             partial["missing"].insert(0, "原件没有形成唯一证据组，请拆分或核对归属")
             partial["warnings"] = list(dict.fromkeys(warnings + partial["warnings"]))
+            partial["entries"] = []
+            partial["matched_rule"] = None
             partial["ready_to_save"] = False
             return partial
         warnings.extend(groups[0].warnings)
         critical_warnings.extend(groups[0].warnings)
-        if (context == "未说明" and payments and not groups[0].warnings
-                and any(reason.startswith("金额、") for reason in groups[0].reasons)
-                and len(payments) == 1 and _money(payments[0], "transaction_amount") == _money(invoice, "total_amount")):
+        from .intake_reconcile import payment_match
+        if (context == "未说明" and len(payments) == 1 and not groups[0].warnings
+                and payment_match(invoice, payments[0])
+                and ("订单号一致" in groups[0].reasons or
+                     any(reason.startswith("金额、") for reason in groups[0].reasons))):
             context = "已经付款"
             result["business_context"] = context
             warnings.append("已根据同组回单推定付款，过账前须核对银行流水")
@@ -257,8 +280,11 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         result["missing"].append("票面往来单位不足以唯一匹配，请先核对往来档案")
     result["invoice_date"] = field(invoice, "issued_on") or None
     dates = {business_date(doc) for doc in payments if business_date(doc)}
-    if not payments and business_date(invoice):
-        dates.add(business_date(invoice))
+    for key in ("occurred_on", "business_date", "transaction_on"):
+        try:
+            dates.add(date.fromisoformat(field(invoice, key)))
+        except ValueError:
+            pass
     if confirmed_date:
         dates.add(confirmed_date)
     if bill_date:
@@ -283,7 +309,9 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     else:
         result["missing"].append("业务摘要待确认")
     total = _money(invoice, "transaction_amount" if payment_only else "total_amount")
-    tax = _money(invoice, "tax_amount")
+    amount_fields = invoice_amount_fields(invoice)
+    tax_value = amount_fields.get("tax_amount")
+    tax = _money(invoice, "tax_amount", tax_value.get("value") if isinstance(tax_value, dict) else tax_value)
     if total is None or total <= 0:
         result["missing"].append("价税合计未可靠识别")
     net = _money(invoice, "net_amount")
@@ -294,12 +322,21 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         total is not None and tax is not None and (tax > total or (net is not None and net + tax != total)))
     if inconsistent:
         result["missing"].append("税额、金额与价税合计不一致")
+    if any(isinstance(amount_fields.get(key), dict) and amount_fields[key].get("conflicts")
+           for key in ("total_amount", "net_amount", "tax_amount")):
+        critical_warnings.append("票面金额存在冲突")
+        tax = None
     if not payment_only and tax is None and not bill_date:
         result["missing"].append("税额未可靠识别，不能自动按含税金额入费用")
     if context == "未说明":
         result["missing"].append("请补充付款、报销、验收或履约等业务事实")
-    rule = match_approved(db, evidence) if not evidence.blocked else None
-    rule = rule or (match_system_preset(db, evidence, company) if not evidence.blocked else None)
+    if supporting:
+        from .intake_supplements import order_payment_issue
+        result["missing"].extend(issue for doc in supporting if (issue := order_payment_issue(doc, payments, context)))
+    approved = approved_matches(db, evidence)
+    rule = approved[0] if len(approved) == 1 else None
+    if not approved and not evidence.blocked:
+        rule = match_system_preset(db, evidence, company)
     if payment_only and rule:
         sides = [line["side"] for line in rule.lines if line.get("template_code", line["account_code"]) == "1002"]
         if evidence.role != "neutral" or len(sides) != 1 or (bank_side and sides != [bank_side]):
@@ -321,7 +358,8 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             if receipt["cash_direction"] != "out" or not same_party(invoice,"seller",payments[0],"payee"):
                 result["missing"].append("回单主体与购销方不一致")
     if rule is None:
-        result["missing"].append("没有唯一适配的已批准或系统分录规则")
+        result["missing"].append("有多条已批准账套规则符合条件，请核对模板" if len(approved) > 1
+                                 else "没有唯一适配的已批准或系统分录规则")
         if allow_model and not bill_date and not allocated and not payment_only and context != "未说明" and not evidence.blocked:
             candidate = suggest_account(db, invoice.id, context)
             if candidate is not None:
@@ -475,12 +513,15 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             if split:
                 entries.insert(1, dict(summary=result["note"], account_id=vat.id,
                     sub_account="应交增值税（进项税额）", debit=str(tax), credit="0"))
-            result["entries"] = entries
             debits = sum(Decimal(row["debit"]) for row in entries)
             if total is not None and debits != total:
                 result["missing"].append("分录合计与原件金额不符，需核对分摊或重复取数")
-            if debits != sum(Decimal(row["credit"]) for row in entries):
+            balanced = debits == sum(Decimal(row["credit"]) for row in entries)
+            if not balanced:
                 result["missing"].append("分录借贷未平衡")
+            if (balanced and total == debits and all(Decimal(row["debit"]) + Decimal(row["credit"]) > 0
+                                                     for row in entries) and not critical_warnings and len(dates) <= 1):
+                result["entries"] = entries
     result["warnings"] = list(dict.fromkeys(warnings))
     result["missing"] = list(dict.fromkeys(result["missing"]))
     result["ready_to_save"] = bool(result["entries"] and not result["missing"]

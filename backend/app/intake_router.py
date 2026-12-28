@@ -21,7 +21,7 @@ from .intake_authorization_router import router as authorization_router
 from .intake_service import ingest
 from .intake_grouping import is_red, group_documents
 from .intake_matching import find_target_candidates
-from .intake_vouchers import _load_documents, attach_to_voucher, create_draft
+from .intake_vouchers import _load_documents, attach_to_voucher, create_draft, same_voucher_documents
 from .intake_draft_proposal import draft_proposal
 from .intake_scenes import scene_options
 from .intake_prepaid import ServiceSchedule, schedule
@@ -325,6 +325,14 @@ def confirm_claim_attachment(payload: AttachClaimSelection, db: Session = Depend
 def confirm_draft(payload: DraftSelection, db: Session = Depends(get_db),
                   user=Depends(current_user)):
     _guard(user, "create")
+    from .intake_reconcile import verify_sources
+    documents = _load_documents(db, payload.document_ids)
+    verify_sources(documents)
+    if all(not document.voucher_id for document in documents):
+        from .intake_claim_group import _attachment_issue
+        from .intake_supplements import support_group_issue
+        if issue := (support_group_issue(db, documents) or _attachment_issue(db, _tenant_id(), documents)):
+            raise HTTPException(409, issue)
     voucher = create_draft(db, payload.document_ids, payload.voucher)
     return {"voucher_id": voucher.id, "status": voucher.status}
 
@@ -344,7 +352,13 @@ def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get
         raise HTTPException(422, "业务场景不受支持")
     result = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
                             payload.tax_choices, payload.confirmed_date)
-    result["scene_options"] = scene_options(db, _load_documents(db, payload.document_ids))
+    from .intake_prefill import review_document
+    documents = _load_documents(db, payload.document_ids, lock=False)
+    result["documents"] = [review_document(document) for document in documents]
+    if any(not item["available"] for item in result["documents"]):
+        result["missing"].append("部分收集原件已缺失，请恢复或重新收集后制证")
+        result["ready_to_save"] = False
+    result["scene_options"] = scene_options(db, documents)
     return result
 
 
@@ -366,10 +380,13 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
     linked = {document.voucher_id for document in documents}
     if len(linked) == 1 and None not in linked:
         existing = tenant_get(db, models.Voucher, next(iter(linked)))
-        if existing is not None and existing.status == "draft":
+        if (existing is not None and existing.status == "draft"
+                and same_voucher_documents(db, existing.id, documents)):
             return {"voucher_id": existing.id, "status": "draft", "warnings": ["已存在同一原件草稿"]}
     if any(document.voucher_id or document.expense_claim_id for document in documents):
         raise HTTPException(409, "部分原件已归属其他凭证或报销单")
+    from .intake_reconcile import verify_sources
+    verify_sources(documents)
     from .financial_automation import prepare_defaults
     prepare_defaults(db, _tenant_id(), '/api/intake/groups/auto-draft')
     proposal = draft_proposal(db, payload.document_ids, payload.business_context, payload.gross_expense_confirmed,
@@ -378,8 +395,6 @@ def create_auto_draft(payload: ProposalSelection, db: Session = Depends(get_db),
         raise HTTPException(409, {"message": "自动制证条件不足，请在草稿页补齐",
                                   "missing": proposal["missing"]})
     if proposal.get("origin_voucher_id") is not None or proposal.get("settlement_operations"):
-        from .intake_reconcile import verify_sources
-        verify_sources(documents)
         return {**_save_reconciled_draft(db, payload.document_ids, proposal), "warnings": proposal["warnings"]}
     voucher = VoucherCreate(voucher_date=proposal["voucher_date"], note=proposal["note"],
                             customer_id=proposal["customer_id"], status="draft",
