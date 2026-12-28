@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Col, Empty, Input, List, Modal, Progress, Row, Select, Space, Tabs, Tag, Typography, message } from 'antd'
 import { InboxOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { http, Account } from '../api'
@@ -476,13 +476,13 @@ export default function Intake() {
     } finally { uploadLock.current = false; setProcessing(false) }
   }
 
-  const retrySelection = async () => {
-    if (uploadLock.current || !selectedIds.length) return
-    if (selectedIds.length > 100) { message.warning('每次最多处理 100 份原件'); return }
+  const retrySelection = async (ids: number[]) => {
+    if (uploadLock.current || !ids.length) return
+    if (ids.length > 100) { message.warning('每次最多处理 100 份原件'); return }
     uploadLock.current = true
     setProcessing(true)
     try {
-      await completeGroups(selectedIds, false)
+      await completeGroups(ids, false)
     } catch {
       await loadDocuments().catch(()=>undefined)
       message.warning('请核对原件归属及附件是否可读，已保存草稿保留')
@@ -764,7 +764,8 @@ export default function Intake() {
 
   // 选择/上传后自动完成归组与只读建议；手动按钮只保留重新分析入口。
   const [matches, setMatches] = useState<Reconciliation[]>([])
-  const [exceptions, setExceptions] = useState(false)
+  const [queueView, setQueueView] = useState<string | undefined>()
+  const [checkingMatches, setCheckingMatches] = useState(false)
   const [matchError, setMatchError] = useState('')
   const [applying, setApplying] = useState(false)
   const applyMatches = (rows:Reconciliation[]) => Modal.confirm({
@@ -796,15 +797,29 @@ export default function Intake() {
   const claimFor = (item:UploadItem) => matches.find(row => row.action === 'claim' &&
     row.document_ids.length === item.document_ids.length && row.document_ids.every(id=>item.document_ids.includes(id)))
   const analysisIds = selectedIds.length ? selectedIds : visibleDocuments.filter(d => !d.voucher_id && !d.expense_claim_id).slice(0,100).map(d => d.id)
-  const selectedKey = processing ? '' : analysisIds.join(',')
+  const selectedKey = processing || draftTarget ? '' : analysisIds.join(',')
+  const readyRows = matches.filter(row => row.action)
+  const reviewRows = matches.filter(row => !row.action)
+  const openQueueView = queueView ?? (readyRows.length ? 'ready' : 'review')
+  const reviewedIds = selectedIds.length ? selectedIds :
+    selected && !selected.voucher_id && !selected.expense_claim_id ? [selected.id] : []
+  const confirmReviewed = (ids: number[]) => Modal.confirm({
+    title: '确认原件并检查制证条件？',
+    content: `将重新核对这 ${ids.length} 份原件和本账套关联材料。证据齐全的业务组生成待复核草稿；其余会列出缺项。审批和入账在凭证页办理。`,
+    okText: '确认并检查',
+    cancelText: '返回核对',
+    onOk: () => retrySelection(ids),
+  })
   useEffect(() => {
     setMatches([]); setMatchError('')
+    setCheckingMatches(Boolean(selectedKey))
     if (!selectedKey) { setGroups([]); return }
     let cancelled = false
     const timer = window.setTimeout(() => {
       http.post<Reconciliation[]>('/intake/groups/reconcile', { document_ids:selectedKey.split(',').map(Number) })
         .then(({data}) => { if (!cancelled) setMatches(data) })
-        .catch(() => { if (!cancelled) setMatchError('跨批次核对未完成，请缩小选择范围或检查原件归属') })
+        .catch(() => { if (!cancelled) setMatchError('跨批次核对未完成，请缩小选择范围后重试') })
+        .finally(() => { if (!cancelled) setCheckingMatches(false) })
       http.post<GroupPreview[]>('/intake/groups/preview', { document_ids: selectedKey.split(',').map(Number) })
         .then(({ data }) => { if (!cancelled) setGroups(data) })
         .catch(() => { if (!cancelled) setGroups([]) })
@@ -824,13 +839,13 @@ export default function Intake() {
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Card>
-        <Typography.Paragraph type="secondary">可同时上传多笔业务。系统按组生成待复核草稿，缺件时直接补传即可重新匹配此前未归属的原件，已保存的草稿不会重复创建。</Typography.Paragraph>
-        <Alert type="info" showIcon message={expensePolicy?.ready ? `员工垫付报账：默认申请人 ${expensePolicy.applicant_name}；自动准备报销草稿，实际垫付人与审批另核` : '员工垫付的单据：先设置默认报账申请人，再自动准备报销草稿'} description={<Space wrap>
+        <Typography.Paragraph type="secondary">上传后系统按业务归组。证据齐全的组自动生成待复核草稿，待处理组会提示下一步。</Typography.Paragraph>
+        {advanced && <Alert type="info" showIcon message={expensePolicy?.ready ? `员工垫付报账：默认申请人 ${expensePolicy.applicant_name}；自动准备报销草稿，实际垫付人与审批另核` : '员工垫付的单据：先设置默认报账申请人，再自动准备报销草稿'} description={<Space wrap>
           <Button size="small" onClick={()=>navigate('/settings/personnel')}>设置申请人与垫付政策</Button>
           <Button size="small" onClick={()=>navigate('/settings/finance')}>维护企业付款账户</Button>
           <Button size="small" onClick={()=>navigate('/expense')}>核对报销及代付关系</Button>
           <span>他人代付不改变申请人；身份证明、付款证明、授权与审批分别核验。混合企业付款请按组处理，不启用统一垫付政策。</span>
-        </Space>}/>
+        </Space>}/>}
         {!!draftTarget && <Alert type="info" showIcon style={{marginBottom:12}}
           message={`给原草稿 #${draftTarget} 补件`}
           description="只勾选或上传属于该草稿的原件，核对凭证字号后确认补件。上传时只收集文件。"
@@ -881,21 +896,68 @@ export default function Intake() {
             <Button disabled={processing || !selectedIds.length || selectedIds.length>100}
               onClick={()=>{setManualReason('经核对原件属于同一笔业务');setManualOpen(true)}}>手动关联所选原件（{selectedIds.length} 份）</Button>}
           {!!selectedIds.length && <Button disabled={processing} onClick={()=>setSelectedIds([])}>清空勾选</Button>}
-          {!draftTarget && !!selectedIds.length && <Button disabled={processing} onClick={() => void retrySelection()}>
-            重新匹配并生成草稿（{selectedIds.length} 份）
+          {!draftTarget && !!selectedIds.length && <Button disabled={processing} onClick={() => confirmReviewed(selectedIds)}>
+            确认所选原件（{selectedIds.length} 份）
           </Button>}
-          <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起' : '展开'}科目与规则诊断</Button>
+          <Button size="small" onClick={() => setAdvanced(v=>!v)}>{advanced ? '收起高级工具' : '展开高级工具'}</Button>
           {advanced && <><Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadDocuments()}>刷新记录</Button>
           <Button disabled={selectedIds.length < 2} onClick={() => openDraft({document_ids:selectedIds})}>合并所选原件预填</Button>
           <Button disabled={!selectedIds.length} onClick={() => void previewGroups()}>重新归组（{selectedIds.length}）</Button></>}
         </Space>
       </Card>
+      {!draftTarget && <Card title="制证待办" loading={loading || checkingMatches}
+        extra={<Button disabled={processing || applying || checkingMatches} onClick={() => setRevision(v => v + 1)}>重新核对</Button>}>
+        <Typography.Paragraph type="secondary">
+          {selectedIds.length ? `当前核对已勾选的 ${selectedIds.length} 份原件` : '当前核对文件列表中的未归属原件'}，同时查找本账套其他批次的关联材料。
+        </Typography.Paragraph>
+        {matchError ? <Alert type="warning" showIcon message={matchError} /> :
+          !matches.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={processing ? '正在处理原件' : '当前范围暂无制证待办'} /> :
+          <>
+            {!readyRows.length && <Alert type="info" showIcon message="当前没有可生成的凭证草稿"
+              description="查看下方原因。补传所缺材料后，系统会重新匹配对应业务。" />}
+            <Tabs activeKey={openQueueView} onChange={setQueueView} items={[
+              {key:'ready',label:`可处理（${readyRows.length}）`},
+              {key:'review',label:`待补证或核对（${reviewRows.length}）`},
+            ]} />
+            {openQueueView === 'ready' && readyRows.length > 0 && <Button type="primary" loading={applying}
+              disabled={processing} onClick={() => applyMatches(readyRows)}>确认处理全部 {readyRows.length} 组</Button>}
+            <List size="small" pagination={{pageSize:6,hideOnSinglePage:true}}
+              dataSource={openQueueView === 'ready' ? readyRows : reviewRows}
+              locale={{emptyText:'当前分类没有业务组'}}
+              renderItem={row => <List.Item>
+                <Space direction="vertical" style={{width:'100%'}}>
+                  <Typography.Text strong>原件 {row.document_ids.map(id => '#' + id).join('、')}</Typography.Text>
+                  {row.issues.map((issue, index) => <Typography.Text key={index}>{issue}</Typography.Text>)}
+                  {row.proposal && <Typography.Text>{row.proposal.voucher_date} · {row.proposal.note}</Typography.Text>}
+                  {(row.evidence.length > 0 || row.proposal?.matched_rule) && <details>
+                    <summary>查看匹配依据</summary>
+                    {row.evidence.length > 0 && <div>{row.evidence.join('；')}</div>}
+                    {row.proposal?.matched_rule && <div>{row.proposal.matched_rule.name}</div>}
+                  </details>}
+                  <Space wrap>
+                    <Button disabled={processing || applying} onClick={() => void focusOutcome({
+                      status:'review',document_ids:row.document_ids,
+                    }).catch(() => message.warning('部分原件无法读取，请刷新后重试'))}>核对本组原件</Button>
+                    {row.action && <Button type="primary" disabled={processing || applying} onClick={() => applyMatches([row])}>
+                      {row.action === 'claim' ? '确认补到报销单' : row.action === 'supplement' ? '确认补入原草稿' : '确认生成待复核草稿'}
+                    </Button>}
+                    {!row.action && (row.evidence.length > 0 || row.open_prefill) &&
+                      <Button disabled={processing || applying} onClick={() => openPrefill(row.document_ids, row.context)}>打开凭证预填</Button>}
+                  </Space>
+                </Space>
+              </List.Item>} />
+          </>}
+      </Card>}
+      {advanced && <>
       <TransactionPerspective ids={selected ? [selected.id] : []}
         revision={revision} names={Object.fromEntries(documents.map(doc => [doc.id, doc.original_name]))} />
       <RelationSuggestions ids={processing ? [] : analysisIds} revision={revision} disabled={processing} choose={async (ids,reason)=>{
         currentIds.current=ids; setBatchId(null); setSelectedIds(ids); setSelectedId(ids[0]);
         setManualReason(reason); await loadDocuments(); setManualOpen(true)
       }}/>
+      <SettlementGuide />
+      </>}
       {manualOpen && <ManualGroupReview key={selectedIds.join(',')} ids={selectedIds} references={references} initialReason={manualReason}
         names={selectedIds.map(id=>documents.find(d=>d.id===id)?.original_name || '原件 #'+id)}
         close={()=>setManualOpen(false)}
@@ -934,15 +996,21 @@ export default function Intake() {
       <UploadOutcomeReview items={uploadItems} names={Object.fromEntries(documents.map(doc=>[doc.id,doc.original_name]))}
         disabled={processing || applying} onFocus={focusOutcome} onPrefill={openPrefill} onPrior={id=>navigate('/vouchers/'+id)}
         canClaim={item=>!!claimFor(item)} onClaim={item=>{const claim=claimFor(item);if(claim) applyMatches([claim])}}/>
-      <SettlementGuide />
       <Row id="intake-review" gutter={[16, 16]}>
         <Col xs={24} lg={10}><Card title={`已收集文件（${visibleDocuments.length}）`} loading={loading}>
-          <List dataSource={visibleDocuments} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
+          <List dataSource={visibleDocuments} pagination={{pageSize:10,hideOnSinglePage:true,showSizeChanger:false}} locale={{ emptyText: <Empty description="当前范围暂无文件" /> }}
             renderItem={(item) => (
-              <List.Item onClick={() => { setSelectedId(item.id); setSuggestion(null); setTemplatePreview(null); setBusinessContext('未说明') }} style={{ cursor: 'pointer', background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
+              <List.Item style={{ background: selected?.id === item.id ? '#f0f5ff' : undefined, padding: 12 }}>
                 {!item.voucher_id && !item.expense_claim_id && <Checkbox disabled={processing} aria-label={'选择原件 '+item.original_name} checked={selectedIds.includes(item.id)} onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />}
-                <List.Item.Meta title={item.original_name} description={
+                <List.Item.Meta title={<Button type="link" style={{padding:0,height:'auto',whiteSpace:'normal',textAlign:'left'}}
+                  onClick={event => {
+                    event.stopPropagation()
+                    setSelectedId(item.id)
+                    setSuggestion(null)
+                    setTemplatePreview(null)
+                    setBusinessContext('未说明')
+                  }}>{item.original_name}</Button>} description={
                   <Space size={8}>
                     <Tag color={item.duplicate ? 'orange' : item.voucher_id || item.expense_claim_id ? 'green' : 'blue'}>
                       {item.duplicate ? '重复文件' : item.voucher_id ? '已关联凭证'
@@ -955,9 +1023,15 @@ export default function Intake() {
               </List.Item>
             )} />
         </Card></Col>
-        <Col xs={24} lg={14}><Card title="识别与核对" >
+        <Col xs={24} lg={14}><Card title="核对附件识别结果">
           {selected ? <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             <Typography.Text strong>{selected.original_name}</Typography.Text>
+            {!draftTarget && reviewedIds.length > 0 && !selected.voucher_id && !selected.expense_claim_id &&
+              <Space wrap>
+                <Button type="primary" disabled={processing || applying || rescanning}
+                  onClick={() => confirmReviewed(reviewedIds)}>确认原件并检查制证（{reviewedIds.length} 份）</Button>
+                <Typography.Text type="secondary">请先对照原件核对金额、主体和结算材料。</Typography.Text>
+              </Space>}
             {selected.is_red && selected.document_type === 'invoice' && !selected.voucher_id && !selected.expense_claim_id &&
               <Alert type="warning" message="检测到红票，请核对关联蓝票。部分冲销或证据不足须人工处理。"
                 action={<Button onClick={() => void previewReversal(selected.id)}>核对原凭证并预览红冲</Button>} />}
@@ -1037,27 +1111,6 @@ export default function Intake() {
           </Space> : <Empty description="选择左侧文件查看识别结果" />}
         </Card></Col>
       </Row>
-      {matchError && <Alert type="warning" message={matchError}/>}
-      {!!matches.length && <Card title="自动跨批次核对 · 已关联依据与待补证事项">
-        <Space wrap>
-          <Checkbox checked={exceptions} onChange={e => setExceptions(e.target.checked)}>仅看例外（{matches.filter(m=>!m.action).length}）</Checkbox>
-          <Button onClick={() => setRevision(v=>v+1)}>重新核对</Button>
-          <Button type="primary" disabled={exceptions || !matches.some(m=>m.action)} loading={applying}
-            onClick={() => applyMatches(matches.filter(m=>m.action))}>处理全部可关联组（{matches.filter(m=>m.action).length}）</Button>
-        </Space>
-        <p>默认核对当前列表未归属原件，勾选后按所选范围核对；自动查找本账套其他批次。编号一致表示已找到关联，不代表付款、用途及税务审核已通过。</p>
-        <List size="small" pagination={{pageSize:6}} dataSource={matches.filter(m=>!exceptions || !m.action)}
-          renderItem={m => <List.Item><Space direction="vertical">
-            <span>原件 {m.document_ids.join('、')} · {m.context} · {m.evidence.join(' / ')}</span>
-            {m.proposal && <span>{m.proposal.voucher_date} · {m.proposal.note} · {m.proposal.matched_rule?.name}</span>}
-            {m.action ? <Button disabled={applying} onClick={() => applyMatches([m])}>
-              {m.action === 'claim'?'补到报销单':m.action==='supplement'?'补入原待复核草稿':'创建待复核草稿'}</Button> :
-              <span><Tag color="orange">例外</Tag>{m.issues.join(' / ')}</span>}
-            {!m.action && (m.evidence.length>0 || m.open_prefill) && <Button onClick={() => navigate('/vouchers/new?'+new URLSearchParams({
-              intakeDocumentIds:m.document_ids.join(','), businessContext:m.context,
-            }))}>核对预填</Button>}
-          </Space></List.Item>}/>
-      </Card>}
       {(advanced || !!matchError) && groups.map((group) => <Card key={group.document_ids.join('-')} title={`建议组 · 文件 ${group.document_ids.join('、')}`}>
         <Space direction="vertical">
           <Typography.Text>{group.reasons.join('；') || '暂无自动归组证据，请人工逐份核对'}</Typography.Text>
