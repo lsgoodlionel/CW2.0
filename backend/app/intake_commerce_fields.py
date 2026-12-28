@@ -11,11 +11,25 @@ def supplement(fields, text, source):
     money=r'(?:[￥¥]|CNY|RMB)?\s*(-?\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])'
     # An order's checkout date is a settlement clue, never the delivery/expense date.
     if 'order_no' in fields and not 'invoice_no' in fields:
-        for m in re.finditer(r'(?:实付款|实付金额|实付总额)\s*[:：]?\s*(?:合计\s*)?'+money,text):add('total_amount',_money(m[1]),m)
-        for m in re.finditer(r'实付款\s*(?:共减\s*[￥¥]\s*[\d,.]+\s*)?合计\s*'+money,text):add('total_amount',_money(m[1]),m)
-        for m in re.finditer(r'订单金额\s*[:：]\s*'+money,text):add('total_amount',_money(m[1]),m)
-        for m in re.finditer(r'订单日期\s*[:：]?\s*'+day,text):add('order_date',_date(m[1]),m)
-        for m in re.finditer(r'支付时间\s*[:：]?\s*'+day,text):add('order_paid_on',_date(m[1]),m)
+        paid_patterns = (
+            r'(?:实付款|实付金额|实付总额)\s*[:：]?\s*(?:合计\s*)?' + money,
+            r'实付款\s*(?:共减\s*[￥¥]\s*[\d,.]+\s*)?合计\s*' + money,
+        )
+        for pattern in paid_patterns:
+            for m in re.finditer(pattern, text):
+                add('order_paid_amount', _money(m[1]), m)
+                add('total_amount', _money(m[1]), m)
+        for m in re.finditer(r'订单金额\s*[:：]\s*'+money,text):
+            add('order_total', _money(m[1]), m)
+            if 'order_paid_amount' not in fields:
+                add('total_amount', _money(m[1]), m)
+        for key, label in (
+            ('order_date', r'订单日期|下单日期|下单时间'),
+            ('order_paid_on', r'支付时间|支付日期'),
+            ('delivery_on', r'签收日期|签收时间|送达日期|送达时间'),
+        ):
+            for m in re.finditer(r'(?<!预计)(?:' + label + r')\s*[:：]?\s*'+day,text):
+                add(key, _date(m[1]), m)
         for m in re.finditer(r'支付方式\s*[:：]?\s*([^\n\r]{1,40})',text):add('payment_method',m[1].strip(' >›'),m)
         for m in re.finditer(r'(?m)^(?:交易已完成|交易完成|已完成|完成)\s*$',text):add('order_status','已完成',m)
         if 'order_paid_on' in fields and ('实付款' in text or '实付金额' in text):

@@ -758,14 +758,18 @@ def retire_rule(rule_id: int, db: Session = Depends(get_db)):
     return _out(rule)
 
 
-def match_approved(db: Session, evidence: Evidence) -> FinancialRule | None:
+def approved_matches(db: Session, evidence: Evidence) -> list[FinancialRule]:
     if evidence.blocked or evidence.role not in ROLES or evidence.event not in EVENTS:
-        return None
+        return []
     company = db.scalar(select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == _tenant()).order_by(models.CompanyInfo.id).limit(1))
     if not company or not company.tax_number.strip():
-        return None
-    rows = db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.company_tax_id == company.tax_number.strip().upper(), FinancialRule.status == "approved", FinancialRule.role == evidence.role, FinancialRule.event == evidence.event, FinancialRule.signal.in_(evidence.signals)).order_by(FinancialRule.id.desc())).all()
-    return rows[0] if len(rows) == 1 else None  # 多条同时命中交回人工，不自选政策。
+        return []
+    return list(db.scalars(select(FinancialRule).where(FinancialRule.tenant_id == _tenant(), FinancialRule.company_tax_id == company.tax_number.strip().upper(), FinancialRule.status == "approved", FinancialRule.role == evidence.role, FinancialRule.event == evidence.event, FinancialRule.signal.in_(evidence.signals)).order_by(FinancialRule.id.desc())).all())
+
+
+def match_approved(db: Session, evidence: Evidence) -> FinancialRule | None:
+    rows = approved_matches(db, evidence)
+    return rows[0] if len(rows) == 1 else None
 
 
 @router.post("/{rule_id}/preview", dependencies=[Depends(_admin)])

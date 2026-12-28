@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import attach_svc, models, schemas
@@ -15,17 +15,17 @@ from .voucher_attachments import dump_required_attachment_kinds
 from .routers.vouchers import _build_entries, _next_voucher_no, _validate_accounts, _validate_customer
 
 
-def _load_documents(db: Session, document_ids: list[int]) -> list[IntakeDocument]:
+def _load_documents(db: Session, document_ids: list[int], *, lock: bool = True) -> list[IntakeDocument]:
     ids = list(dict.fromkeys(document_ids))
     if not ids or len(ids) != len(document_ids):
         raise HTTPException(400, "请选择不重复的收集文件")
     tenant_id = get_current_tenant() or 1
-    documents = db.scalars(
-        select(IntakeDocument)
-        .where(IntakeDocument.tenant_id == tenant_id, IntakeDocument.id.in_(ids))
-        .order_by(IntakeDocument.id)
-        .with_for_update()
-    ).all()
+    query = select(IntakeDocument).where(
+        IntakeDocument.tenant_id == tenant_id, IntakeDocument.id.in_(ids)
+    ).order_by(IntakeDocument.id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    documents = db.scalars(query).all()
     if len(documents) != len(ids):
         raise HTTPException(404, "收集文件不存在")
     return documents
@@ -48,9 +48,16 @@ def _attach(db: Session, documents: list[IntakeDocument], voucher: models.Vouche
             size_bytes=document.size_bytes, voucher_id=voucher.id,
         )
         attachment.tenant_id = document.tenant_id
+        claimed = db.execute(update(IntakeDocument).where(
+            IntakeDocument.tenant_id == voucher.tenant_id,
+            IntakeDocument.id == document.id,
+            IntakeDocument.voucher_id.is_(None),
+            IntakeDocument.expense_claim_id.is_(None),
+            IntakeDocument.status != "assigned",
+        ).values(voucher_id=voucher.id, status="assigned"))
+        if claimed.rowcount != 1:
+            raise HTTPException(409, "原件归属已变化，请刷新后核对")
         db.add(attachment)
-        document.voucher_id = voucher.id
-        document.status = "assigned"
 
 
 def attach_to_voucher(db: Session, document_ids: list[int], voucher_id: int,
@@ -86,6 +93,14 @@ def attach_to_voucher(db: Session, document_ids: list[int], voucher_id: int,
     return voucher
 
 
+def same_voucher_documents(db: Session, voucher_id: int, documents: list[IntakeDocument]) -> bool:
+    linked_ids = set(db.scalars(select(IntakeDocument.id).where(
+        IntakeDocument.tenant_id == documents[0].tenant_id,
+        IntakeDocument.voucher_id == voucher_id,
+    )))
+    return linked_ids == {document.id for document in documents}
+
+
 def create_draft(db: Session, document_ids: list[int],
                  payload: schemas.VoucherCreate, *, reversal_of: int | None = None) -> models.Voucher:
     """显式分录经财务确认后制成草稿；重试返回原草稿。"""
@@ -110,10 +125,15 @@ def create_draft(db: Session, document_ids: list[int],
                     and voucher.voucher_date == payload.voucher_date
                     and voucher.note == payload.note
                     and voucher.customer_id == payload.customer_id
-                    and actual_lines == expected_lines):
+                    and (not payload.voucher_no or voucher.voucher_no == payload.voucher_no)
+                    and (voucher.required_attachment_kinds or "") == dump_required_attachment_kinds(payload.required_attachment_kinds)
+                    and actual_lines == expected_lines
+                    and same_voucher_documents(db, voucher.id, documents)):
                 return voucher
         raise HTTPException(409, "收集文件已有归属，请刷新后核对")
 
+    if any(document.status == "assigned" or not Path(document.stored_path).is_file() for document in documents):
+        raise HTTPException(409, "原件缺失或归属已变化，请重新核对")
     from .intake_perspective import assert_identity
     assert_identity(db, documents)
     _validate_accounts(db, payload)

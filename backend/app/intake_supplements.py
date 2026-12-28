@@ -8,8 +8,9 @@ from sqlalchemy import select
 
 from . import models
 from .intake_claim_group import _attachment_issue
-from .intake_grouping import amount, field, is_red, service_period
+from .intake_grouping import amount, business_date, field, is_red, service_period
 from .intake_guard import IntakePostingReview
+from .intake_models import IntakeDocument
 
 _SUPPORT_TYPES = {"order", "travel_itinerary"}
 _LOCAL_CURRENCIES = {"", "CNY", "RMB", "人民币", "人民币元"}
@@ -75,6 +76,24 @@ def candidates(pool):
             if per_invoice[invoice.id, roles[key]] == 1}
 
 
+SUPPORT_GROUP_ISSUE = "订单或行程单与发票的引用、金额、主体或归属不唯一，请拆分或核对原件"
+
+
+def support_group_issue(db, documents):
+    support = [doc for doc in documents if doc.document_type in _SUPPORT_TYPES]
+    invoices = {doc.id for doc in documents if doc.document_type == "invoice"}
+    if not support or not invoices:
+        return None
+    pool = db.scalars(select(IntakeDocument).where(
+        IntakeDocument.tenant_id == documents[0].tenant_id,
+        IntakeDocument.document_type.in_({"invoice", *_SUPPORT_TYPES}),
+    ).limit(5001)).all()
+    links = candidates(pool) if len(pool) <= 5000 else {}
+    if any(doc.id not in links or links[doc.id].id not in invoices for doc in support):
+        return SUPPORT_GROUP_ISSUE
+    return None
+
+
 def _reviewable(db, tenant, voucher_id, *, lock=False):
     query = select(models.Voucher).where(
         models.Voucher.tenant_id == tenant, models.Voucher.id == voucher_id,
@@ -97,6 +116,18 @@ def _reviewable(db, tenant, voucher_id, *, lock=False):
     ).limit(1)):
         return None
     return voucher
+
+
+def order_payment_issue(support, receipts, context):
+    if support.document_type != "order" or field(support, "settlement_status") != "已付款":
+        return None
+    if context in {"尚未付款", "办公用品本期已领用未付款不抵扣", "材料已验收尚未付款", "商品已验收尚未付款"}:
+        return "订单显示已付款，请核对垫付人、企业未付往来及验收结论"
+    paid_on = field(support, "order_paid_on")
+    receipt_dates = {business_date(doc).isoformat() for doc in receipts if business_date(doc)}
+    if paid_on and receipt_dates and paid_on not in receipt_dates:
+        return "订单支付日期与回单日期不同，请核对同笔结算及日期"
+    return None
 
 
 def existing_draft_rows(db, tenant, selected, covered, links, by_id):
@@ -133,7 +164,15 @@ def expand_new_drafts(db, tenant, rows, links, by_id, seal):
             continue
         absorbed.update(extra)
         row["document_ids"] = sorted(keys.union(extra))
-        if proposal:
+        receipts = [by_id[k] for k in keys if by_id[k].document_type == "payment"]
+        issues = [issue for k in extra if (issue := order_payment_issue(by_id[k], receipts, row["context"]))]
+        if issues:
+            row.update(action=None, open_prefill=True)
+            row.pop("proposal", None)
+            row["issues"].extend(issues)
+        elif not receipts and any(field(by_id[k], "order_paid_on") for k in extra):
+            row["evidence"].append("订单已识别支付日，请核对付款人及结算归属")
+        if proposal and not issues:
             row["proposal"] = {**proposal, "document_ids": row["document_ids"]}
         row["support_ids"] = sorted(extra)
         row["evidence"].append("已汇入编号与金额一致的辅助原件，其金额不重复计入分录")

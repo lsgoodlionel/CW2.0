@@ -153,6 +153,10 @@ def _normalized_xml_value(name: str, raw: str) -> str | None:
         return VALUE_ALIASES.get(raw, raw[:300])
     if name in {"total_amount", "tax_amount", "net_amount", "transaction_amount"}:
         return _money(raw)
+    if name == "currency":
+        aliases = {"人民币": "CNY", "人民币元": "CNY", "RMB": "CNY", "美元": "USD",
+                   "欧元": "EUR", "港币": "HKD", "日元": "JPY"}
+        return aliases.get(raw, raw.upper())
     if name == "tax_rate":
         return _rate(raw)
     if name in {"acceptance_on", "issued_on", "transaction_on"}:
@@ -175,22 +179,28 @@ def _append_candidate(fields: dict, name: str, value: str, source: str, original
 
 
 def _complete_amounts(fields: dict) -> None:
-    """明确免税且价税/未税合计相同才补零税额；其他只用两项金额反推净额。"""
+    """有明确合计才能推算；相等时须有明确免税依据才补零。"""
+    total_field, net_field = (fields.get(key, {}) for key in ("total_amount", "net_amount"))
     exemption = fields.get("tax_display", {})
-    if ("tax_amount" not in fields and exemption.get("value") == "免税"
-            and "免税" in str(exemption.get("original_text", ""))
-            and {"net_amount", "total_amount"} <= fields.keys()
-            and not any(fields[k].get("conflicts") for k in ("tax_display", "net_amount", "total_amount"))):
+    rate = fields.get("tax_rate", {})
+    if ("tax_amount" not in fields and total_field and net_field
+            and not any(item.get("conflicts") for item in (total_field, net_field, exemption, rate))):
         try:
-            total, net = (Decimal(fields[k]["value"]) for k in ("total_amount", "net_amount"))
-            rate = fields.get("tax_rate", {})
-            if (total.is_finite() and total > 0 and total == net and not rate.get("conflicts")
-                    and (not rate or Decimal(rate["value"]) == 0)):
-                fields["tax_amount"] = _field("0.00", "derived:explicit-exempt-equal-net-gross",
-                    "；".join(str(fields[k].get("original_text", fields[k]["value"])) for k in ("tax_display", "net_amount", "total_amount")))
+            total, net = (Decimal(item["value"]) for item in (total_field, net_field))
+            tax = total - net
+            exempt = exemption.get("value") == "免税" and "免税" in str(exemption.get("original_text", ""))
+            if (total.is_finite() and net.is_finite() and total > 0 and net >= 0
+                    and ((tax > 0 and exemption.get("value") not in {"免税", "星号"}
+                          and (not rate or Decimal(rate["value"]) > 0))
+                         or (tax == 0 and exempt and (not rate or Decimal(rate["value"]) == 0)))):
+                source = "derived:explicit-exempt-equal-net-gross" if exempt else "derived:total-minus-net"
+                fields["tax_amount"] = _field(_money(str(tax)), source, "；".join(
+                    str(item.get("original_text", item["value"]))
+                    for item in (exemption, total_field, net_field) if item))
         except (InvalidOperation, TypeError, KeyError):
             pass
-    if "net_amount" in fields or not {"total_amount", "tax_amount"} <= fields.keys():
+    if ("net_amount" in fields or not {"total_amount", "tax_amount"} <= fields.keys()
+            or any(fields[key].get("conflicts") for key in ("total_amount", "tax_amount"))):
         return
     try:
         total = Decimal(fields["total_amount"]["value"])
@@ -291,6 +301,7 @@ def extract_xml_fields(content: bytes) -> dict:
         "buyer_tax_id": ("gfsh", "gfnsrsbh", "buyertaxid", "buyer_tax_id", "purchasertaxid", "lesseetaxid"),
         "seller_name": ("xfmc", "sellername", "seller_name", "suppliername", "lessorname"),
         "buyer_name": ("gfmc", "buyername", "buyer_name", "purchasername", "lesseename"),
+        "currency": ("currency", "currencycode", "bz"),
         "description": ("spmc", "xmmc", "projectname", "itemname", "goodsname"),
         "service_period": ("fwsq", "serviceperiod", "service_period"),
     }
@@ -364,6 +375,7 @@ def extract_text_fields(text: str, source: str) -> dict:
     number = r"\s*[:：]?\s*([a-z0-9][a-z0-9_-]{3,79})(?![a-z0-9_-])"
     line = r"[ \t]*[:：][ \t]*([^\r\n]{1,100}?)(?=\s+\S{2,12}[:：]|\r|\n|$)"
     patterns = {
+        "currency": r"(?:币种|币别)\s*[:：]\s*([A-Za-z]{3}|人民币元?|美元|欧元|港币|日元)",
         "tax_display": r"(?:税率|税额|税款|征税方式)\s*[:：]?\s*(免税)",
         "invoice_no": r"(?<!对应)(?<!关联)(?<!引用)(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})(?![0-9])",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
@@ -396,7 +408,7 @@ def extract_text_fields(text: str, source: str) -> dict:
         "agent_name": r"受托(?:方|人)(?:名称)?" + line,
         "agent_tax_id": r"受托(?:方|人)(?:纳税人识别号|统一社会信用代码|税号)\s*[:：]?\s*([A-Z0-9]{15,20})(?![A-Z0-9])",
         "merchant": r"(?:商户名称|商家名称|酒店名称)" + line,
-        "occurred_on": r"(?:乘车日期|乘机日期|出发日期|入住日期)\s*[:：]?\s*" + day,
+        "occurred_on": r"(?:乘车日期|乘机日期|出发日期|入住日期|业务发生日期|业务日期)\s*[:：]?\s*" + day,
         "transaction_amount": rf"(?<!原始)交易金额\s*(?:[（(]小写[）)])?\s*[:：]?\s*{money}",
         "transaction_on": r"交易日期\s*[:：]?\s*((?:20\d{2})\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?)",
     }
@@ -520,7 +532,8 @@ def extract_text_fields(text: str, source: str) -> dict:
             value = (_money(raw) if name.endswith("amount") else
                      _rate(raw) if name == "tax_rate" else
                      _date(raw) if name in {"acceptance_on", "issued_on", "transaction_on", "occurred_on"} else
-                     _period(raw) if name == "service_period" else raw)
+                     _period(raw) if name == "service_period" else
+                     _normalized_xml_value("currency", raw) if name == "currency" else raw)
             if value is not None:
                 _append_candidate(fields, name, value, source, match.group(0),
                                   {"start": match.start(), "end": match.end()})
@@ -678,14 +691,22 @@ def _invoice_columns(fields, blocks, page):
                   and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2])]
         if len(values) == 1:
             add("total_amount", values[0], values[0][2][1:].strip().replace(",", ""))
+            if any("电子发票" in raw or "增值税" in raw for _, y, raw in blocks if y > buyer[1]):
+                add("currency", values[0], "CNY")
 
     total = unique("合计")
-    if total and total[1] < buyer[1]-48:
-        amounts = sorted(b for b in blocks if b[0] > seller[0] and abs(b[1]-total[1]) < 3
-                         and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2]))
-        if len(amounts) == 2 and amounts[1][0]-amounts[0][0] > 30:
-            for key, block in zip(("net_amount", "tax_amount"), amounts):
-                add(key, block, block[2][1:].strip().replace(",", ""))
+    if total and gross and len(gross) == 1 and gross[0][1] < total[1] < buyer[1]-48:
+        # PDF may put two monetary columns in one text block or split the currency symbols.
+        row = sorted(b for b in blocks if b[0] > total[0] and abs(b[1]-total[1]) < 3
+                     and re.fullmatch(r"(?:[¥￥]|-?\d+(?:,\d{3})*\.\d{2}|\s)+", b[2]))
+        raw = " ".join(b[2] for b in row)
+        amounts = re.findall(r"[¥￥]\s*(-?\d+(?:,\d{3})*\.\d{2})(?![\d.])", raw)
+        gross_field = fields.get("total_amount", {})
+        if len(amounts) == 2 and gross_field and not gross_field.get("conflicts"):
+            net, tax = (Decimal(value.replace(",", "")) for value in amounts)
+            if net + tax == Decimal(gross_field["value"]):
+                for key, value in (("net_amount", net), ("tax_amount", tax)):
+                    add(key, (row[0][0], total[1], raw), _money(str(value)))
 
 
 def extract_pdf_fields(path: Path) -> dict:
@@ -733,8 +754,14 @@ def extract_pdf_fields(path: Path) -> dict:
             return {"total_amount", "service_from", "service_until"} <= fields.keys()
         return label == "银行回单" and {"transaction_amount", "transaction_on", "payer_name", "payee_name"} <= fields.keys()
 
-    if not complete():
-        # 首页可能只是封面，或文本层只有抬头。只补扫前三页，保留实际来源及冲突。
+    _complete_amounts(fields)
+
+    def needs_tax():
+        return ("invoice_no" in fields and "tax_amount" not in fields
+                and fields.get("tax_display", {}).get("value") != "星号")
+
+    if not complete() or needs_tax():
+        # 封面、缺文本层或税额未读出时，只补扫前三页。
         try:
             import pypdfium2 as pdfium
             document = pdfium.PdfDocument(str(path))
@@ -744,8 +771,17 @@ def extract_pdf_fields(path: Path) -> dict:
                 if width * height * 4 > 10_000_000:
                     continue
                 image = page.render(scale=2).to_pil()
-                merge_page(_ocr_fields(image, f"pdf:ocr:page{index+1}"))
-                if complete():
+                scanned = _ocr_fields(image, f"pdf:ocr:page{index+1}")
+                if not complete():
+                    merge_page(scanned)
+                elif all(key in fields and key in scanned and not fields[key].get("conflicts")
+                         and not scanned[key].get("conflicts") and fields[key]["value"] == scanned[key]["value"]
+                         for key in ("invoice_no", "total_amount")):
+                    # 文本层票号和总额已经可读，只合并同票同额的税务字段。
+                    merge_page({key: scanned[key] for key in
+                                ("net_amount", "tax_amount", "tax_rate", "tax_display") if key in scanned})
+                _complete_amounts(fields)
+                if complete() and not needs_tax():
                     break
         except Exception:
             pass
