@@ -297,3 +297,28 @@ def test_native_registry_preserves_excluded_backup(tmp_path):
     atomic(base / new / 'backup/uploads.tar', 'other damaged archive')
     with pytest.raises(Halt, match='three_verified_native_points_required'):
         verify_points(root, new, {bad})
+
+
+@pytest.mark.parametrize("producer_exit", [0, 1])
+def test_native_uploads_publishes_only_complete_output(tmp_path, producer_exit):
+    target = tmp_path / "uploads.tar"
+    target.write_bytes(b"previous archive")
+    runner = Runner(tmp_path, tmp_path / "logs")
+    command = [sys.executable, "-c",
+               f"import sys; sys.stdout.buffer.write(b'new archive'); sys.exit({producer_exit})"]
+    result = runner.run(command, op="native_uploads", output=target, check=False)
+    assert result.returncode == producer_exit
+    assert target.read_bytes() == (b"previous archive" if producer_exit else b"new archive")
+    assert not list(tmp_path.glob(".uploads-*"))
+    if not producer_exit:
+        assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_native_uploads_timeout_leaves_no_archive(tmp_path):
+    target = tmp_path / "uploads.tar"
+    runner = Runner(tmp_path, tmp_path / "logs")
+    with pytest.raises(Halt, match="bounded_command_timeout"):
+        runner.run([sys.executable, "-c", "import time; print('partial', flush=True); time.sleep(5)"],
+                   op="native_uploads", output=target, timeout=.2)
+    assert not target.exists()
+    assert not list(tmp_path.glob(".uploads-*"))
