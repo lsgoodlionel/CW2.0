@@ -246,3 +246,54 @@ def test_resolved_compose_must_preserve_running_retention_binding(tmp_path):
     with pytest.raises(Halt,match='mount_drift'):workflow.guard_journal_compose(backend,config,binding)
     backend['Mounts'][0]['Name']='uploads'
     with pytest.raises(Halt,match='separate_named_volume'):workflow.journal_binding(backend)
+
+
+def test_native_registry_preserves_excluded_backup(tmp_path):
+    from types import SimpleNamespace
+    from upgrade_ops.core import Halt, atomic, sha
+    from upgrade_ops.native_point import BASE, check_point, retain_fixed_points, verify_points
+
+    root = tmp_path / 'deployment'
+    root.mkdir()
+    base = tmp_path / 'points'
+    base.mkdir(mode=0o700)
+    atomic(root / '.cw2-upgrade.json', {'backup_root': str(base), 'engine_id': 'test', 'project': 'cw'})
+    commit = 'a' * 40
+    atomic(root / '.deployed_sha', commit)
+    old_a, old_b, bad, new, current = [f'upgrade-20261228T01000{i}Z-abcdef0{i}' for i in range(5)]
+    for name in (old_a, old_b, bad, new, current):
+        job = base / name
+        job.mkdir(mode=0o700)
+        backup = job / 'backup'
+        backup.mkdir(mode=0o700)
+        for filename in BASE:
+            atomic(backup / filename, (commit if filename == '.deployed_sha' else 'synthetic') + '\n')
+        atomic(backup / 'complete.json', {'owner': 'test:cw', 'restore_verified': True,
+                                      'checksums': {filename: sha(backup / filename) for filename in BASE}})
+        state = {'status': 'completed'}
+        if name == new:
+            state.update(kind='native_rollback', old_sha=commit, old_on_migrated_verified=True,
+                         clone_runtime={'raw_restore_verified': True, 'before_first_http_guard': True})
+        atomic(job / 'checkpoint.json', state)
+    path = base / bad / 'backup/uploads.tar'
+    original = path.read_bytes()
+    atomic(path, 'damaged synthetic archive')
+    marker_path = base / bad / 'backup/complete.json'
+    marker = marker_path.read_bytes()
+
+    atomic(base / current / 'checkpoint.json', {'status': 'running'})
+    assert verify_points(root, new, {bad}) == [new, old_b, old_a]
+    with pytest.raises(Halt, match='native_point_digest_mismatch'):
+        check_point(base / bad, 'test:cw')
+    # Mark the protected archive valid again; the rotator must still ignore it.
+    atomic(path, original.decode())
+    target = SimpleNamespace(profile={'engine_id': 'test'}, project='cw', job=base / current,
+                             state={'status': 'running'}, save=lambda: None)
+    retain_fixed_points(target, {bad})
+    assert marker_path.read_bytes() == marker and path.read_bytes() == original
+    assert not (base / old_a / 'backup').exists()
+    assert target.state['retained_backups'] == [current, new, old_b]
+
+    atomic(base / new / 'backup/uploads.tar', 'other damaged archive')
+    with pytest.raises(Halt, match='three_verified_native_points_required'):
+        verify_points(root, new, {bad})

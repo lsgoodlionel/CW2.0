@@ -159,7 +159,7 @@ class Workflow:
         if self.compose_override():owned.add(COMPOSE_OVERRIDE)
         if any(not (line.startswith('?? ') and line[3:] in owned) for line in status):raise Halt('dirty_deployment_checkout')
 
-    def preflight(self,tag,allow_prerelease=False):
+    def inspect_source(self, *, require_amd64=True):
         if socket.gethostname()!=self.profile['hostname']:raise Halt('host_identity_changed')
         if self.root.resolve()!=self.root or any((self.root/x).is_symlink() for x in ('.env','docker-compose.yml')):raise Halt('unsafe_deployment_path')
         if (self.root/'.env').stat().st_mode&0o077:raise Halt('env_requires_0600')
@@ -169,7 +169,7 @@ class Workflow:
         if not context['Endpoints']['docker']['Host'].startswith('unix://'):raise Halt('local_docker_required')
         engine=self.js(['docker','info','--format','{{json .}}'],'docker_info')
         if engine['ID']!=self.profile['engine_id']:raise Halt('docker_engine_changed')
-        if engine['Architecture'] not in ('x86_64','amd64'):raise Halt('release_offline_path_requires_amd64')
+        if require_amd64 and engine['Architecture'] not in ('x86_64','amd64'):raise Halt('release_offline_path_requires_amd64')
         old={s:self.container(s) for s in ('backend','frontend','db')}
         if any(c['State']['Status']!='running' for c in old.values()):raise Halt('old_stack_not_running')
         for service,dest,key in [('backend','/data/uploads','uploads_volume'),('db','/var/lib/postgresql/data','db_volume')]:
@@ -189,14 +189,13 @@ class Workflow:
         for service in ('backend','db'):
             running=dict(v.split('=',1) for v in old[service]['Config']['Env'])
             if any(str(v)!=running.get(k) for k,v in config['services'][service].get('environment',{}).items()):raise Halt('runtime_environment_drift')
-        identity=release(tag,allow_prerelease)
-        if tuple(map(int,tag[1:].split('.'))) <= tuple(map(int,(self.root/'VERSION').read_text().strip().split('.'))):raise Halt('upgrade_must_be_newer')
-        images={s:image_identity(s,tag,identity['commit']) for s in ('backend','frontend')}
-        minimum=max(2*1024**3,4*sum(x['bytes'] for x in images.values()))
-        if shutil.disk_usage(self.root).free<minimum:raise Halt('insufficient_host_capacity')
+        return old, next(iter(networks)), sha_old, config, binding
+
+    def record_source(self, source, minimum):
+        old, network, sha_old, config, binding = source
         # Persist only operational metadata; container env/config goes to dedicated private files below.
-        self.state.update(release=identity,images=images,old={s:{k:c[k] for k in ('Id','Image')} for s,c in old.items()},
-            network=next(iter(networks)),old_sha=sha_old,config_hashes=self.configuration_hashes(),journal=binding,
+        self.state.update(old={s:{k:c[k] for k in ('Id','Image')} for s,c in old.items()},
+            network=network,old_sha=sha_old,config_hashes=self.configuration_hashes(),journal=binding,
             minimum_bytes=minimum)
         for s,c in old.items():
             for suffix,values in [('env',dict(v.split('=',1) for v in c['Config']['Env']))]:
@@ -206,6 +205,16 @@ class Workflow:
         atomic(self.job/'compose-private.json',config)
         if binding:self.journal_probe()
         self.save()
+
+    def preflight(self,tag,allow_prerelease=False):
+        source = self.inspect_source()
+        identity=release(tag,allow_prerelease)
+        if tuple(map(int,tag[1:].split('.'))) <= tuple(map(int,(self.root/'VERSION').read_text().strip().split('.'))):raise Halt('upgrade_must_be_newer')
+        images={s:image_identity(s,tag,identity['commit']) for s in ('backend','frontend')}
+        minimum=max(2*1024**3,4*sum(x['bytes'] for x in images.values()))
+        if shutil.disk_usage(self.root).free<minimum:raise Halt('insufficient_host_capacity')
+        self.state.update(release=identity,images=images)
+        self.record_source(source, minimum)
         return {'tag':tag,'commit':identity['commit'],'ci':identity['ci'],'images':images,'minimum_free_bytes':minimum,'actual_free_bytes':shutil.disk_usage(self.root).free}
     def stage(self,name,fn):
         attempts=self.state['stages'].get(name,{}).get('attempts',0)+1
@@ -370,7 +379,7 @@ class Workflow:
         try:
             self.probe(['snapshot'],output=backup/'database-before.json')
             self.probe(['files'],output=backup/'files-before.json')
-            if self.state.get('journal'):atomic(backup/'journal-before.json',self.journal_probe())
+            if self.state.get('journal'):self.backup_journal(backup)
             # Reject unrelated direct PG writers in a claimed maintenance window.
             query='SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type=\'client backend\''
             p=self.run(['docker','exec',self.state['old']['db']['Id'],'sh','-c','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c '+__import__('shlex').quote(query)],'database_exclusive')
@@ -397,11 +406,18 @@ class Workflow:
             atomic(backup/'complete.json',{'owner':self.profile['engine_id']+':'+self.project,'checksums':checksums,'restore_verified':False})
             self.state['backup_verified']=True;self.save()
         finally:self.restart_old()
-    def verify_backup(self):
-        directory=self.job/'backup';meta=json.loads((directory/'complete.json').read_text())
+    def backup_journal(self, backup):
+        atomic(backup/'journal-before.json', self.journal_probe())
+
+    def required_backup_files(self):
         required={'database.dump','uploads.tar','application.zip','.env','docker-compose.yml','.deployed_sha','VERSION','database-before.json','files-before.json'}
         if COMPOSE_OVERRIDE in self.state.get('config_hashes',{}):required.add(COMPOSE_OVERRIDE)
         if self.state.get('journal'):required.add('journal-before.json')
+        return required
+
+    def verify_backup(self):
+        directory=self.job/'backup';meta=json.loads((directory/'complete.json').read_text())
+        required=self.required_backup_files()
         if set(meta['checksums'])!=required:raise Halt('backup_manifest_incomplete')
         if any((directory/n).is_symlink() or sha(directory/n)!=h for n,h in meta['checksums'].items()):raise Halt('backup_checksum_mismatch')
         return meta
@@ -623,6 +639,7 @@ class Workflow:
                 shutil.rmtree(directory/'backup')
         self.state['retained_backups']=[p.name for p in retained];self.save()
     def execute(self,resume=False):
+        if self.state.get('kind') == 'native_rollback':raise Halt('use_native_rollback_point_entry')
         with lock(self.root/'.cw2-upgrade.lock'):
             if socket.gethostname()!=self.profile['hostname']:raise Halt('resume_host_identity_changed')
             if self.js(['docker','info','--format','{{json .}}'],'resume_engine')['ID']!=self.profile['engine_id']:raise Halt('resume_docker_identity_changed')

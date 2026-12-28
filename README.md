@@ -841,6 +841,55 @@ python3 "$UPGRADER" --app-dir "$APP" --resume --job /absolute/job/directory
 
 正式 `.env` 的非镜像项、数据库与上传卷保持。企业 ZIP 不能替代 SaaS 整站原生恢复。脚本不执行真实网关、付款、退款、开票、邮件、审批或过账验收；固定发布与九资产齐备后，由运维窗口按实际授权执行升级。
 
+### 独立补足已验证的原生回退点
+
+适用于现有部署缺少可信历史回退点的场景。用独立目录中的已验运维工具提交执行，应用目录继续用当前部署的干净 checkout 与登记配置。Python 3.12+，使用已运行的本机 Docker 和已缓存的生产镜像。工具不拉取目标镜像，不迁移、不切换、不轮换。备份期间短暂停写前后端，归档后启动同一批源容器。然后在无宿主端口的独立 Docker 网络、PG 及附件卷恢复并核对指纹，验证首个 HTTP 之前的守卫、五个 worker、重启、会话及跨租户隔离。配置了独立留存卷时，原始归档保存在同一回退点的私有子目录，隔离恢复从该归档重新校验并签封。生产留存卷只读采集。
+
+由运维先安排停写窗口。使用同一任务名续办，先查检查点和运行状态，阶段已失败两次时停止。后台启动示例中的日志目录须属当前部署账号且权限为 700。
+
+```bash
+umask 077
+APP=/absolute/current/deployment
+TOOLS=/absolute/verified/toolkit/scripts
+LOG=/absolute/private/log/directory
+SOURCE=$(cat "$APP/.deployed_sha")
+JOB="upgrade-$(date -u +%Y%m%dT%H%M%SZ)-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+printf '%s\n' "$JOB" > "$LOG/native-point-job.txt"
+nohup python3 "$TOOLS/native-rollback-point.py" --app-dir "$APP" \
+  --capture "$JOB" --source-commit "$SOURCE" > "$LOG/$JOB.log" 2>&1 < /dev/null &
+```
+
+核对登记备份根中的任务 `checkpoint.json` 为 `completed`、`exit.json` 为 0 及 `backup/complete.json` 恢复标记，再执行 `python3 "$TOOLS/native-rollback-point.py" --app-dir "$APP" --verify "$JOB" --quarantine DAMAGED_JOB`。多个异常点重复指定参数。验证读取全部入选文件摘要，要求新点及两个可信历史点。异常点继续留在原路径。续跑已完成的同一任务只校验登记与摘要。
+
+固定 v2.0.54 的仓库脚本可以读取新点的原生清单和校验文件。若外部协调器的 `fixed_point.py` 写死了旧点名单，用以下桥接替换**协调器副本**中的该文件，保留原件供审计。将路径、已登记的新点与已确认的异常点填实，再执行既有外部协调流程。固定标签、目标制品与该版本仓库脚本无需改动。桥接在切换前重新验三点，在轮换时彻底排除异常点。
+
+```python
+import importlib.util
+from pathlib import Path
+import sys
+
+fixed_scripts = Path(__file__).resolve().parent / "scripts"
+sys.path.insert(0, str(fixed_scripts))
+from upgrade_ops.workflow import Workflow
+
+app = Path("/absolute/current/deployment")
+candidate = Path("/absolute/verified/toolkit/scripts/upgrade_ops/native_point.py")
+required = "NEW_REGISTERED_JOB"
+quarantined = {"DAMAGED_JOB"}
+spec = importlib.util.spec_from_file_location("upgrade_ops.native_point", candidate)
+point = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(point)
+
+def verify():
+    for job in point.verify_points(app, required, quarantined):
+        print("retained_backup_checksums_match", job, flush=True)
+
+def retain(self):
+    point.retain_fixed_points(self, quarantined)
+
+Workflow.retain = retain
+```
+
 ### 一键卸载(停用服务 + 删除数据)
 
 在服务器上一行命令卸载(**危险操作,不可恢复**;管道运行需显式确认 `ASSUME_YES=1`):
