@@ -1,4 +1,5 @@
 """Receipt recognition keeps origin evidence across OFD and image paths."""
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -282,3 +283,22 @@ def test_invoice_columns_reads_exemption_from_tax_column_and_zero_total():
     _invoice_columns(fields, blocks, 1)
     assert fields["tax_amount"]["value"] == "0.00"
     assert fields["tax_display"]["value"] == "免税"
+
+
+def test_invoice_split_subtotal_and_signed_text_rows():
+    from app.intake_service import _invoice_columns
+    from app.intake_invoice_totals import text_totals
+
+    blocks = [(300, 300, "销"), (10, 300, "购"), (30, 210, "合"), (76, 210, "计"),
+              (455, 210, "85.77"), (545, 210, "11.15"),
+              (30, 200, "价税合计"), (480, 200, "¥96.92")]
+    fields = {}
+    _invoice_columns(fields, blocks, 1)
+    assert (fields["tax_amount"]["value"], fields["net_amount"]["value"]) == ("11.15", "85.77")
+
+    table = "项 目 金额 税率/征收率 税额\n商品 104.25 13% 13.55\n折扣 -18.48 13% -2.40\n价税合计 ¥96.92"
+    assert text_totals(table, Decimal("96.92"))[:3] == (
+        Decimal("85.77"), Decimal("11.15"), "signed-lines")
+    assert text_totals(table.replace("-2.40", "2.40"), Decimal("96.92")) is None
+    assert text_totals(table, Decimal("96.91")) is None
+    assert text_totals(table.replace("折扣 ", "折扣 99.00 10% 9.90\n折扣 "), Decimal("96.92")) is None

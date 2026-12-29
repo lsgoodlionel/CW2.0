@@ -87,6 +87,8 @@ export type UploadItem = {
 export type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
 
 interface Reconciliation {
+  prepare_advance?: boolean
+  reimbursement_checklist?: {category:string;items:{kind:string;label:string;present:boolean;suggested:boolean}[]}
   open_prefill?:boolean
   invoice_id:number|null
   document_ids:number[]
@@ -779,9 +781,10 @@ export default function Intake() {
           try {
             const {data} = await http.post('/intake/groups/reconcile/apply', {
               document_ids:row.document_ids, claim_id:row.claim_id, token:row.token,
+              expected_prepare_advance:!!row.prepare_advance,
             })
             setUploadItems(current => current.filter(item=>!item.document_ids.some(id=>row.document_ids.includes(id))))
-            report.push('原件 '+row.document_ids.join('、')+' → '+(row.action === 'claim'
+            report.push('原件 '+row.document_ids.join('、')+' → '+(data.expense_claim_id
               ? '报销单 #'+data.expense_claim_id : '草稿 #'+data.voucher_id))
           } catch {
             report.push('原件 '+row.document_ids.join('、')+' · 未确认成功，请重新核对')
@@ -930,6 +933,12 @@ export default function Intake() {
                   <Typography.Text strong>原件 {row.document_ids.map(id => '#' + id).join('、')}</Typography.Text>
                   {row.issues.map((issue, index) => <Typography.Text key={index}>{issue}</Typography.Text>)}
                   {row.proposal && <Typography.Text>{row.proposal.voucher_date} · {row.proposal.note}</Typography.Text>}
+                  {row.reimbursement_checklist && <details>
+                    <summary>{row.reimbursement_checklist.category} · 报销资料清单</summary>
+                    {row.reimbursement_checklist.items.map(item => <div key={item.kind}>
+                      {item.present ? '已收集' : item.suggested ? '建议核对' : '待补或核对'} · {item.label}
+                    </div>)}
+                  </details>}
                   {(row.evidence.length > 0 || row.proposal?.matched_rule) && <details>
                     <summary>查看匹配依据</summary>
                     {row.evidence.length > 0 && <div>{row.evidence.join('；')}</div>}
@@ -940,9 +949,9 @@ export default function Intake() {
                       status:'review',document_ids:row.document_ids,
                     }).catch(() => message.warning('部分原件无法读取，请刷新后重试'))}>核对本组原件</Button>
                     {row.action && <Button type="primary" disabled={processing || applying} onClick={() => applyMatches([row])}>
-                      {row.action === 'claim' ? '确认补到报销单' : row.action === 'supplement' ? '确认补入原草稿' : '确认生成待复核草稿'}
+                      {row.action === 'claim' ? '确认补到报销单' : row.action === 'supplement' ? '确认补入原草稿' : row.prepare_advance ? '确认生成报销草稿' : '确认生成待复核草稿'}
                     </Button>}
-                    {!row.action && (row.evidence.length > 0 || row.open_prefill) &&
+                    {((!row.action && row.evidence.length > 0) || row.open_prefill) &&
                       <Button disabled={processing || applying} onClick={() => openPrefill(row.document_ids, row.context)}>打开凭证预填</Button>}
                   </Space>
                 </Space>

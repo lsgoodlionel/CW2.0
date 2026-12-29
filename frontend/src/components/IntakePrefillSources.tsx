@@ -29,7 +29,7 @@ const labels: Record<string, string> = {
   business_date: '原件标注的业务日期', acceptance_on: '验收日期',
   service_from: '服务开始日', service_until: '服务结束日', service_period: '服务期间',
   total_amount: '价税合计', transaction_amount: '交易金额', net_amount: '不含税金额',
-  tax_amount: '税额', tax_rate: '税率', tax_display: '票面税务标记', currency: '币种',
+  invoice_type: '票种', tax_amount: '税额', tax_rate: '税率', tax_display: '票面税务标记', currency: '币种',
 }
 
 const sourceLabels: Record<string, string> = {

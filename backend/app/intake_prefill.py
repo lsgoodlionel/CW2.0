@@ -13,7 +13,7 @@ _REVIEW_FIELDS = (
     "payment_method", "order_status", "settlement_status",
     "issued_on", "transaction_on", "occurred_on", "business_date", "acceptance_on",
     "service_from", "service_until", "service_period", "total_amount", "transaction_amount",
-    "net_amount", "tax_amount", "tax_rate", "tax_display", "currency",
+    "net_amount", "tax_amount", "tax_rate", "tax_display", "currency", "invoice_type",
 )
 
 
@@ -21,7 +21,7 @@ def invoice_amount_fields(document):
     fields = dict(document.extracted_fields or {})
     # 补算兼容旧快照，不改写历史识别或复核指纹。
     if document.document_type == "invoice" and all(isinstance(item, dict) for item in fields.values()):
-        if "tax_amount" not in fields:
+        if "tax_amount" not in fields or ("invoice_type" not in fields and fields.get("tax_amount", {}).get("value") not in ("0", "0.00")):
             _recover_invoice_amounts(document, fields)
         _exempt_line(fields)
         _complete_amounts(fields)
@@ -43,7 +43,7 @@ def _recover_invoice_amounts(document, fields):
             recovered = extract_pdf_fields(path, scan=False)
             if all(recovered.get(key, {}).get("value") == fields[key]["value"]
                    and not recovered[key].get("conflicts") for key in keys):
-                for key in ("net_amount", "tax_amount", "tax_display"):
+                for key in ("net_amount", "tax_amount", "tax_display", "invoice_type", "invoice_items"):
                     if key in recovered:
                         if key not in fields:
                             fields[key] = recovered[key]
