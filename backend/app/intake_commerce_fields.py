@@ -54,27 +54,31 @@ def supplement(fields, text, source):
         if 'transaction_amount' in fields:
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
     # 英文商户收据中，打印邮件时间、服务续期和收据日期分别处理。
-    receipt = re.search(r"(?im)^Receipt[ \t]*$", text)
+    receipts = list(re.finditer(r"(?im)^Receipt[ \t]*$", text))
     apple = re.search(r"(?i)Purchases from Apple|Apple Account\s*:", text)
-    order_id = re.search(r"(?im)^Order ID\s*:\s*([A-Z0-9]{6,30})[ \t]*$", text)
+    orders = list(re.finditer(r"(?im)^Order ID\s*:\s*([A-Z0-9]{6,30})[ \t]*$", text))
     billing = re.search(r"(?im)^Billing and Payment[ \t]*$", text)
-    if receipt and apple and order_id and billing and "invoice_no" not in fields:
-        add("attachment_type", "订单", receipt)
-        add("merchant_receipt", "Apple 商户收据", receipt)
+    issued = re.search(r"(?im)^Receipt[ \t]*\r?\n([a-z]+) (\d{1,2}), (20\d{2})[ \t]*$", text)
+    receipt_day = None
+    if issued:
+        months = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
+        try:
+            receipt_day = date(int(issued[3]), months[issued[1].lower()], int(issued[2]))
+        except (ValueError, KeyError):
+            pass
+    if (len(receipts) == len(orders) == 1 and apple and (billing or receipt_day)
+            and receipts[0].end() <= orders[0].start() and "invoice_no" not in fields
+            and (not billing or orders[0].end() <= billing.start())):
+        add("attachment_type", "订单", receipts[0])
+        add("merchant_receipt", "Apple 商户收据", receipts[0])
         add("merchant", "Apple", apple)
-        add("order_no", order_id[1], order_id)
-        issued = re.search(r"(?im)^Receipt[ \t]*\r?\n([a-z]+) (\d{1,2}), (20\d{2})[ \t]*$", text)
-        if issued:
-            months = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
-            try:
-                when = date(int(issued[3]), months[issued[1].lower()], int(issued[2]))
-            except (ValueError, KeyError):
-                pass
-            else:
-                add("order_date", when.isoformat(), issued)
+        add("order_no", orders[0][1], orders[0])
+        if receipt_day:
+            add("order_date", receipt_day.isoformat(), issued)
         paid_line = re.compile(r"(?im)^PayPal[ \t]*\r?\n[ \t]*(USD|US\$|\$)[ \t]*"
                                r"([0-9]+(?:,[0-9]{3})*\.[0-9]{2})[ \t]*$")
-        for paid in paid_line.finditer(text, billing.end()):
+        # 分页收据的首页可以独立识别。支付栏必须与订单标识同页。
+        for paid in paid_line.finditer(text, billing.end() if billing else len(text)):
             add("payment_provider", "PayPal", paid)
             add("receipt_total", _money(paid[2]), paid)
             # 单独的 $ 不足以确定 ISO 币种。

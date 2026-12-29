@@ -126,3 +126,18 @@ def test_repeated_labels_at_same_coordinates_preserve_party_columns():
     fields = {}
     _invoice_columns(fields, blocks + [(395, 394, "发票号码：")], 1)
     assert "invoice_no" not in fields
+
+
+def test_receipt_cover_identifies_order_without_borrowing_another_page_amount():
+    from app.intake_service import _document_type, extract_text_fields
+
+    cover = "Purchases from Apple\nReceipt\nApril 4, 2026\nOrder ID:\nABC123456"
+    fields = extract_text_fields(cover, "pdf:text:page1")
+    assert _document_type(fields, []) == "order"
+    assert fields["order_no"]["value"] == "ABC123456"
+    assert fields["order_date"]["value"] == "2026-04-04"
+    assert not {"receipt_total", "transaction_amount", "settlement_status"}.intersection(fields)
+    competing = extract_text_fields(cover + "\nOrder ID:\nDEF234567", "pdf:text:page1")
+    assert "merchant_receipt" not in competing
+    tail = extract_text_fields("Apple Account:\nBilling and Payment\nPayPal\n$39.00", "pdf:text:page2")
+    assert not {"merchant_receipt", "receipt_total", "order_no"}.intersection(tail)
