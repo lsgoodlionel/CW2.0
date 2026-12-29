@@ -534,6 +534,7 @@ class VoucherCreate(BaseModel):
     customer_id: int | None = None
     status: str = "posted"
     required_attachment_kinds: list[str] = []
+    bank_receipt_waived: bool = False
     entries: list[EntryIn] = Field(min_length=1)
 
     @field_validator("required_attachment_kinds")
@@ -595,7 +596,7 @@ class VoucherListItem(BaseModel):
     @classmethod
     def _parse_required_attachment_kinds(cls, v):
         if isinstance(v, str):
-            return [k for k in v.split(",") if k]
+            return [k for k in v.split(",") if k in ATTACHMENT_KINDS]
         return v or []
 
 
@@ -614,6 +615,7 @@ class VoucherDetail(BaseModel):
     bank_transaction: bool = False
     required_attachment_kinds: list[str] = []
     configured_required_attachment_kinds: list[str] = []
+    bank_receipt_waived: bool = False
     missing_attachment_kinds: list[str] = []
     workflow_instance_id: int | None = None
     created_at: datetime
@@ -629,7 +631,7 @@ class VoucherDetail(BaseModel):
     @classmethod
     def _parse_required_attachment_kinds(cls, v):
         if isinstance(v, str):
-            return [k for k in v.split(",") if k]
+            return [k for k in v.split(",") if k in ATTACHMENT_KINDS]
         return v or []
 
 

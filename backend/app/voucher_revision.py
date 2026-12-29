@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from . import auth_svc, models, schemas
 from .tenant import tenant_get
-from .voucher_attachments import dump_required_attachment_kinds, parse_required_attachment_kinds
+from .voucher_attachments import bank_receipt_waived, dump_required_attachment_kinds, parse_required_attachment_kinds
 
 KIND = 'voucher_revision'
 REVERSAL = 'revision_reversal'
@@ -26,6 +26,18 @@ def originals_query(voucher_id):
         models.WorkflowInstance.biz_id == voucher_id,
         models.WorkflowInstance.biz_type == KIND, models.WorkflowInstance.status == 'approved',
     )
+
+
+def approved_packet():
+    return originals_query(models.Voucher.id).with_only_columns(
+        models.WorkflowInstance.counterparty_change,
+    ).order_by(models.WorkflowInstance.id.desc()).correlate(models.Voucher).limit(1).scalar_subquery()
+
+
+def is_accounting_revision():
+    return select(models.VoucherLink.id).where(
+        models.VoucherLink.source_id == models.Voucher.id,
+        models.VoucherLink.relation_type.in_(ACCOUNTING_LINKS)).exists()
 
 
 def latest(db, voucher_id):
@@ -49,6 +61,7 @@ def snapshot(voucher):
     return dict(voucher_no=voucher.voucher_no, voucher_date=voucher.voucher_date.isoformat(),
         note=voucher.note, customer_id=voucher.customer_id, status='posted',
         required_attachment_kinds=parse_required_attachment_kinds(voucher.required_attachment_kinds),
+        **({'bank_receipt_waived': True} if bank_receipt_waived(voucher.required_attachment_kinds) else {}),
         entries=[dict(account_id=e.account_id, sub_account=e.sub_account, summary=e.summary,
                       debit=str(e.debit), credit=str(e.credit)) for e in voucher.entries])
 
@@ -195,7 +208,9 @@ def plan(db, voucher, proposed, reason, attachment_ids=None, staged_file_ids=(),
     prior = latest(db, voucher.id)
     previous = prior.counterparty_change if prior else None
     before = previous['after'] if previous else snapshot(voucher)
-    after = proposed.model_copy(update={'status': 'posted'}).model_dump(mode='json')
+    waived = proposed.bank_receipt_waived if 'bank_receipt_waived' in proposed.model_fields_set else before.get('bank_receipt_waived', False)
+    after = proposed.model_copy(update={'status': 'posted',
+        'bank_receipt_waived': waived and 'receipt' not in proposed.required_attachment_kinds}).model_dump(mode='json')
     # Normalize decimal representation so a formatting change never produces a second voucher.
     for entry in after['entries']:
         for side in ('debit', 'credit'):
@@ -204,7 +219,7 @@ def plan(db, voucher, proposed, reason, attachment_ids=None, staged_file_ids=(),
     for entry in before['entries']:
         for side in ('debit', 'credit'):
             entry[side] = format(Decimal(entry[side]).quantize(Decimal('.01')), '.2f')
-    changed = [key for key in ('voucher_date', 'note', 'customer_id', 'required_attachment_kinds', 'entries')
+    changed = [key for key in ('voucher_date', 'note', 'customer_id', 'required_attachment_kinds', 'bank_receipt_waived', 'entries')
                if before[key] != after[key]]
     evidences = evidence_view(db, voucher, previous, attachment_ids, staged_file_ids, actor_id)
     if evidences['staged_files'] or evidences['previous_attachment_ids'] != evidences['visible_attachment_ids']:
@@ -300,7 +315,7 @@ def _book(db, original, number_date, data, relation, *, negate=False):
     book = models.Voucher(tenant_id=original.tenant_id, voucher_no=_next_voucher_no(db, number_date),
         voucher_date=number_date, note=f'{marker} {original.voucher_no}：{data["note"]}'[:200],
         customer_id=data['customer_id'], status='posted',
-        required_attachment_kinds=dump_required_attachment_kinds(data['required_attachment_kinds']),
+        required_attachment_kinds=dump_required_attachment_kinds(data['required_attachment_kinds'], waived=data.get('bank_receipt_waived', False)),
         total_debit=sum(e.debit for e in entries), total_credit=sum(e.credit for e in entries), entries=entries)
     db.add(book)
     db.flush()

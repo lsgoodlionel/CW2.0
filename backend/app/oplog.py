@@ -264,7 +264,7 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
                 changes = json.loads(detail).get("变更", {}) if detail else {}
                 labels = {"note": "备注", "reason": "事由", "name": "名称",
                           "entries": "凭证分录", "items": "费用明细",
-                          "required_attachment_kinds": "所需附件"}
+                          "required_attachment_kinds": "所需附件", "bank_receipt_waived": "取消本次银行回单要求"}
                 summary = ("修改了" + "、".join(labels.get(key, "业务字段") for key in changes)) if changes else ""
 
         duration_ms = int((time.perf_counter() - start) * 1000)

@@ -27,6 +27,7 @@ type RevisionSide = {
   voucher_date: string
   note: string
   required_attachment_kinds: string[]
+  bank_receipt_waived?: boolean
   entries: { account_id: number; sub_account: string; summary: string; debit: string; credit: string }[]
 }
 type RevisionEvidence = {
@@ -54,6 +55,8 @@ function VoucherRevisionEvidence({ value, voucherId, pending }: { value: Revisio
         <div>{side.voucher_date} · {value.party_labels[offset]}</div>
         <div>摘要：{side.note || '无'}</div>
         <div>附件要求：{side.required_attachment_kinds.map(kind => ATTACH_KIND_LABEL[kind] || kind).join('、') || '无'}</div>
+        {(value.before.bank_receipt_waived || value.after.bank_receipt_waived) &&
+          <div>银行回单：{side.bank_receipt_waived ? '人工取消要求' : '按系统默认及手工设置'}</div>}
         <Space wrap>{(offset === 0 ? value.previous_attachment_ids : value.visible_attachment_ids)?.map(id =>
           <a key={id} href={fileUrl(id, 'download')}>{value.attachment_labels?.[String(id)] || '账务附件'}</a>)}
           {offset === 1 && pending && value.staged_files?.map(file =>
