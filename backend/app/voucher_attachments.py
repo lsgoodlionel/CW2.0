@@ -16,8 +16,33 @@ def parse_required_attachment_kinds(raw: str | None) -> list[str]:
     return out
 
 
-def dump_required_attachment_kinds(kinds: list[str]) -> str:
-    return ",".join(kinds)
+# Stored alongside the configured kinds so existing database and export formats round-trip it.
+BANK_RECEIPT_WAIVER = "!receipt"
+
+
+def bank_receipt_waived(raw: str | None) -> bool:
+    return BANK_RECEIPT_WAIVER in (raw or "").split(",")
+
+
+def receipt_waiver_for_write(voucher: models.Voucher, payload: schemas.VoucherCreate | None) -> bool:
+    stored = bank_receipt_waived(voucher.required_attachment_kinds)
+    if payload is None:
+        return stored
+    if "receipt" in payload.required_attachment_kinds:
+        return False
+    return payload.bank_receipt_waived if "bank_receipt_waived" in payload.model_fields_set else stored
+
+
+def dump_required_attachment_kinds(kinds: list[str], *, waived: bool = False) -> str:
+    return ",".join([*kinds, BANK_RECEIPT_WAIVER] if waived and "receipt" not in kinds else kinds)
+
+
+def revision_required_kinds(packet: dict | None, fallback: str | None) -> str | None:
+    if packet is None:
+        return fallback
+    target = packet["after"]
+    return dump_required_attachment_kinds(target["required_attachment_kinds"],
+                                         waived=target.get("bank_receipt_waived", False))
 
 
 def missing_attachment_kinds(
@@ -44,23 +69,31 @@ def bank_transaction_ids(db: Session, voucher_ids: list[int]) -> set[int]:
 
 def effective_required_kinds(raw: str | None, bank_transaction: bool) -> list[str]:
     required = parse_required_attachment_kinds(raw)
-    if bank_transaction and "receipt" not in required:
+    if bank_transaction and "receipt" not in required and not bank_receipt_waived(raw):
         required.append("receipt")
     return required
 
 
+def revision_book_id(voucher_id: int, packet: dict | None) -> int:
+    return (packet or {}).get("book_voucher_id") or voucher_id
+
+
 def count_missing_attachment_vouchers(db: Session) -> int:
-    rows = db.execute(select(models.Voucher.id, models.Voucher.required_attachment_kinds)).all()
-    ids = [voucher_id for voucher_id, _ in rows]
+    from .voucher_revision import approved_packet, is_accounting_revision
+
+    rows = db.execute(select(models.Voucher.id, models.Voucher.required_attachment_kinds,
+                             approved_packet()).where(~is_accounting_revision())).all()
+    ids = [voucher_id for voucher_id, _, _ in rows]
     context = attachment_context(db, ids)
-    bank_ids = bank_transaction_ids(db, ids)
+    bank_ids = bank_transaction_ids(db, [revision_book_id(v, r) for v, _, r in rows])
     missing_count = 0
-    for voucher_id, raw_required in rows:
-        required = effective_required_kinds(raw_required, voucher_id in bank_ids)
+    for voucher_id, raw_required, revision in rows:
+        bank_transaction = revision_book_id(voucher_id, revision) in bank_ids
+        required = effective_required_kinds(revision_required_kinds(revision, raw_required), bank_transaction)
         if not required:
             continue
         kind_counts, _, by_source = context.get(voucher_id, ({}, {}, {}))
-        if missing_attachment_kinds(required, kind_counts, by_source["self"], voucher_id in bank_ids):
+        if missing_attachment_kinds(required, kind_counts, by_source["self"], bank_transaction):
             missing_count += 1
     return missing_count
 

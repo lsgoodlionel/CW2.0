@@ -11828,7 +11828,7 @@
     },
     {
       "path": "backend/app/intake_guard.py",
-      "sha256": "8ed8bd0535524db1b2cc614c854a82fa45a0a20d01db15f8244e31681a636ea0",
+      "sha256": "33660c82f7bcab59ed1f06029f5cf190d6de21cf14fb78bccf4ef45f8491743f",
       "symbols": [
         {
           "name": "IntakePostingReview",
@@ -11856,31 +11856,31 @@
         },
         {
           "name": "write_off_stamp",
-          "line": 127
+          "line": 131
         },
         {
           "name": "_write_off_snapshot",
-          "line": 142
+          "line": 146
         },
         {
           "name": "_fingerprint",
-          "line": 176
+          "line": 180
         },
         {
           "name": "pending_order_review",
-          "line": 241
+          "line": 248
         },
         {
           "name": "_verify_order_settlement",
-          "line": 246
+          "line": 253
         },
         {
           "name": "review_voucher",
-          "line": 260
+          "line": 267
         },
         {
           "name": "ensure_postable",
-          "line": 286
+          "line": 293
         }
       ],
       "usage_indices": [
@@ -13159,7 +13159,7 @@
     },
     {
       "path": "backend/app/intake_vouchers.py",
-      "sha256": "262029d06d4ced24f0fd7d3d8bce68d0e3f3c3dd899922d336f50f41f1e9a1c3",
+      "sha256": "7afe570aa6316091972e7e00fb7f7711544ae6cbcb156f79a6776038f3c7084b",
       "symbols": [
         {
           "name": "_load_documents",
@@ -16659,39 +16659,55 @@
     },
     {
       "path": "backend/app/voucher_attachments.py",
-      "sha256": "0ce8b6f24ae9c763e6702c2c0634d4b9230eac4ff5b3df630255dcc6595ca772",
+      "sha256": "d16638e62201d166281a7dabff297ef3e2da9302fb8109d465d3c06b592a65ab",
       "symbols": [
         {
           "name": "parse_required_attachment_kinds",
           "line": 8
         },
         {
-          "name": "dump_required_attachment_kinds",
-          "line": 19
-        },
-        {
-          "name": "missing_attachment_kinds",
+          "name": "bank_receipt_waived",
           "line": 23
         },
         {
+          "name": "receipt_waiver_for_write",
+          "line": 27
+        },
+        {
+          "name": "dump_required_attachment_kinds",
+          "line": 36
+        },
+        {
+          "name": "revision_required_kinds",
+          "line": 40
+        },
+        {
+          "name": "missing_attachment_kinds",
+          "line": 48
+        },
+        {
           "name": "bank_transaction_ids",
-          "line": 33
+          "line": 58
         },
         {
           "name": "effective_required_kinds",
-          "line": 45
+          "line": 70
+        },
+        {
+          "name": "revision_book_id",
+          "line": 77
         },
         {
           "name": "count_missing_attachment_vouchers",
-          "line": 52
+          "line": 81
         },
         {
           "name": "_merge_kind_counts",
-          "line": 68
+          "line": 101
         },
         {
           "name": "attachment_context",
-          "line": 76
+          "line": 109
         }
       ],
       "usage_indices": [

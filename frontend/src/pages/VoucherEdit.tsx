@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Card, Form, DatePicker, Input, Button, Table, Select, InputNumber, Space,
   message, Upload, Tag, Popconfirm, Divider, Typography, Modal, AutoComplete,
-  Alert,
+  Alert, Checkbox,
 } from 'antd'
 import {
   DeleteOutlined, PlusOutlined, UploadOutlined, SaveOutlined, EyeOutlined, RollbackOutlined,
@@ -154,7 +154,7 @@ export default function VoucherEdit() {
     dateEdited.current = false
     lastAutoEntries.current = []
     setEntries([emptyEntry(), emptyEntry()])
-    form.resetFields(['voucher_no', 'voucher_date', 'note', 'customer_id', 'required_attachment_kinds'])
+    form.resetFields(['voucher_no', 'voucher_date', 'note', 'customer_id', 'required_attachment_kinds', 'bank_receipt_waived'])
     setDraftProposal(null)
     setConfirmedDate(null)
     const context = searchParams.get('businessContext') || '未说明'
@@ -191,7 +191,8 @@ export default function VoucherEdit() {
       form.setFieldsValue({
         voucher_date: dayjs(v.voucher_date), note: v.note,
         voucher_no: v.voucher_no, customer_id: v.customer_id ?? undefined,
-        required_attachment_kinds: v.required_attachment_kinds || [],
+        required_attachment_kinds: v.configured_required_attachment_kinds ?? v.required_attachment_kinds ?? [],
+        bank_receipt_waived: v.bank_receipt_waived ?? false,
       })
       setEntries(v.entries.length ? v.entries : [emptyEntry(), emptyEntry()])
       setAttachments(v.attachments)
@@ -225,7 +226,7 @@ export default function VoucherEdit() {
       form.setFieldsValue({
         voucher_date: dayjs(), note: v.note,
         voucher_no: '', customer_id: v.customer_id ?? undefined,
-        required_attachment_kinds: v.required_attachment_kinds || [],
+        required_attachment_kinds: v.configured_required_attachment_kinds ?? v.required_attachment_kinds ?? [],
       })
       const copied = v.entries.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
@@ -268,7 +269,9 @@ export default function VoucherEdit() {
   const watchedRequiredKinds = Form.useWatch('required_attachment_kinds', form) as string[] | undefined
   const bankTransaction = entries.some((e) => accounts.some((a) => a.id === e.account_id && a.code === '1002')
     && (toAmount(e.debit) !== 0 || toAmount(e.credit) !== 0))
-  const requiredKinds = Array.from(new Set([...(watchedRequiredKinds || []), ...(bankTransaction ? ['receipt'] : [])]))
+  const waiveBankReceipt = Form.useWatch('bank_receipt_waived', form) === true
+  const bankReceiptRequired = bankTransaction && !waiveBankReceipt
+  const requiredKinds = Array.from(new Set([...(watchedRequiredKinds || []), ...(bankReceiptRequired ? ['receipt'] : [])]))
   const selfAttachmentKindCounts = useMemo(() => attachments.reduce<Record<string, number>>((acc, att) => {
     acc[att.kind] = (acc[att.kind] || 0) + 1
     return acc
@@ -365,7 +368,8 @@ export default function VoucherEdit() {
       note: values.note || '',
       customer_id: values.customer_id ?? null,
       status: requestedStatus || 'draft',
-      required_attachment_kinds: requiredKinds,
+      required_attachment_kinds: values.required_attachment_kinds ?? [],
+      bank_receipt_waived: values.bank_receipt_waived === true,
       entries: valid.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
         // 编辑态可能仍是接口读回的字符串,提交前统一成数字
@@ -708,9 +712,17 @@ export default function VoucherEdit() {
       <h3>附件凭证(发票 / 银行回单 / 合同 / 完税证明 / 其他)</h3>
       {isIntakeCreate && <p>上方列出的 {draftProposal?.documents?.length ?? 0} 份智能收集原件待随草稿保存。</p>}
       <Form form={form} disabled={lockedFields} layout="inline" style={{ marginBottom: 12, rowGap: 8 }}>
-        <Form.Item name="required_attachment_kinds" label="需要附件">
+        <Form.Item name="bank_receipt_waived" valuePropName="checked" hidden>
+          <Checkbox />
+        </Form.Item>
+        <Form.Item name="required_attachment_kinds" label="需要附件（手工设置）">
           <Select mode="multiple" allowClear placeholder="选择本凭证应补齐的原始单据"
-            style={{ minWidth: 360 }} options={KIND_OPTIONS} />
+            style={{ minWidth: 360 }} options={KIND_OPTIONS}
+            onChange={(kinds: string[]) => {
+              if (kinds.includes('receipt')) form.setFieldValue('bank_receipt_waived', false)
+              else if (bankTransaction && watchedRequiredKinds?.includes('receipt'))
+                form.setFieldValue('bank_receipt_waived', true)
+            }} />
         </Form.Item>
         <Form.Item label="附件状态">
           {requiredKinds.length ? (
@@ -738,7 +750,16 @@ export default function VoucherEdit() {
       </Form>
       {bankTransaction && <Alert type={missingAttachmentKinds.includes('receipt') ? 'warning' : 'info'}
         showIcon style={{ marginBottom: 12 }}
-        message="本凭证涉及银行存款：须上传本次交易的银行回单。关联凭证或合同的历史回单仅供查阅，不计作本次回单。" />}
+        message={waiveBankReceipt ? '本凭证已取消银行回单要求' :
+          '凭证含银行存款分录，默认要求上传本次银行回单。关联凭证或合同的历史回单仅供查阅。'}
+        action={!lockedFields && (
+          <Button size="small" onClick={() => {
+            if (!waiveBankReceipt) {
+              form.setFieldValue('required_attachment_kinds', (watchedRequiredKinds || []).filter(kind => kind !== 'receipt'))
+            }
+            form.setFieldValue('bank_receipt_waived', !waiveBankReceipt)
+          }}>{waiveBankReceipt ? '恢复银行回单要求' : '取消银行回单要求'}</Button>
+        )} />}
       {!isEdit && <Text type="secondary">可先保存已核实的平衡分录为草稿，后续再上传或关联所缺附件。</Text>}
       {isEdit && (
         <>

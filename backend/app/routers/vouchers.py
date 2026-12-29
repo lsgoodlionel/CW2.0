@@ -15,7 +15,11 @@ from ..tenant import tenant_get
 from ..transaction_models import ExternalTransaction
 from ..voucher_attachments import (
     attachment_context,
+    bank_receipt_waived,
     bank_transaction_ids,
+    receipt_waiver_for_write,
+    revision_book_id,
+    revision_required_kinds,
     dump_required_attachment_kinds,
     effective_required_kinds,
     missing_attachment_kinds,
@@ -128,6 +132,8 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         workflow_instance_id=voucher.workflow_instance_id,
         bank_transaction=bank_transaction,
         required_attachment_kinds=required,
+        configured_required_attachment_kinds=parse_required_attachment_kinds(voucher.required_attachment_kinds),
+        bank_receipt_waived=bank_receipt_waived(voucher.required_attachment_kinds),
         missing_attachment_kinds=missing_attachment_kinds(
             required, kind_counts, kind_sources["self"], bank_transaction),
         created_at=voucher.created_at,
@@ -154,11 +160,15 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         account_code=accounts[entry.account_id].code if entry.account_id in accounts else '',
         account_name=accounts[entry.account_id].name if entry.account_id in accounts else '')
         for i, entry in enumerate(target.entries, 1)]
-    required = effective_required_kinds(dump_required_attachment_kinds(target.required_attachment_kinds), bank_transaction)
+    book_id = revision_book_id(voucher.id, packet)
+    bank_transaction = book_id in bank_transaction_ids(db, [book_id])
+    required = effective_required_kinds(revision_required_kinds(packet, None), bank_transaction)
     return detail.model_copy(update=dict(voucher_date=target.voucher_date, note=target.note,
         customer_id=target.customer_id, customer=schemas.CustomerBrief.model_validate(party) if party else None,
         total_debit=sum(e.debit for e in target.entries), total_credit=sum(e.credit for e in target.entries),
         required_attachment_kinds=required, entries=entries, attachments=visible_files,
+        configured_required_attachment_kinds=target.required_attachment_kinds,
+        bank_receipt_waived=target.bank_receipt_waived, bank_transaction=bank_transaction,
         missing_attachment_kinds=missing_attachment_kinds(required, kind_counts, kind_sources["self"], bank_transaction),
         links=[link for link in detail.links if link.relation_type not in voucher_revision.ACCOUNTING_LINKS]))
 
@@ -192,18 +202,13 @@ def list_vouchers(
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    history = voucher_revision.originals_query(models.Voucher.id).with_only_columns(
-        models.WorkflowInstance.counterparty_change,
-    ).order_by(models.WorkflowInstance.id.desc()).correlate(models.Voucher).limit(1).scalar_subquery()
+    history = voucher_revision.approved_packet()
     effective_date = func.coalesce(history['after']['voucher_date'].as_string(), cast(models.Voucher.voucher_date, String))
     effective_note = func.coalesce(history['after']['note'].as_string(), models.Voucher.note)
     effective_customer = case((history.is_not(None), history['after']['customer_id'].as_integer()),
                               else_=models.Voucher.customer_id)
     book_id = func.coalesce(history['book_voucher_id'].as_integer(), models.Voucher.id)
-    internal = select(models.VoucherLink.id).where(
-        models.VoucherLink.source_id == models.Voucher.id,
-        models.VoucherLink.relation_type.in_(voucher_revision.ACCOUNTING_LINKS)).exists()
-    stmt = select(models.Voucher, history.label('revision')).where(~internal)
+    stmt = select(models.Voucher, history.label('revision')).where(~voucher_revision.is_accounting_revision())
     if start:
         stmt = stmt.where(effective_date >= start.isoformat())
     if end:
@@ -224,13 +229,16 @@ def list_vouchers(
         # 缺件状态会合并关联凭证与合同附件,须沿用同一计算函数后分页。
         candidate_ids = db.scalars(stmt.with_only_columns(models.Voucher.id)).all()
         context = attachment_context(db, candidate_ids)
-        bank_ids = bank_transaction_ids(db, candidate_ids)
-        candidates = db.scalars(select(models.Voucher).where(models.Voucher.id.in_(candidate_ids))).all()
-        missing_ids = [v.id for v in candidates if missing_attachment_kinds(
-            effective_required_kinds(v.required_attachment_kinds, v.id in bank_ids),
-            context.get(v.id, ({}, {}, {}))[0],
-            context.get(v.id, ({}, {}, {"self": {}}))[2]["self"],
-            v.id in bank_ids)]
+        candidates = db.execute(select(models.Voucher.id, models.Voucher.required_attachment_kinds,
+                                      history).where(models.Voucher.id.in_(candidate_ids))).all()
+        bank_ids = bank_transaction_ids(db, [revision_book_id(v, r) for v, _, r in candidates])
+        missing_ids = []
+        for voucher_id, raw_required, revision in candidates:
+            bank_transaction = revision_book_id(voucher_id, revision) in bank_ids
+            required = effective_required_kinds(revision_required_kinds(revision, raw_required), bank_transaction)
+            counts, _, by_source = context[voucher_id]
+            if missing_attachment_kinds(required, counts, by_source["self"], bank_transaction):
+                missing_ids.append(voucher_id)
         stmt = stmt.where(models.Voucher.id.in_(missing_ids))
     if account_id or flow:
         # 该凭证的分录中存在满足条件的科目(费用类型=具体科目;收支类型=损益类科目方向)
@@ -258,7 +266,7 @@ def list_vouchers(
     link_counts = _link_counts(db, ids)
     contract_link_counts = _contract_link_counts(db, ids)
     attachment_context_by_id = attachment_context(db, ids)
-    bank_ids = bank_transaction_ids(db, ids)
+    bank_ids = bank_transaction_ids(db, [revision_book_id(v.id, r) for v, r in vouchers])
     items = []
     for v, revision in vouchers:
         item = schemas.VoucherListItem.model_validate(v)
@@ -267,11 +275,12 @@ def list_vouchers(
         item.attachment_count = len(v.attachments)
         item.attachment_kind_counts, item.attachment_source_counts, item.attachment_kind_source_counts = (
             attachment_context_by_id.get(v.id, ({}, {}, {"self": {}, "linked_voucher": {}, "linked_contract": {}})))
-        item.required_attachment_kinds = effective_required_kinds(v.required_attachment_kinds, v.id in bank_ids)
-        item.bank_transaction = v.id in bank_ids
+        item.bank_transaction = revision_book_id(v.id, revision) in bank_ids
+        item.required_attachment_kinds = effective_required_kinds(
+            revision_required_kinds(revision, v.required_attachment_kinds), item.bank_transaction)
         item.missing_attachment_kinds = missing_attachment_kinds(
             item.required_attachment_kinds, item.attachment_kind_counts,
-            item.attachment_kind_source_counts["self"], v.id in bank_ids)
+            item.attachment_kind_source_counts["self"], item.bank_transaction)
         item.customer_name = (v.customer.short_name or v.customer.name) if v.customer else ""
         item.link_count = link_counts.get(v.id, 0)
         item.contract_link_count = contract_link_counts.get(v.id, 0)
@@ -287,9 +296,6 @@ def list_vouchers(
             item.entry_count = len(target.entries)
             visible_ids = set(revision.get('visible_attachment_ids', [a.id for a in v.attachments]))
             item.attachment_count = sum(a.id in visible_ids for a in v.attachments)
-            item.required_attachment_kinds = effective_required_kinds(dump_required_attachment_kinds(target.required_attachment_kinds), item.bank_transaction)
-            item.missing_attachment_kinds = missing_attachment_kinds(item.required_attachment_kinds,
-                item.attachment_kind_counts, item.attachment_kind_source_counts["self"], item.bank_transaction)
         items.append(item)
     return schemas.VoucherPage(items=items, total=total, page=page, page_size=page_size)
 
@@ -352,7 +358,7 @@ def create_voucher(payload: schemas.VoucherCreate, db: Session = Depends(get_db)
         note=payload.note,
         customer_id=payload.customer_id,
         status="draft",
-        required_attachment_kinds=dump_required_attachment_kinds(payload.required_attachment_kinds),
+        required_attachment_kinds=dump_required_attachment_kinds(payload.required_attachment_kinds, waived=payload.bank_receipt_waived),
         total_debit=total_debit,
         total_credit=total_credit,
     )
@@ -421,7 +427,8 @@ def update_voucher(
     voucher.status = payload.status
     from .expense import sync_claim_for_voucher
     sync_claim_for_voucher(db, voucher)
-    voucher.required_attachment_kinds = dump_required_attachment_kinds(payload.required_attachment_kinds)
+    waived = receipt_waiver_for_write(voucher, payload)
+    voucher.required_attachment_kinds = dump_required_attachment_kinds(payload.required_attachment_kinds, waived=waived)
     voucher.total_debit = sum((e.debit for e in payload.entries), Decimal("0"))
     voucher.total_credit = sum((e.credit for e in payload.entries), Decimal("0"))
 
