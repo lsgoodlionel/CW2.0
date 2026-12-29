@@ -51,6 +51,24 @@ def supplement(fields, text, source):
         for m in re.finditer(r'消费\s*\n?\s*[￥¥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)',text):add('transaction_amount',_money(m[1]),m)
         if 'transaction_amount' in fields:
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
+    # 仅有账单摘要“PP*APPLE”不足以把银行截图当成 PayPal 详情。
+    paypal = re.search(r"PayPal", text, re.I)
+    if paypal:
+        reference = re.search(r"(?:交易编号|交易 ID|Transaction ID)\s*[:：]?\s*([A-Z0-9]{12,30})(?![A-Z0-9])",
+                              text, re.I)
+        if reference and not card:
+            add("attachment_type", "支付记录", paypal)
+            add("paypal_transaction_id", reference[1].upper(), reference)
+            add("payment_provider", "PayPal", paypal)
+            for m in re.finditer(r"(?:交易日期|支付日期|交易时间)\s*[:：]?\s*" + day, text):
+                add("transaction_on", _date(m[1]), m)
+            for m in re.finditer(r"(?:原始交易金额|付款金额|已付金额|Amount paid)\s*[:：]?\s*(USD|US\s*\$)\s*"
+                                  + money, text, re.I):
+                add("original_currency", "USD", m)
+                add("original_amount", _money(m[2]), m)
+            for m in re.finditer(r"(?:商家|商户名称|收款人|Paid to)\s*[:：]\s*([^\r\n]{2,80})", text, re.I):
+                add("merchant", m[1].strip(), m)
+
     # An itinerary proves trip dates/amount, not company identity, payment or approval.
     itinerary=re.search(r'行\s*程\s*单|行程总计|行程起止日期|行程时间|行程明细表',text)
     if not itinerary and re.search(r'上车时间|下车时间|起点.{0,16}终点',text):

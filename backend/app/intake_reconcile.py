@@ -516,6 +516,8 @@ def reconcile(db, tenant, ids, can_claim):
                     payment_gap(doc)))
         _seal_action(row, [doc])
         output.append(row)
+    from .intake_relation_candidates import focused_review_rows
+    output = focused_review_rows(db, pool, selected, output)
     return supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
 
 

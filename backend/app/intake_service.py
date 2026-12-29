@@ -594,6 +594,16 @@ def extract_text_fields(text: str, source: str) -> dict:
                           {"start": match.start(), "end": match.end()})
     from .intake_commerce_fields import supplement as commerce_fields
     commerce_fields(fields, text, source)
+    # OCR 层也必须有明确发票号码、价税合计和可勾稽明细，才可补税额。
+    total = fields.get("total_amount", {})
+    if "ocr" in source and "invoice_no" in fields and total.get("value") and not total.get("conflicts"):
+        from .intake_invoice_totals import text_totals
+        if matched := text_totals(text, Decimal(total["value"])):
+            net, tax, basis, raw = matched
+            _append_candidate(fields, "net_amount", _money(str(net)), source, raw)
+            _append_candidate(fields, "tax_amount", _money(str(tax)), source, raw)
+            if basis == "explicit-exempt-lines":
+                _append_candidate(fields, "tax_display", "免税", source, raw)
     _complete_amounts(fields)
     for name, value, original, position in extract_labeled_facts(text):
         _append_candidate(fields, name, value, source, original, position)
@@ -692,14 +702,18 @@ def _invoice_columns(fields, blocks, page):
             if value:
                 add(key, hits[0], value)
 
-    gross = [b for b in blocks if b[2].startswith("价税合计")]
+    gross = [b for b in blocks if "".join(b[2].split()).startswith("价税合计")]
     if len(gross) == 1:
-        values = [b for b in blocks if b[0] > seller[0] and abs(b[1]-gross[0][1]) < 3
-                  and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2])]
+        # 某些数电票将“（小写）”和金额绘制在同一个文本对象。
+        gross_pattern = r"(?:[（(]\s*小\s*写\s*[）)]\s*)?[¥￥]\s*(-?\d+(?:,\d{3})*\.\d{2})"
+        values = [(b, match[1].replace(",", "")) for b in blocks
+                  if b[0] > seller[0] and abs(b[1]-gross[0][1]) < 3
+                  and (match := re.fullmatch(gross_pattern, b[2]))]
         if len(values) == 1:
-            add("total_amount", values[0], values[0][2][1:].strip().replace(",", ""))
+            block, value = values[0]
+            add("total_amount", block, value)
             if any("电子发票" in raw or "增值税" in raw for _, y, raw in blocks if y > buyer[1]):
-                add("currency", values[0], "CNY")
+                add("currency", block, "CNY")
 
     gross_field = fields.get("total_amount", {})
     if len(gross) == 1 and gross_field and not gross_field.get("conflicts"):
@@ -771,6 +785,8 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
                 source = f"pdf:{basis}:page{index}"
                 _append_candidate(fields, "net_amount", _money(str(net)), source, raw)
                 _append_candidate(fields, "tax_amount", _money(str(tax)), source, raw)
+                if basis == "explicit-exempt-lines":
+                    _append_candidate(fields, "tax_display", "免税", source, raw)
 
     _complete_amounts(fields)
 

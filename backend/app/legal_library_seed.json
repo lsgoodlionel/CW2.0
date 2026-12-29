@@ -11556,7 +11556,7 @@
     },
     {
       "path": "backend/app/intake_commerce_fields.py",
-      "sha256": "bb5318d8bffb4d58765c3ee89ba967a1a6e3924c2770d2df1411b0a96be4f408",
+      "sha256": "8e8f9186be5ffb9f0249ce122500a6d00b43692cef4802720dec7e7d1b8e0d45",
       "symbols": [
         {
           "name": "supplement",
@@ -11600,7 +11600,7 @@
     },
     {
       "path": "backend/app/intake_draft_proposal.py",
-      "sha256": "7277a899736fbe1c290b45e6ca4779f3dd06564bdae5248e3322dc872063c711",
+      "sha256": "57c951420cbaebb85cc4c4fd36474e2fd2a14e4cf0603b5bd9ac5f6af63c18c0",
       "symbols": [
         {
           "name": "_money",
@@ -11924,7 +11924,7 @@
     },
     {
       "path": "backend/app/intake_invoice_totals.py",
-      "sha256": "1a5a120c514dcc11293cbc1d37bf4a9166dbb1cda4c61c3d673a3a1347114b1c",
+      "sha256": "3ae0912b032341a555811b5c2f85d0db9e8cfef225a35d72c6dd0b5275fd1e1c",
       "symbols": [
         {
           "name": "match_totals",
@@ -12282,7 +12282,7 @@
     },
     {
       "path": "backend/app/intake_reconcile.py",
-      "sha256": "2131fccc4c79b0ac0eaf16f6994e2d1f148ca7a9c534a17efe12e86462268f69",
+      "sha256": "fba72641664e3a4350dfee1bdd509b2b424d13ca36fa0c1dcbbf3d74a4922554",
       "symbols": [
         {
           "name": "_party_key",
@@ -12314,7 +12314,7 @@
         },
         {
           "name": "verify_sources",
-          "line": 522
+          "line": 524
         }
       ],
       "usage_indices": [
@@ -12325,7 +12325,7 @@
     },
     {
       "path": "backend/app/intake_relation_candidates.py",
-      "sha256": "2a5e8cd47857503de004313ae5519639b0ce6f5b6ee11d7602724df8f0d233ad",
+      "sha256": "2377ba6533e70186c26c64aafb4fe1a2c56df9160feb208c6ef7a7098be73c5a",
       "symbols": [
         {
           "name": "_norm",
@@ -12384,24 +12384,36 @@
           "line": 230
         },
         {
+          "name": "_review_evidence",
+          "line": 251
+        },
+        {
+          "name": "_explicit_paid_day",
+          "line": 311
+        },
+        {
+          "name": "focused_review_rows",
+          "line": 318
+        },
+        {
           "name": "_weak_match",
-          "line": 244
+          "line": 347
         },
         {
           "name": "_claim_matches",
-          "line": 299
+          "line": 404
         },
         {
           "name": "relation_candidates",
-          "line": 323
+          "line": 428
         },
         {
           "name": "_accepted_context",
-          "line": 416
+          "line": 521
         },
         {
           "name": "manual_proposal",
-          "line": 444
+          "line": 549
         }
       ],
       "usage_indices": [
@@ -12686,7 +12698,7 @@
     },
     {
       "path": "backend/app/intake_service.py",
-      "sha256": "e64964e7c2027296ca3ad0d1049356b43e2b85923ce7c3b24952a39468cad3d8",
+      "sha256": "bc925fd2db1bad214653ed11df2dcd8b1dc9f766aae8d8d9a21bad86a9557c33",
       "symbols": [
         {
           "name": "_docx_text",
@@ -12746,47 +12758,47 @@
         },
         {
           "name": "_ocr_engine",
-          "line": 604
+          "line": 614
         },
         {
           "name": "_ocr_image",
-          "line": 609
+          "line": 619
         },
         {
           "name": "_ocr_fields",
-          "line": 628
+          "line": 638
         },
         {
           "name": "extract_image_fields",
-          "line": 636
+          "line": 646
         },
         {
           "name": "_invoice_columns",
-          "line": 647
+          "line": 657
         },
         {
           "name": "extract_pdf_fields",
-          "line": 719
+          "line": 733
         },
         {
           "name": "extract_ofd_fields",
-          "line": 810
+          "line": 826
         },
         {
           "name": "attachment_kind",
-          "line": 835
+          "line": 851
         },
         {
           "name": "_document_type",
-          "line": 840
+          "line": 856
         },
         {
           "name": "recognize",
-          "line": 891
+          "line": 907
         },
         {
           "name": "ingest",
-          "line": 913
+          "line": 929
         }
       ],
       "usage_indices": [

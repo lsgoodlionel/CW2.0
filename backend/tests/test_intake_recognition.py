@@ -302,3 +302,31 @@ def test_invoice_split_subtotal_and_signed_text_rows():
     assert text_totals(table.replace("-2.40", "2.40"), Decimal("96.92")) is None
     assert text_totals(table, Decimal("96.91")) is None
     assert text_totals(table.replace("折扣 ", "折扣 99.00 10% 9.90\n折扣 "), Decimal("96.92")) is None
+
+
+def test_invoice_text_exempt_rows_require_explicit_markers_and_exact_total():
+    from app.intake_invoice_totals import text_totals
+    text = "金额 税率 税额\n文具 10.00 免税 ***\n纸品 15.63 ***免税\n价税合计 25.63"
+    result = text_totals(text, Decimal("25.63"))
+    assert result[:3] == (Decimal("25.63"), Decimal(0), "explicit-exempt-lines")
+    assert text_totals(text.replace("纸品 15.63 ***免税", "纸品 15.63 ***"), Decimal("25.63")) is None
+    assert text_totals(text, Decimal("25.64")) is None
+
+
+def test_invoice_gross_small_print_prefix_and_discount_subtotal():
+    from app.intake_service import _invoice_columns
+    fields = {}
+    blocks = [(300, 300, "销"), (10, 300, "购"), (30, 230, "小 计"),
+              (440, 230, "22.69"), (540, 230, "2.94"),
+              (30, 220, "合"), (75, 220, "计"), (440, 220, "22.69"), (540, 220, "2.94"),
+              (30, 200, "价 税 合 计（大写）"), (470, 200, "（小写）¥25.63")]
+    _invoice_columns(fields, blocks, 1)
+    assert [fields[k]["value"] for k in ("total_amount", "net_amount", "tax_amount")] == [
+        "25.63", "22.69", "2.94"
+    ]
+
+
+def test_ocr_invoice_uses_subtotal_only_when_it_matches_gross():
+    text = "电子发票（普通发票）\n发票号码: 12345678\n合计 ¥22.69 ¥2.94\n价税合计: ¥25.63"
+    assert extract_text_fields(text, "pdf:ocr:page1")["tax_amount"]["value"] == "2.94"
+    assert "tax_amount" not in extract_text_fields(text.replace("2.94", "2.93"), "pdf:ocr:page1")

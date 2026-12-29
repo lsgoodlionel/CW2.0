@@ -51,12 +51,20 @@ def text_totals(text, gross):
     if len(totals) == 1:
         (net, tax), (basis, raw) = next(iter(totals.items()))
         return net, tax, basis, raw
-    if rows:
-        return None
-    # 只接受金额/税率/税额标题后的逐行价税数据，负数折扣须成对且税率一致。
+    # 全部价税明细明确标注免税时，允许用明细和价税合计交叉核对零税额。
     header = re.search(r"金\s*额\s*税\s*率(?:\s*/\s*征\s*收\s*率)?\s*税\s*额", detail)
-    if not header:
+    if rows or not header:
         return None
+    lines = [line.strip() for line in detail[header.end():].splitlines() if line.strip()]
+    exempt_pattern = re.compile(rf"(?<![\d.]){AMOUNT}\s+(?:\*{{0,3}}\s*)?免税(?:\s*(?:\*{{3}}|0\.00))?\s*$")
+    if lines and len(lines) <= 100:
+        values = [exempt_pattern.search(line) for line in lines]
+        if all(values):
+            nets = [Decimal(match[1].replace(",", "")) for match in values]
+            if all(value > 0 for value in nets) and sum(nets) == gross:
+                return gross, Decimal(0), "explicit-exempt-lines", " | ".join(match[0] for match in values)[:400]
+
+    # 带税率的明细须按行核对，负数折扣须成对且税率一致。
     item_pattern = re.compile(rf"(?<![\d.]){AMOUNT}\s+(\d{{1,2}}(?:\.\d+)?)\s*%\s*{AMOUNT}\s*$")
     items = []
     for line in detail[header.end():].splitlines():
