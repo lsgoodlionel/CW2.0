@@ -167,3 +167,29 @@ def test_manual_voucher_requires_approval_and_revises_the_original(assigned, mon
     assert original.note == '手工凭证'
     assert Decimal(detail['total_debit']) == original.total_debit * 2
     assert len(instance.counterparty_change['accounting_voucher_numbers']) == 2
+
+
+def test_bank_receipt_requirement_is_separate_from_editable_correction(assigned):
+    db, _, actor, _, _, _, _, original = assigned
+    posted(assigned)
+    original.entries[0].account.code = '1002'
+    original.required_attachment_kinds = 'receipt'
+    db.commit()
+
+    detail = vouchers.get_voucher(original.id, db)
+    assert detail.configured_required_attachment_kinds == detail.required_attachment_kinds == ['receipt']
+    target = schemas.VoucherCreate.model_validate({
+        **revision.snapshot(original), 'required_attachment_kinds': [],
+    })
+    request = revision.submit(db, original, actor, target, '取消重复手工登记的回单要求')
+    db.commit()
+    assert request.counterparty_change['changed'] == ['required_attachment_kinds']
+    assert not request.counterparty_change['accounting']
+    assert approve(db, actor, request).status == 'approved'
+    latest = vouchers.get_voucher(original.id, db)
+    assert latest.configured_required_attachment_kinds == []
+    assert latest.required_attachment_kinds == latest.missing_attachment_kinds == ['receipt']
+    assert original.required_attachment_kinds == 'receipt'
+    assert db.query(models.Voucher).count() == 1
+    with pytest.raises(HTTPException, match='请先修改'):
+        revision.plan(db, original, target, '没有修改任何手工附件要求')

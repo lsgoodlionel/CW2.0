@@ -191,7 +191,7 @@ export default function VoucherEdit() {
       form.setFieldsValue({
         voucher_date: dayjs(v.voucher_date), note: v.note,
         voucher_no: v.voucher_no, customer_id: v.customer_id ?? undefined,
-        required_attachment_kinds: v.required_attachment_kinds || [],
+        required_attachment_kinds: v.configured_required_attachment_kinds ?? v.required_attachment_kinds ?? [],
       })
       setEntries(v.entries.length ? v.entries : [emptyEntry(), emptyEntry()])
       setAttachments(v.attachments)
@@ -225,7 +225,7 @@ export default function VoucherEdit() {
       form.setFieldsValue({
         voucher_date: dayjs(), note: v.note,
         voucher_no: '', customer_id: v.customer_id ?? undefined,
-        required_attachment_kinds: v.required_attachment_kinds || [],
+        required_attachment_kinds: v.configured_required_attachment_kinds ?? v.required_attachment_kinds ?? [],
       })
       const copied = v.entries.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
@@ -365,7 +365,7 @@ export default function VoucherEdit() {
       note: values.note || '',
       customer_id: values.customer_id ?? null,
       status: requestedStatus || 'draft',
-      required_attachment_kinds: requiredKinds,
+      required_attachment_kinds: values.required_attachment_kinds ?? [],
       entries: valid.map((e) => ({
         summary: e.summary, account_id: e.account_id, sub_account: e.sub_account,
         // 编辑态可能仍是接口读回的字符串,提交前统一成数字
@@ -707,7 +707,7 @@ export default function VoucherEdit() {
       <h3>附件凭证(发票 / 银行回单 / 合同 / 完税证明 / 其他)</h3>
       {isIntakeCreate && <p>上方列出的 {draftProposal?.documents?.length ?? 0} 份智能收集原件待随草稿保存。</p>}
       <Form form={form} disabled={lockedFields} layout="inline" style={{ marginBottom: 12, rowGap: 8 }}>
-        <Form.Item name="required_attachment_kinds" label="需要附件">
+        <Form.Item name="required_attachment_kinds" label="需要附件（手工设置）">
           <Select mode="multiple" allowClear placeholder="选择本凭证应补齐的原始单据"
             style={{ minWidth: 360 }} options={KIND_OPTIONS} />
         </Form.Item>
@@ -737,7 +737,7 @@ export default function VoucherEdit() {
       </Form>
       {bankTransaction && <Alert type={missingAttachmentKinds.includes('receipt') ? 'warning' : 'info'}
         showIcon style={{ marginBottom: 12 }}
-        message="本凭证涉及银行存款：须上传本次交易的银行回单。关联凭证或合同的历史回单仅供查阅，不计作本次回单。" />}
+        message="系统要求本次银行回单：凭证含银行存款分录，取消手工勾选后仍需上传本次回单。关联凭证或合同的历史回单仅供查阅。" />}
       {!isEdit && <Text type="secondary">可先保存已核实的平衡分录为草稿，后续再上传或关联所缺附件。</Text>}
       {isEdit && (
         <>

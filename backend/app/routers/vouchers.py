@@ -128,6 +128,7 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         workflow_instance_id=voucher.workflow_instance_id,
         bank_transaction=bank_transaction,
         required_attachment_kinds=required,
+        configured_required_attachment_kinds=parse_required_attachment_kinds(voucher.required_attachment_kinds),
         missing_attachment_kinds=missing_attachment_kinds(
             required, kind_counts, kind_sources["self"], bank_transaction),
         created_at=voucher.created_at,
@@ -159,6 +160,7 @@ def _to_detail(voucher: models.Voucher, db: Session) -> schemas.VoucherDetail:
         customer_id=target.customer_id, customer=schemas.CustomerBrief.model_validate(party) if party else None,
         total_debit=sum(e.debit for e in target.entries), total_credit=sum(e.credit for e in target.entries),
         required_attachment_kinds=required, entries=entries, attachments=visible_files,
+        configured_required_attachment_kinds=target.required_attachment_kinds,
         missing_attachment_kinds=missing_attachment_kinds(required, kind_counts, kind_sources["self"], bank_transaction),
         links=[link for link in detail.links if link.relation_type not in voucher_revision.ACCOUNTING_LINKS]))
 
