@@ -171,6 +171,14 @@ def expand_new_drafts(db, tenant, rows, links, by_id, seal):
             row.pop("proposal", None)
             row["issues"].extend(issues)
         elif not receipts and any(field(by_id[k], "order_paid_on") for k in extra):
+            from .intake_draft_proposal import draft_proposal
+            if (row["action"] is None and row["context"] == "未说明"
+                    and len(row["document_ids"]) == 2
+                    and set(row["issues"]) <= {"缺少可唯一关联的付款、验收或报销记录"}):
+                paid = draft_proposal(db, row["document_ids"], allow_model=False)
+                if paid.get("auto_basis") == "paid_order":
+                    proposal = paid
+                    row.update(action="draft", issues=[], open_prefill=True)
             row["evidence"].append("订单已识别支付日，请核对付款人及结算归属")
         if proposal and not issues:
             row["proposal"] = {**proposal, "document_ids": row["document_ids"]}

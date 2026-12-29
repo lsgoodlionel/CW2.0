@@ -25,7 +25,7 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
-type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null; contract_evidence?:{document_id:number;title:string;source_url?:string;calculations?:{formula:string};error?:string}[] }
+type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null; paid_order_review?: string; contract_evidence?:{document_id:number;title:string;source_url?:string;calculations?:{formula:string};error?:string}[] }
 type DraftProposal = { business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
   gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
@@ -573,6 +573,8 @@ export default function VoucherEdit() {
       {intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <Alert type="warning" showIcon style={{ marginBottom: 16 }}
         message={intakeReview.reviewed_at ? '当前草稿已复核；修改后须重新复核' : '智能制证草稿待人工复核'}
         description="先保存修改，再核对关联原件和分录，最后确认过账。" />}
+      {intakeReview?.paid_order_review && <Alert showIcon type="warning" style={{ marginBottom: 16 }}
+        message="电商订单结算复核" description={intakeReview.paid_order_review} />}
       <Form form={form} disabled={lockedFields} layout="inline" initialValues={{ voucher_date: hasIntakeQuery ? undefined : dayjs() }}
         style={{ marginBottom: 16, rowGap: 12 }}>
         <Form.Item name="voucher_date" label="凭证日期" rules={[{ required: true }]}>
@@ -651,7 +653,8 @@ export default function VoucherEdit() {
         </Button>}
         {isEdit && intakeReview?.is_intake_voucher && voucherStatus === 'draft' && <>
           <Button loading={reviewing} onClick={() => void reviewIntakeVoucher()}>复核原件与分录</Button>
-          <Button disabled={!intakeReview.reviewed_at} loading={saving} onClick={() => void save('posted')}>确认过账</Button>
+          {!intakeReview.paid_order_review && <Button disabled={!intakeReview.reviewed_at}
+            loading={saving} onClick={() => void save('posted')}>确认过账</Button>}
         </>}
         {isEdit && !revisionEditing && amendState?.can_revise && <Button type="primary" onClick={() => {
           setStagedFiles(amendState.staged_files || [])
@@ -667,8 +670,9 @@ export default function VoucherEdit() {
           },
         })}>作废空白更正草稿</Button>}
         {isEdit && amendState && voucherStatus === 'draft' && !amendState.is_generated &&
-          !intakeReview?.is_intake_voucher && !amendState.needs_withdrawal && !amendState.can_discard_empty &&
-          <Button loading={saving} onClick={() => Modal.confirm({
+          (!intakeReview?.is_intake_voucher || !!intakeReview.paid_order_review) &&
+          !amendState.needs_withdrawal && !amendState.can_discard_empty &&
+          <Button loading={saving} disabled={!!intakeReview?.paid_order_review && !intakeReview.reviewed_at} onClick={() => Modal.confirm({
             title: '提交凭证入账审批？',
             content: '本次提交已保存的分录和附件。审批通过之前，凭证保持未入账。',
             okText: '提交审批',

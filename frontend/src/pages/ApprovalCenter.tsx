@@ -177,7 +177,7 @@ export default function ApprovalCenter() {
     const revision = inst.biz_type === 'voucher_revision' ? inst.counterparty_change as unknown as RevisionEvidence : null
     const correction = Boolean(inst.correction_origin_id || revision)
     const fingerprint = revision?.fingerprint || inst.correction_fingerprint
-    let comment = '',confirmedCorrection=false
+    let comment = '',confirmedCorrection=false,confirmedPaidOrder=false
     Modal.confirm({
       title: approve ? '审批通过' : '审批驳回',
       content: <Space direction="vertical" style={{width:'100%'}}>
@@ -185,18 +185,26 @@ export default function ApprovalCenter() {
         {inst.counterparty_change && !revision && <Alert type="info" message="原凭证往来单位更正"
           description={<><div>{String(inst.counterparty_change.old_name)} → {String(inst.counterparty_change.new_name)}</div>
           <div>{String(inst.counterparty_change.reason)}</div><a href={'/vouchers/' + inst.biz_id}>查看原凭证</a></>} />}
+        {inst.paid_order_review && <>
+          <Alert showIcon type="warning" message="电商订单结算复核" description={inst.paid_order_review}/>
+          {approve && <Checkbox onChange={e=>{confirmedPaidOrder=e.target.checked}}>已核对付款人、账套用途和结算归属</Checkbox>}
+        </>}
         {inst.correction_origin_id && <><Alert type="warning" message="关联更正审核" description={inst.correction_review_issue||'请核原单、原始附件、本次差额和所属期间；原审批不自动同意本次调整。'}/>
           <a href={`/vouchers/${inst.biz_id}`} target="_blank" rel="noreferrer">查看本次调整分录及附件</a>
           <a href={`/vouchers/${inst.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>
           {approve&&<Checkbox onChange={e=>confirmedCorrection=e.target.checked}>已核原单、差额及归期，明确同意本次更正入账</Checkbox>}</>}
-        <Input.TextArea placeholder={correction?'更正审核依据（至少8字）':'审批意见(可选)'} onChange={(e) => { comment = e.target.value }} />
+        <Input.TextArea placeholder={correction?'更正审核依据（至少8字）':approve&&inst.paid_order_review?'填写付款归属核对依据':'审批意见(可选)'} onChange={(e) => { comment = e.target.value }} />
       </Space>,
       okText: approve ? '通过' : '驳回', okButtonProps: { danger: !approve },
       onOk: async () => {
         if(approve&&correction&&(!confirmedCorrection||comment.trim().length<8||!fingerprint)){
           message.warning(inst.correction_review_issue||'请核对原单及本次调整，明确勾选并填写至少8字审核依据');throw new Error('更正审核未确认')
         }
-        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment,confirmed_correction:confirmedCorrection,correction_fingerprint:fingerprint||'' })
+        if (approve && inst.paid_order_review && (!confirmedPaidOrder || !comment.trim())) {
+          message.warning('请核对付款人、用途和结算归属，并填写依据')
+          throw new Error('电商订单归属未确认')
+        }
+        await http.post(`/workflow/tasks/${task.id}/${approve ? 'approve' : 'reject'}`, { comment,confirmed_paid_order:confirmedPaidOrder,confirmed_correction:confirmedCorrection,correction_fingerprint:fingerprint||'' })
         message.success('已处理'); loadTodos(); loadAll(); setDetail(null)
       },
     })
@@ -272,6 +280,8 @@ export default function ApprovalCenter() {
             {detail.counterparty_change && detail.biz_type !== 'voucher_revision' && <Alert type="info" message="往来单位更正记录"
               description={<><div>{String(detail.counterparty_change.old_name)} → {String(detail.counterparty_change.new_name)}</div>
               <div>{String(detail.counterparty_change.reason)}</div><a href={'/vouchers/' + detail.biz_id}>查看原凭证</a></>} />}
+            {detail.paid_order_review && <Alert showIcon type="warning" style={{marginBottom:12}}
+              message="电商订单结算复核" description={detail.paid_order_review}/>}
             {detail.biz_type==='voucher'&&detail.biz_id&&<Alert type="info" style={{marginBottom:12}} message={detail.correction_origin_id?'关联更正：本次重新审核':'凭证入账审核'} description={<Space><a href={`/vouchers/${detail.biz_id}`} target="_blank" rel="noreferrer">查看本次凭证分录及附件</a>{detail.correction_origin_id&&<a href={`/vouchers/${detail.correction_origin_id}`} target="_blank" rel="noreferrer">查看已入账原单及依据</a>}</Space>}/>}
             <Divider orientation="left" plain>审批流程</Divider>
             <Timeline items={detail.steps.map((s) => ({

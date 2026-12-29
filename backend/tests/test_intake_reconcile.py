@@ -12,6 +12,7 @@ from app.intake_router import (
     DocumentSelection,
     complete_upload,
     ReconcileApply,
+    UploadSelection,
     reconcile_preview,
     reconcile_apply,
 )
@@ -315,3 +316,81 @@ def test_real_bill_path_and_duplicate(ledger, period, suffix, save):
         assert any("相同原件已关联" in warning for warning in proposal["warnings"])
         assert not proposal["ready_to_save"]
         assert db.query(models.Voucher).count() == 1
+
+
+def _paid_book_group(doc):
+    number = "BOOK20260915"
+    invoice = doc("invoice", buyer_name="本企业", buyer_tax_id="BUYER", seller_name="供应商",
+                  seller_tax_id="SELLER", invoice_no="10002000300040005000", order_no=number,
+                  issued_on="2026-09-17", currency="CNY", total_amount="34.60")
+    invoice.extracted_fields = {**invoice.extracted_fields, "description": {
+        "source": "pdf:text:page1", "value": "*印刷品*合成图书 无 1 34.6 34.60 ***免税",
+    }}
+    order = doc("order", order_no=number, total_amount="34.60", order_paid_amount="34.60",
+                order_status="已完成", settlement_status="已付款", payment_method="银行卡支付",
+                order_paid_on="2026-09-15", currency="CNY")
+    return invoice, order
+
+
+def test_completed_paid_book_creates_one_balanced_review_draft_with_originals(ledger):
+    from decimal import Decimal
+    from app.intake_draft_proposal import draft_proposal
+    from app.intake_guard import pending_order_review, review_voucher
+
+    db, doc, _ = ledger
+    invoice, order = _paid_book_group(doc)
+    order.extracted_fields = {k: v for k, v in order.extracted_fields.items() if k not in {"order_paid_amount", "order_status"}}
+    order.extracted_fields = {**order.extracted_fields, "total_amount": {
+        "value": "34.60", "source": "image:ocr", "original_text": "实付款 合计¥34.6",
+    }}
+    ids = [invoice.id, order.id]
+    preview = draft_proposal(db, ids, allow_model=False)
+    assert preview["ready_to_save"] and not preview["missing"], preview
+    assert preview["voucher_date"] == "2026-09-15" and preview["invoice_date"] == "2026-09-17"
+    assert preview["matched_rule"]["code"] == "intake_paid_order_exempt_office"
+    assert [(db.get(models.Account, e["account_id"]).code, e["debit"], e["credit"])
+            for e in preview["entries"]] == [("6602", "34.60", "0"), ("2241", "0", "34.60")]
+
+    result = complete_upload(UploadSelection(document_ids=ids, include_related=True), db, None)
+    assert result["status"] == "draft", result
+    voucher = db.get(models.Voucher, result["voucher_id"])
+    assert voucher.status == "draft" and voucher.total_credit == voucher.total_debit == Decimal("34.60")
+    assert {f.kind for f in voucher.attachments} == {"invoice", "other"}
+    assert "实际付款人" in pending_order_review(db, voucher)
+    with pytest.raises(HTTPException, match="修改电商订单待核对分录"):
+        review_voucher(db, voucher.id, None)
+    again = complete_upload(UploadSelection(document_ids=ids, include_related=True), db, None)
+    assert again["voucher_id"] == voucher.id and db.query(models.Voucher).count() == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"order_paid_amount": "33.60"}, {"order_status": "待收货"}, {"currency": "USD"},
+    {"order_no": "DIFFERENT01"}, {"delivery_on": "2026-09-20"}, {"order_paid_on": ""},
+])
+def test_paid_book_does_not_promote_conflicting_or_unpaid_order(ledger, change):
+    from app.intake_draft_proposal import draft_proposal
+
+    db, doc, _ = ledger
+    invoice, order = _paid_book_group(doc)
+    order.extracted_fields = {**order.extracted_fields, **{k: {"value": v} for k, v in change.items()}}
+    assert not draft_proposal(db, [invoice.id, order.id], allow_model=False)["ready_to_save"]
+
+
+def test_paid_order_only_pre_fills_identified_fields_when_category_or_original_conflicts(ledger):
+    from app.intake_draft_proposal import draft_proposal
+
+    db, doc, _ = ledger
+    invoice, order = _paid_book_group(doc)
+    invoice.extracted_fields = {**invoice.extracted_fields, "description": {
+        "source": "pdf:text:page1", "value": "*日用杂品*用途未说明 无 1 34.6 34.60 ***免税",
+    }}
+    ids = [invoice.id, order.id]
+    preview = draft_proposal(db, ids, allow_model=False)
+    assert preview["voucher_date"] == "2026-09-15" and not preview["entries"]
+    assert not preview["ready_to_save"] and any("用途规则" in m for m in preview["missing"])
+    invoice.extracted_fields = {**invoice.extracted_fields, "description": {
+        "source": "pdf:text:page1", "value": "*印刷品*合成图书 无 1 34.6 34.60 ***免税",
+    }}
+    doc("acceptance", order_no="BOOK20260915")
+    preview = draft_proposal(db, ids, allow_model=False)
+    assert not preview["ready_to_save"] and any("完整范围" in m for m in preview["missing"])

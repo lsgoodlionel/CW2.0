@@ -452,8 +452,12 @@ def voucher_review_state(voucher_id: int, db: Session = Depends(get_db),
             evidence.append(dict(document_id=document.id,title=OPERATIONS[operation],**result))
         except ValueError:
             evidence.append(dict(document_id=document.id,title=OPERATIONS[operation],error='当前原件计算字段不完整，请核对原文后重新匹配'))
-    return {"is_intake_voucher": marker is not None,
-            "reviewed_at": marker.reviewed_at if marker else None,'contract_evidence':evidence}
+    from .intake_guard import pending_order_review
+    result = {"is_intake_voucher": marker is not None,
+              "reviewed_at": marker.reviewed_at if marker else None, "contract_evidence": evidence}
+    if marker and (note := pending_order_review(db, voucher)):
+        result["paid_order_review"] = note
+    return result
 
 
 class ReversalConfirmation(BaseModel):
