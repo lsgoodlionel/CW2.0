@@ -169,7 +169,8 @@ def test_manual_voucher_requires_approval_and_revises_the_original(assigned, mon
     assert len(instance.counterparty_change['accounting_voucher_numbers']) == 2
 
 
-def test_bank_receipt_requirement_is_separate_from_editable_correction(assigned):
+def test_bank_receipt_override_takes_effect_after_revision_approval(assigned):
+    from app.voucher_attachments import count_missing_attachment_vouchers
     db, _, actor, _, _, _, _, original = assigned
     posted(assigned)
     original.entries[0].account.code = '1002'
@@ -179,17 +180,52 @@ def test_bank_receipt_requirement_is_separate_from_editable_correction(assigned)
     detail = vouchers.get_voucher(original.id, db)
     assert detail.configured_required_attachment_kinds == detail.required_attachment_kinds == ['receipt']
     target = schemas.VoucherCreate.model_validate({
-        **revision.snapshot(original), 'required_attachment_kinds': [],
+        **revision.snapshot(original), 'required_attachment_kinds': [], 'bank_receipt_waived': True,
     })
     request = revision.submit(db, original, actor, target, '取消重复手工登记的回单要求')
     db.commit()
-    assert request.counterparty_change['changed'] == ['required_attachment_kinds']
+    assert request.counterparty_change['changed'] == ['required_attachment_kinds', 'bank_receipt_waived']
+    assert vouchers.get_voucher(original.id, db).missing_attachment_kinds == ['receipt']
     assert not request.counterparty_change['accounting']
     assert approve(db, actor, request).status == 'approved'
     latest = vouchers.get_voucher(original.id, db)
     assert latest.configured_required_attachment_kinds == []
-    assert latest.required_attachment_kinds == latest.missing_attachment_kinds == ['receipt']
+    assert latest.bank_receipt_waived and latest.bank_transaction
+    assert latest.required_attachment_kinds == latest.missing_attachment_kinds == []
+    assert count_missing_attachment_vouchers(db) == 0
+    assert vouchers.list_vouchers(missing_attachments=True, page=1, page_size=20, db=db).total == 0
     assert original.required_attachment_kinds == 'receipt'
     assert db.query(models.Voucher).count() == 1
     with pytest.raises(HTTPException, match='请先修改'):
         revision.plan(db, original, target, '没有修改任何手工附件要求')
+    restore = target.model_copy(update={'bank_receipt_waived': False, 'required_attachment_kinds': ['invoice']})
+    require_receipt = revision.submit(db, original, actor, restore, '重新要求提供本次银行回单')
+    db.commit()
+    assert approve(db, actor, require_receipt).status == 'approved'
+    assert vouchers.get_voucher(original.id, db).missing_attachment_kinds == ['invoice', 'receipt']
+    assert count_missing_attachment_vouchers(db) == 1
+    assert vouchers.list_vouchers(missing_attachments=True, page=1, page_size=20, db=db).total == 1
+
+
+def test_draft_waiver_survives_save_and_an_update_without_the_new_field(assigned):
+    from app.intake_guard import _verify_bank_receipt
+
+    db, _, _, _, _, _, _, draft = assigned
+    draft.entries[0].account.code = '1002'
+    db.commit()
+    data = {**revision.snapshot(draft), 'status': 'draft'}
+    assert vouchers.get_voucher(draft.id, db).missing_attachment_kinds
+    with pytest.raises(HTTPException, match='付款回单'):
+        _verify_bank_receipt(db, draft)
+
+    waived = schemas.VoucherCreate.model_validate({**data, 'bank_receipt_waived': True})
+    saved = vouchers.update_voucher(draft.id, waived, db)
+    assert saved.bank_receipt_waived and 'receipt' not in saved.missing_attachment_kinds
+    _verify_bank_receipt(db, draft)
+
+    legacy_edit = schemas.VoucherCreate.model_validate({**data, 'note': '仅修改凭证摘要'})
+    assert vouchers.update_voucher(draft.id, legacy_edit, db).bank_receipt_waived
+
+    restore = schemas.VoucherCreate.model_validate({**data, 'required_attachment_kinds': ['receipt']})
+    saved = vouchers.update_voucher(draft.id, restore, db)
+    assert not saved.bank_receipt_waived and saved.missing_attachment_kinds == ['receipt']

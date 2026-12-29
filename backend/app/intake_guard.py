@@ -103,6 +103,10 @@ def _entry_data(entries) -> list[dict]:
 
 def _verify_bank_receipt(db: Session, voucher: models.Voucher,
                          payload: schemas.VoucherCreate | None = None) -> None:
+    from .voucher_attachments import receipt_waiver_for_write
+
+    if receipt_waiver_for_write(voucher, payload):
+        return
     entries = payload.entries if payload is not None else voucher.entries
     account_ids = {entry.account_id for entry in entries
                    if entry.debit != 0 or entry.credit != 0}
@@ -223,6 +227,9 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
         from .voucher_attachments import parse_required_attachment_kinds
         data["required_attachment_kinds"] = sorted(parse_required_attachment_kinds(
             voucher.required_attachment_kinds))
+    from .voucher_attachments import receipt_waiver_for_write
+    if receipt_waiver_for_write(voucher, payload):
+        data["bank_receipt_waived"] = True
     from .settlement_operations import guard as settlement_guard
     settlement_state = settlement_guard(db, voucher, documents, payload)
     if settlement_state:

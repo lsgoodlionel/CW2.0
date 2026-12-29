@@ -126,7 +126,7 @@ def create_draft(db: Session, document_ids: list[int],
                     and voucher.note == payload.note
                     and voucher.customer_id == payload.customer_id
                     and (not payload.voucher_no or voucher.voucher_no == payload.voucher_no)
-                    and (voucher.required_attachment_kinds or "") == dump_required_attachment_kinds(payload.required_attachment_kinds)
+                    and (voucher.required_attachment_kinds or "") == dump_required_attachment_kinds(payload.required_attachment_kinds, waived=payload.bank_receipt_waived)
                     and actual_lines == expected_lines
                     and same_voucher_documents(db, voucher.id, documents)):
                 return voucher
@@ -152,7 +152,7 @@ def create_draft(db: Session, document_ids: list[int],
         voucher_no=payload.voucher_no or _next_voucher_no(db, payload.voucher_date),
         voucher_date=payload.voucher_date, note=payload.note,
         customer_id=payload.customer_id, status="draft",
-        required_attachment_kinds=dump_required_attachment_kinds(payload.required_attachment_kinds),
+        required_attachment_kinds=dump_required_attachment_kinds(payload.required_attachment_kinds, waived=payload.bank_receipt_waived),
         total_debit=total_debit, total_credit=total_debit,
     )
     _build_entries(db, voucher, payload)

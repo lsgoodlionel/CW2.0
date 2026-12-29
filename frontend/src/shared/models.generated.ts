@@ -3150,6 +3150,7 @@ export interface VoucherCreate {
   customer_id?: number | null
   status?: string
   required_attachment_kinds?: string[]
+  bank_receipt_waived?: boolean
   entries: EntryIn[]
 }
 
@@ -3167,6 +3168,7 @@ export interface VoucherDetail {
   bank_transaction: boolean
   required_attachment_kinds: string[]
   configured_required_attachment_kinds: string[]
+  bank_receipt_waived: boolean
   missing_attachment_kinds: string[]
   workflow_instance_id: number | null
   created_at: string
