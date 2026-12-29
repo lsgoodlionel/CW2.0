@@ -11556,7 +11556,7 @@
     },
     {
       "path": "backend/app/intake_commerce_fields.py",
-      "sha256": "90da1b3bed68b42338177c8e0338cdb15b0ae2ed01700a06fd900738d8d573dd",
+      "sha256": "ced2b402af307291a13ee59df979578d3bbf06ce460282051ec1b63f5f35b6b5",
       "symbols": [
         {
           "name": "supplement",
@@ -12260,7 +12260,7 @@
     },
     {
       "path": "backend/app/intake_pre_vouchers.py",
-      "sha256": "e72dabc3e0c53c7e9e1f179c623752c8374d487742e2cb324a7ce90044c681f9",
+      "sha256": "8e1f996da0fc16436f49a74ac707fb7ccb49cdcfe6ecd857467056ca857eac55",
       "symbols": [
         {
           "name": "_pdf_numbers",
@@ -12283,12 +12283,16 @@
           "line": 111
         },
         {
-          "name": "_fingerprint",
+          "name": "lodging_pairs",
           "line": 134
         },
         {
+          "name": "_fingerprint",
+          "line": 161
+        },
+        {
           "name": "preliminary_rows",
-          "line": 138
+          "line": 165
         }
       ],
       "usage_indices": [],
