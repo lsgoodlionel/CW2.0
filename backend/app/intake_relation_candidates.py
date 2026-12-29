@@ -230,7 +230,7 @@ def _evidence_checklist(docs):
 def _priority(reasons):
     # Borrow the independent signals from Invoice Sorting, not its auto-accept threshold.
     weights = {
-        TRAVEL_REVIEW: 95, APPLE_REVIEW: 95,
+        TRAVEL_REVIEW: 95, APPLE_REVIEW: 95, LATE_TRAVEL_REVIEW: 75,
         "交易对方、金额及服务期间一致": 90,
         "交易对方、金额一致且日期相差不超过三天": 90,
         "原币币种、金额一致，且日期相近或交易对方一致，仅供核对": 70,
@@ -244,7 +244,8 @@ def _priority(reasons):
 
 TRAVEL_REVIEW = "出行平台、行程金额和日期窗口吻合，请核对公务用途及付款归属"
 APPLE_REVIEW = "Apple PayPal 明细与结算记录金额和日期吻合，请核对原币、本币及业务用途"
-_REVIEW_REASONS = {TRAVEL_REVIEW, APPLE_REVIEW}
+LATE_TRAVEL_REVIEW = "整理序号、出行平台和金额一致，发票晚开，需逐笔核对原行程及所属期"
+_REVIEW_REASONS = {TRAVEL_REVIEW, LATE_TRAVEL_REVIEW, APPLE_REVIEW}
 _LOCAL = {"CNY", "RMB", "人民币", "人民币元"}
 
 
@@ -257,7 +258,11 @@ def _review_evidence(a, b):
         bill, trip = (a, b) if a.document_type == "invoice" else (b, a)
         platform = _norm(field(trip, "travel_platform"))
         seller = _norm(field(bill, "seller_name"))
-        if (not platform or not seller.startswith(platform)
+        numbered_platform = (len(platform) >= 2 and platform in seller and bool(_file_sequence(trip))
+                             and _file_sequence(trip) == _file_sequence(bill))
+        referenced = _norm(field(trip, "reference_invoice_no") or field(trip, "invoice_no"))
+        if (not platform or not (seller.startswith(platform) or numbered_platform)
+                or (referenced and referenced != _norm(field(bill, "invoice_no")))
                 or not re.search("客运|交通运输|网约车|出租车", field(bill, "description"))
                 or _currency(bill) != "CNY" or _currency(trip) != "CNY"
                 or not _money(bill) or _money(bill) != _money(trip)):
@@ -269,9 +274,11 @@ def _review_evidence(a, b):
         except ValueError:
             return None
         period = service_period(bill)
-        if begin <= end and timedelta(0) <= issued - end <= timedelta(days=31) and (
-                not period or begin.isoformat()[:7] == end.isoformat()[:7] == period):
-            return TRAVEL_REVIEW
+        if begin <= end <= issued and (not period or begin.isoformat()[:7] == end.isoformat()[:7] == period):
+            if issued - end <= timedelta(days=31):
+                return TRAVEL_REVIEW
+            if numbered_platform:
+                return LATE_TRAVEL_REVIEW
         return None
     kinds = {a.document_type, b.document_type}
     if kinds not in ({"payment_proof", "payment"}, {"order", "payment"},
@@ -299,6 +306,14 @@ def _review_evidence(a, b):
     left, right = _original_money(a), _original_money(b)
     if left and right and left != right:
         return None
+    if all(field(d, "currency") in _LOCAL for d in (a, b)):
+        if not _money(a) or _money(a) != _money(b):
+            return None
+        # 独立的平台交易详情和持卡扣款均明确显示本币，无须推定原币或汇率。
+        if kinds == {"payment_proof"} and all(
+                not field(d, "original_currency") or field(d, "original_currency") in _LOCAL
+                or _original_money(d) for d in (a, b)):
+            return APPLE_REVIEW
     if left and left == right and left[0] == "USD":
         return APPLE_REVIEW
     if ((left or right) and (left or right)[0] == "USD"
@@ -323,20 +338,31 @@ def focused_review_rows(db, pool, selected, output):
         return output
     singleton = {r["document_ids"][0] for r in output
                  if len(r["document_ids"]) == 1 and not r.get("action") and not r.get("manual_group_id")}
-    reserved = {key for r in output if len(r["document_ids"]) != 1 or r.get("action") for key in r["document_ids"]}
+    reserved = {key for r in output if len(r["document_ids"]) != 1 or r.get("action") or r.get("manual_group_id") for key in r["document_ids"]}
     candidates = relation_candidates(db, pool, eligible)
     if len(candidates) == 100:
         return output
     pairs = [(row, reason) for row in candidates if row["strength"] == "weak" and
              (reason := next((r for r in row["reasons"] if r in _REVIEW_REASONS), None))]
-    counts = Counter(key for row, _ in pairs for key in row["document_ids"])
+    if not pairs:
+        return output
+    # 从旧件反查其他批次的竞争者，不能把本次只勾选一份当作唯一归属。
+    peers = {key for row, _ in pairs for key in row["document_ids"]} - eligible
+    if len(peers) > 100:
+        return output
+    reverse = relation_candidates(db, pool, peers) if peers else []
+    if len(reverse) == 100:
+        return output
+    competing = {tuple(row["document_ids"]) for row in candidates + reverse
+                 if row["strength"] == "strong" or _REVIEW_REASONS.intersection(row["reasons"])}
+    counts = Counter(key for ids in competing for key in ids)
     grouped, replaced = [], set()
     for row, reason in pairs:
         ids = row["document_ids"]
         if reserved.intersection(ids) or not singleton.intersection(ids) or any(counts[key] != 1 for key in ids):
             continue
         finding = ("请核对出行人、公务用途、报销审批和实付回单。行程日期独立于发票日期。"
-                   if reason == TRAVEL_REVIEW else
+                   if reason in {TRAVEL_REVIEW, LATE_TRAVEL_REVIEW} else
                    "请补 Apple 收据或订阅订单，核对 PayPal 原币、银行结算币种和金额、汇率及入账归属。")
         grouped.append(dict(document_ids=ids, action=None, invoice_id=None, claim_id=None,
                             context="未说明", open_prefill=False, evidence=[reason], issues=[finding]))

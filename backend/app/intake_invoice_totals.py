@@ -39,8 +39,45 @@ def layout_totals(blocks, buyer_y, gross_y, gross):
         return net, tax, raw, y
 
 
+def printed_currency_totals(blocks):
+    """套印普票的合计行与小写价税合计。重复绘制的同坐标文字按一个标记计。"""
+    blocks = sorted(set(blocks))
+    labels = {}
+    for x, y, raw in blocks:
+        label = "".join(normalize("NFKC", raw).split())
+        labels.setdefault(label, set()).add((round(x, 2), round(y, 2)))
+    gross_rows = labels.get("价税合计(大写)", [])
+    small = labels.get("(小写)", [])
+    totals = labels.get("合计", [])
+    if len(gross_rows) != 1 or len(small) != 1 or len(totals) != 1:
+        return ()
+    (gx, gy), = gross_rows
+    (sx, sy), = small
+    (tx, ty), = totals
+    if not (gx < sx and abs(gy - sy) < 4 and ty > gy + 5):
+        return ()
+
+    def currency_row(x, y):
+        row = []
+        for bx, by, raw in blocks:
+            if bx > x and abs(by - y) < 4:
+                match = re.fullmatch(rf"[¥￥]\s*({MONEY})", raw)
+                if match:
+                    row.append((bx, by, raw, Decimal(match[1].replace(",", ""))))
+                elif re.search(r"\d|[¥￥]", raw):
+                    return []
+        return row
+
+    gross = currency_row(sx, sy)
+    pair = currency_row(tx, ty)
+    if (len(gross) == 1 and len(pair) == 2 and pair[0][0] < pair[1][0]
+            and match_totals([str(b[3]) for b in pair], gross[0][3])):
+        return tuple(zip(("net_amount", "tax_amount", "total_amount"), (*pair, *gross)))
+    return ()
+
+
 def text_totals(text, gross):
-    text = normalize("NFKC", text)
+    text = normalize("NFKC", text).replace("−", "-")
     anchor = re.search(r"价\s*税\s*合\s*计", text)
     if not anchor:
         return None
@@ -48,7 +85,7 @@ def text_totals(text, gross):
     rows = list(TOTAL.finditer(detail))
     totals = {value: ("subtotal", row[0]) for row in rows
               if (value := match_totals(list(row.groups()), gross))}
-    if len(totals) == 1:
+    if len(totals) == 1 and all(match_totals(row.groups(), gross) for row in rows):
         (net, tax), (basis, raw) = next(iter(totals.items()))
         return net, tax, basis, raw
     # 全部价税明细明确标注免税时，允许用明细和价税合计交叉核对零税额。

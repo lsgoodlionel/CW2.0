@@ -29,7 +29,7 @@ type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | nul
 type DraftProposal = {
   reimbursement_checklist?:{category:string; reason:string; source:string;
     items:{kind:string;label:string;present:boolean;suggested:boolean}[]};
-  business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
+  auto_basis?: string; business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
   gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
@@ -529,7 +529,8 @@ export default function VoucherEdit() {
           ...(draftProposal?.scene_options?.length ? [{label:'当前原件与账套规则可匹配，请确认实际发生的场景',
             options:draftProposal.scene_options.map(s=>({value:s.context,label:s.context+' · '+(s.source==='tenant'?'本账套':'系统')+' '+s.rule_name}))}] : []),
           {label:'其他场景', options:intakeContexts.filter(value=>!draftProposal?.scene_options?.some(s=>s.context===value))
-            .map(value=>({value,label:value}))}
+            .map(value=>({value, label:value === '未说明' && draftProposal?.auto_basis === 'paid_order'
+              ? '电商订单已实付 · 付款归属待核对' : value}))}
         ]}
           onChange={v => { setBusinessContext(v); void analyzeDraft(v) }} /><Button loading={analyzingDraft} onClick={() => void analyzeDraft(businessContext, taxChoices)}>重新分析并补全空白项</Button></Space>
         {draftProposal?.allocations?.map(ticket => (

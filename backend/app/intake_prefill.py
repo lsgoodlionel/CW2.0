@@ -14,6 +14,7 @@ _REVIEW_FIELDS = (
     "issued_on", "transaction_on", "occurred_on", "business_date", "acceptance_on",
     "service_from", "service_until", "service_period", "total_amount", "transaction_amount",
     "net_amount", "tax_amount", "tax_rate", "tax_display", "currency", "invoice_type",
+    "merchant_receipt", "receipt_total", "receipt_currency", "payment_provider",
 )
 
 

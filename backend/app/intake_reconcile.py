@@ -507,7 +507,9 @@ def reconcile(db, tenant, ids, can_claim):
                 "travel_itinerary": "已识别行程日期及合计，请核对对应交通发票、公务用途、垫付人和报销审批；跨期开票须核实际发生期",
                 "payment_proof": "已识别消费金额或交易日，仍需核对持卡人、企业/个人结算归属和对应订单；卡末四位不代表本企业账户",
             }
-            if doc.document_type == "order" and field(doc,"currency") not in ("","CNY","RMB","人民币"):
+            if field(doc, "merchant_receipt"):
+                row["issues"].append("已识别商户收据。请核对收据日期、订阅用途和实际扣款；单独的 $ 无法确认原币，请补支付平台详情或明确换汇依据。")
+            elif doc.document_type == "order" and field(doc,"currency") not in ("","CNY","RMB","人民币"):
                 row["issues"].append("境外订单请核对本企业用途、服务期间、原币/本币结算与汇率及垫付报销依据，不按异币金额直接匹配")
             elif doc.document_type == "claim_authorization" and not doc.voucher_id:
                 row["issues"].append("请补齐同报销单号的费用审批单、发票和银行回单，并由报销审批人员核验委托原件")

@@ -168,7 +168,7 @@ const fieldLabels: Record<string, string> = {order_paid_amount:'订单实付金�
   original_invoice_no: '原蓝票号码', original_invoice_code: '原蓝票代码', is_red: '红字标记',
   accrual_voucher_no:'原计提凭证号', payer_tax_id:'付款方税号', payee_tax_id:'收款方税号',
   tax_payment_no:'缴款序号', taxpayer_name:'纳税人名称', taxpayer_id:'纳税人识别号', tax_type:'税种',
-  receipt_total:'小票原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
+  merchant_receipt:'商户收据类型', receipt_total:'票面原币合计', receipt_currency:'票面币种', tax_period:'税款所属期', tax_paid:'实缴税款', tax_review:'税款核对',
   invoice_no: '发票号码', invoice_code: '发票代码', invoice_type: '发票类型',
   issued_on: '开票日期', total_amount: '价税合计', net_amount: '未税金额',
   tax_amount: '税额', tax_rate: '税率', service_period: '服务期间',

@@ -657,8 +657,10 @@ def extract_image_fields(path: Path) -> dict:
 def _invoice_columns(fields, blocks, page):
     """数电票竖排购销栏。用两侧标签定位，拒绝缺列、多候选或颠倒版式。"""
     def unique(label):
-        hits = [b for b in blocks if "".join(b[2].split()) == label]
-        return hits[0] if len(hits) == 1 else None
+        hits = [b for b in blocks if "".join(b[2].split()).rstrip("：:") in
+                (label, label * 2, label * 3)]
+        if hits and all(abs(x - hits[0][0]) < 0.5 and abs(y - hits[0][1]) < 0.5 for x, y, _ in hits):
+            return hits[0]
 
     buyer, seller = unique("购"), unique("销")
     if not buyer or not seller or abs(buyer[1] - seller[1]) > 3:
@@ -691,11 +693,14 @@ def _invoice_columns(fields, blocks, page):
         ("invoice_no", "发票号码", r"[0-9]{20}"),
         ("issued_on", "开票日期", r"20\d{2}年\d{1,2}月\d{1,2}日"),
     ):
-        labels = [b for b in blocks if label in b[2] and b[1] > buyer[1]]
-        if len(labels) != 1:
+        anchors = [b for b in blocks if label in b[2] and b[1] > buyer[1]]
+        if not anchors:
             continue
-        hits = [b for b in blocks if b[0] > max(labels[0][0], seller[0])
-                and abs(b[1]-labels[0][1]) < 3 and re.fullmatch(pattern, "".join(b[2].split()))]
+        anchor = anchors[0]
+        if any(abs(x - anchor[0]) >= 0.5 or abs(y - anchor[1]) >= 0.5 for x, y, _ in anchors):
+            continue
+        hits = [b for b in blocks if b[0] > max(anchor[0], seller[0])
+                and abs(b[1]-anchor[1]) < 3 and re.fullmatch(pattern, "".join(b[2].split()))]
         if len(hits) == 1:
             raw = "".join(hits[0][2].split())
             value = _date(raw) if key == "issued_on" else raw
@@ -761,7 +766,12 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
             elif item.get("conflicts"):
                 fields[name].setdefault("conflicts", []).extend(item["conflicts"])
 
+    from .intake_invoice_totals import printed_currency_totals
     for index, text, blocks in pages:
+        printed = printed_currency_totals(blocks)
+        for key, (x, y, raw, value) in printed:
+            _append_candidate(fields, key, _money(str(value)), f"pdf:printed-total:page{index}", raw,
+                              {"page": index, "x": x, "y": y})
         _invoice_columns(fields, blocks, index)
         merge_page(extract_text_fields(text, f"pdf:text:page{index}"))
 

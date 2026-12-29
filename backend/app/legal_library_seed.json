@@ -11246,7 +11246,7 @@
     },
     {
       "path": "backend/app/intake_account_rules.py",
-      "sha256": "00a526d6565e412e3dad056c7c85db7b8284fdedce65b9506ae11ce8c45fdd2c",
+      "sha256": "efa94f214213b9579f32ac2c0e10d463983c75b36300bcb93dd6564bc5aeeb14",
       "symbols": [
         {
           "name": "Evidence",
@@ -11278,15 +11278,15 @@
         },
         {
           "name": "rule_candidate",
-          "line": 212
+          "line": 224
         },
         {
           "name": "safe_model_signals",
-          "line": 232
+          "line": 244
         },
         {
           "name": "model_eligible",
-          "line": 237
+          "line": 249
         }
       ],
       "usage_indices": [
@@ -11496,7 +11496,7 @@
     },
     {
       "path": "backend/app/intake_checklist.py",
-      "sha256": "88f4d702f874f24fbdff272b3b7ae4652c598deca6634f359ea5cffffda74b9f",
+      "sha256": "780a289013f47739d412f972ffcc4191312209970c72a43faadd8ee5c798e37a",
       "symbols": [
         {
           "name": "_from_summary",
@@ -11556,11 +11556,11 @@
     },
     {
       "path": "backend/app/intake_commerce_fields.py",
-      "sha256": "8e8f9186be5ffb9f0249ce122500a6d00b43692cef4802720dec7e7d1b8e0d45",
+      "sha256": "c811becdd59bdc35e41e643ed9b3a60bfd7ef803a341ea6e90a26af2374461f3",
       "symbols": [
         {
           "name": "supplement",
-          "line": 5
+          "line": 7
         }
       ],
       "usage_indices": [],
@@ -11924,7 +11924,7 @@
     },
     {
       "path": "backend/app/intake_invoice_totals.py",
-      "sha256": "3ae0912b032341a555811b5c2f85d0db9e8cfef225a35d72c6dd0b5275fd1e1c",
+      "sha256": "d2bf19410e9a607bfbc766bc76ff5c48161b2cea2151be8f3da0a064555270f1",
       "symbols": [
         {
           "name": "match_totals",
@@ -11935,8 +11935,12 @@
           "line": 20
         },
         {
-          "name": "text_totals",
+          "name": "printed_currency_totals",
           "line": 42
+        },
+        {
+          "name": "text_totals",
+          "line": 79
         }
       ],
       "usage_indices": [],
@@ -12236,23 +12240,23 @@
     },
     {
       "path": "backend/app/intake_prefill.py",
-      "sha256": "91de9ac376f29d231c2866aea125bba57d6573205b28b471cb19323052ff3276",
+      "sha256": "144ef0a4d425279947f3ba5dd34e12cc5dbf35da5ea2e8fbc9352ecc61d72141",
       "symbols": [
         {
           "name": "invoice_amount_fields",
-          "line": 20
+          "line": 21
         },
         {
           "name": "_recover_invoice_amounts",
-          "line": 31
+          "line": 32
         },
         {
           "name": "_exempt_line",
-          "line": 55
+          "line": 56
         },
         {
           "name": "review_document",
-          "line": 71
+          "line": 72
         }
       ],
       "usage_indices": [],
@@ -12282,7 +12286,7 @@
     },
     {
       "path": "backend/app/intake_reconcile.py",
-      "sha256": "fba72641664e3a4350dfee1bdd509b2b424d13ca36fa0c1dcbbf3d74a4922554",
+      "sha256": "3dbe81092528e8230cb13d41d0657d9bc1aced0b9bce894833c8bfd6e3295d7b",
       "symbols": [
         {
           "name": "_party_key",
@@ -12314,7 +12318,7 @@
         },
         {
           "name": "verify_sources",
-          "line": 524
+          "line": 526
         }
       ],
       "usage_indices": [
@@ -12325,7 +12329,7 @@
     },
     {
       "path": "backend/app/intake_relation_candidates.py",
-      "sha256": "2377ba6533e70186c26c64aafb4fe1a2c56df9160feb208c6ef7a7098be73c5a",
+      "sha256": "5ffe8598f6a32d959b9db1232f3a1c75d35d930874ede3b0d353041851bf5dc0",
       "symbols": [
         {
           "name": "_norm",
@@ -12385,35 +12389,35 @@
         },
         {
           "name": "_review_evidence",
-          "line": 251
+          "line": 252
         },
         {
           "name": "_explicit_paid_day",
-          "line": 311
+          "line": 326
         },
         {
           "name": "focused_review_rows",
-          "line": 318
+          "line": 333
         },
         {
           "name": "_weak_match",
-          "line": 347
+          "line": 373
         },
         {
           "name": "_claim_matches",
-          "line": 404
+          "line": 430
         },
         {
           "name": "relation_candidates",
-          "line": 428
+          "line": 454
         },
         {
           "name": "_accepted_context",
-          "line": 521
+          "line": 547
         },
         {
           "name": "manual_proposal",
-          "line": 549
+          "line": 575
         }
       ],
       "usage_indices": [
@@ -12698,7 +12702,7 @@
     },
     {
       "path": "backend/app/intake_service.py",
-      "sha256": "bc925fd2db1bad214653ed11df2dcd8b1dc9f766aae8d8d9a21bad86a9557c33",
+      "sha256": "32462828a54a3413843c77cca285b7b0b14e4da052691e1e4faa8830305eb8d6",
       "symbols": [
         {
           "name": "_docx_text",
@@ -12778,27 +12782,27 @@
         },
         {
           "name": "extract_pdf_fields",
-          "line": 733
+          "line": 738
         },
         {
           "name": "extract_ofd_fields",
-          "line": 826
+          "line": 836
         },
         {
           "name": "attachment_kind",
-          "line": 851
+          "line": 861
         },
         {
           "name": "_document_type",
-          "line": 856
+          "line": 866
         },
         {
           "name": "recognize",
-          "line": 907
+          "line": 917
         },
         {
           "name": "ingest",
-          "line": 929
+          "line": 939
         }
       ],
       "usage_indices": [

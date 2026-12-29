@@ -19,6 +19,7 @@ const kinds: Record<string, string> = {
 }
 
 const labels: Record<string, string> = {
+  merchant_receipt: '商户收据类型', receipt_total: '收据实付金额', receipt_currency: '收据币种或符号', payment_provider: '支付平台',
   description: '业务摘要', item_summary: '商品或服务', buyer_name: '购买方', seller_name: '销售方',
   payer_name: '付款方', payee_name: '收款方', merchant: '商户', invoice_no: '发票号',
   reference_invoice_no: '引用发票号', order_no: '订单号', acceptance_no: '验收单号',

@@ -1,4 +1,6 @@
 """订单、信用卡消费及行程单的明确标签；截图状态不等于本企业银行付款。"""
+from datetime import date
+import calendar
 import re
 
 
@@ -51,6 +53,33 @@ def supplement(fields, text, source):
         for m in re.finditer(r'消费\s*\n?\s*[￥¥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)',text):add('transaction_amount',_money(m[1]),m)
         if 'transaction_amount' in fields:
             for m in re.finditer(r'(?m)^([^\n\r]{3,100})\n(?:CNY\n)?交易卡号',text):add('statement_descriptor',m[1],m)
+    # 英文商户收据中，打印邮件时间、服务续期和收据日期分别处理。
+    receipt = re.search(r"(?im)^Receipt[ \t]*$", text)
+    apple = re.search(r"(?i)Purchases from Apple|Apple Account\s*:", text)
+    order_id = re.search(r"(?im)^Order ID\s*:\s*([A-Z0-9]{6,30})[ \t]*$", text)
+    billing = re.search(r"(?im)^Billing and Payment[ \t]*$", text)
+    if receipt and apple and order_id and billing and "invoice_no" not in fields:
+        add("attachment_type", "订单", receipt)
+        add("merchant_receipt", "Apple 商户收据", receipt)
+        add("merchant", "Apple", apple)
+        add("order_no", order_id[1], order_id)
+        issued = re.search(r"(?im)^Receipt[ \t]*\r?\n([a-z]+) (\d{1,2}), (20\d{2})[ \t]*$", text)
+        if issued:
+            months = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
+            try:
+                when = date(int(issued[3]), months[issued[1].lower()], int(issued[2]))
+            except (ValueError, KeyError):
+                pass
+            else:
+                add("order_date", when.isoformat(), issued)
+        paid_line = re.compile(r"(?im)^PayPal[ \t]*\r?\n[ \t]*(USD|US\$|\$)[ \t]*"
+                               r"([0-9]+(?:,[0-9]{3})*\.[0-9]{2})[ \t]*$")
+        for paid in paid_line.finditer(text, billing.end()):
+            add("payment_provider", "PayPal", paid)
+            add("receipt_total", _money(paid[2]), paid)
+            # 单独的 $ 不足以确定 ISO 币种。
+            add("receipt_currency", "$" if paid[1] == "$" else "USD", paid)
+
     # 仅有账单摘要“PP*APPLE”不足以把银行截图当成 PayPal 详情。
     paypal = re.search(r"PayPal", text, re.I)
     if paypal:
