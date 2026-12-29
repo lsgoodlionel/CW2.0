@@ -3166,6 +3166,7 @@ export interface VoucherDetail {
   status: string
   bank_transaction: boolean
   required_attachment_kinds: string[]
+  configured_required_attachment_kinds: string[]
   missing_attachment_kinds: string[]
   workflow_instance_id: number | null
   created_at: string

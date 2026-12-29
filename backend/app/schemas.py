@@ -613,6 +613,7 @@ class VoucherDetail(BaseModel):
     status: str
     bank_transaction: bool = False
     required_attachment_kinds: list[str] = []
+    configured_required_attachment_kinds: list[str] = []
     missing_attachment_kinds: list[str] = []
     workflow_instance_id: int | None = None
     created_at: datetime
