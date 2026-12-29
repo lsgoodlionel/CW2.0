@@ -250,3 +250,35 @@ def test_invoice_tax_totals_preserve_source_and_distinguish_missing_from_exempt(
     assert "tax_amount" not in extract_text_fields(base + "100.00", "pdf:text")
     exempt = extract_text_fields(base + "100.00\n税率：免税", "pdf:text")["tax_amount"]
     assert (exempt["value"], exempt["source"]) == ("0.00", "derived:explicit-exempt-equal-net-gross")
+
+
+def test_invoice_columns_uses_totals_not_taxable_lines_or_discount():
+    from app.intake_service import _invoice_columns
+
+    fields = {}
+    blocks = [
+        (300, 300, "销"), (10, 300, "购"), (30, 210, "合 计"),
+        (455, 210, "85.77"), (545, 210, "11.15"),
+        (30, 200, "价税合计（大写）"), (480, 200, "¥96.92"),
+        (455, 232, "104.25"), (545, 232, "13.55"),
+        (455, 220, "-18.48"), (545, 220, "-2.40"),
+    ]
+    _invoice_columns(fields, blocks, 1)
+    assert fields["net_amount"]["value"] == "85.77"
+    assert fields["tax_amount"]["value"] == "11.15"
+    assert fields["total_amount"]["value"] == "96.92"
+    fields.clear()
+    blocks[4] = (545, 210, "11.14")
+    _invoice_columns(fields, blocks, 1)
+    assert "tax_amount" not in fields
+
+
+def test_invoice_columns_reads_exemption_from_tax_column_and_zero_total():
+    from app.intake_service import _invoice_columns
+    fields = {}
+    blocks = [(300, 300, "销"), (10, 300, "购"), (30, 210, "合计"),
+              (430, 210, "45.90"), (546, 210, "0.00"),
+              (30, 200, "价税合计"), (460, 200, "¥45.90"), (510, 240, "免税")]
+    _invoice_columns(fields, blocks, 1)
+    assert fields["tax_amount"]["value"] == "0.00"
+    assert fields["tax_display"]["value"] == "免税"

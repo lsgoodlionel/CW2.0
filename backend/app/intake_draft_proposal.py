@@ -159,6 +159,8 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         return result
     company = db.scalar(select(models.CompanyInfo).where(
         models.CompanyInfo.tenant_id == tenant_id).order_by(models.CompanyInfo.id).limit(1))
+    from . import intake_paid_order
+    order_day = None
     supporting = [d for d in documents if d.document_type in {"order", "travel_itinerary"}]
     if supporting and not payment_only:
         from .intake_supplements import support_group_issue
@@ -170,8 +172,16 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
             partial["ready_to_save"] = False
             partial["missing"].insert(0, issue)
             return partial
+        if (context == "未说明" and len(documents) == 2 and len(supporting) == 1
+                and supporting[0].document_type == "order" and not critical_warnings
+                and company and company.tax_number
+                and field(invoice, "buyer_tax_id").upper() == company.tax_number.strip().upper()):
+            order_day = intake_paid_order.paid_on(invoice, supporting[0])
         documents = [doc for doc in documents if doc not in supporting]
-        if not payments and any(field(doc, "order_paid_on") for doc in supporting):
+        if order_day:
+            warnings.append("业务日期取同订单实际支付日，发票日期独立保留")
+            result["review_notes"] = [intake_paid_order.REVIEW_NOTE]
+        elif not payments and any(field(doc, "order_paid_on") for doc in supporting):
             warnings.append("订单已识别支付日期。请核对付款人、本账套用途与结算归属，并补企业付款回单或垫付报销依据")
     records = [d for d in documents if d.document_type == "acceptance"]
     if records:
@@ -289,6 +299,8 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         dates.add(confirmed_date)
     if bill_date:
         dates.add(bill_date)
+    if order_day:
+        dates.add(order_day)
     if len(dates) == 1:
         result["voucher_date"] = next(iter(dates)).isoformat()
     else:
@@ -314,7 +326,10 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
     tax = _money(invoice, "tax_amount", tax_value.get("value") if isinstance(tax_value, dict) else tax_value)
     if total is None or total <= 0:
         result["missing"].append("价税合计未可靠识别")
-    net = _money(invoice, "net_amount")
+    net_value = amount_fields.get("net_amount")
+    net = _money(invoice, "net_amount", net_value.get("value") if isinstance(net_value, dict) else net_value)
+    if isinstance(net_value, dict) and net_value.get("source") == "derived:total-minus-tax":
+        warnings.append("未提供不含税金额，按价税合计减税额计算，请核对票面")
     if net is None and not field(invoice, "net_amount") and total is not None and tax is not None and total >= tax:
         net = total - tax
         warnings.append("未提供不含税金额，按价税合计减税额计算，请核对票面")
@@ -328,6 +343,12 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         tax = None
     if not payment_only and tax is None and not bill_date:
         result["missing"].append("税额未可靠识别，不能自动按含税金额入费用")
+    if order_day and evidence.role == "buyer" and not evidence.blocked and not tax_choices and not gross_expense_confirmed:
+        if critical_warnings:
+            result["missing"].append("原件存在冲突，请核对来源")
+        if issue := intake_paid_order.competing_evidence(db, invoice, document_ids):
+            result["missing"].append(issue)
+        return intake_paid_order.proposal(db, invoice, result, amount_fields, total, tax, net)
     if context == "未说明":
         result["missing"].append("请补充付款、报销、验收或履约等业务事实")
     if supporting:

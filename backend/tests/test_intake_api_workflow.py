@@ -175,7 +175,7 @@ def test_intake_prefill_evidence_and_atomic_draft_http(tmp_path, monkeypatch):
     screenshot = order_pdf("SHOP123456", "2026-09-04", "96.92")
     partial = proposal([first, screenshot])
     assert partial["note"].endswith("日用品")
-    assert partial["entries"] == [] and not partial["ready_to_save"] and partial["voucher_date"] is None
+    assert partial["entries"] == [] and not partial["ready_to_save"] and partial["voucher_date"] == "2026-09-04"
     assert partial["documents"][0]["fields"]["total_amount"]["value"] == "96.92"
     assert "tax_amount" not in partial["documents"][0]["fields"]
     assert partial["documents"][1]["fields"]["order_paid_on"]["value"] == "2026-09-04"
@@ -236,3 +236,26 @@ def test_intake_prefill_evidence_and_atomic_draft_http(tmp_path, monkeypatch):
         assert {item.id for item in db.query(IntakeDocument).filter_by(voucher_id=voucher_id)} == set(ids)
         assert {item.stored_path for item in db.get(models.Voucher, voucher_id).attachments} == {
             db.get(IntakeDocument, key).stored_path for key in ids}
+
+    exempt_xml = f"""<?xml version="1.0" encoding="utf-8"?><Invoice>
+    <fphm>10000004</fphm><gfmc>{buyer}</gfmc><gfsh>{buyer_tax}</gfsh>
+    <xfmc>{seller}</xfmc><xfsh>{seller_tax}</xfsh><spmc>*印刷品*图书</spmc>
+    <kprq>2026-09-17</kprq><jshj>34.60</jshj><hjje>34.60</hjje><tax_display>免税</tax_display>
+    <order_no>EXEMPT123456</order_no><CurrencyCode>CNY</CurrencyCode></Invoice>"""
+    book = upload("exempt-invoice.xml", exempt_xml.encode(), "application/xml")
+    checkout = order_pdf("EXEMPT123456", "2026-09-15", "34.60")
+    book_ids = [book, checkout]
+    ready = proposal(book_ids)
+    assert ready["ready_to_save"] and ready["voucher_date"] == "2026-09-15", ready
+    assert ready["documents"][0]["fields"]["tax_amount"]["value"] == "0.00"
+    response = client.post("/api/intake/groups/auto-draft", json={"document_ids": book_ids})
+    assert response.status_code == 201, response.text
+    draft_id = response.json()["voucher_id"]
+    state = client.get(f"/api/intake/vouchers/{draft_id}/review-state").json()
+    assert "实际付款人" in state["paid_order_review"]
+    detail = client.get(f"/api/vouchers/{draft_id}").json()
+    assert detail["status"] == "draft" and {item["kind"] for item in detail["attachments"]} == {"invoice", "other"}
+    assert client.post(f"/api/intake/vouchers/{draft_id}/review").status_code == 409
+    posting = {key: ready[key] for key in ("voucher_date", "note", "entries", "customer_id")}
+    assert client.put(f"/api/vouchers/{draft_id}", json={**posting, "status": "posted"}).status_code == 409
+    assert client.post("/api/intake/groups/auto-draft", json={"document_ids": book_ids}).json()["voucher_id"] == draft_id

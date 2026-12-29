@@ -33,6 +33,8 @@ const labels: Record<string, string> = {
 }
 
 const sourceLabels: Record<string, string> = {
+  'derived:explicit-order-paid-row': '旧识别记录中的人民币实付行',
+  'derived:explicit-exempt-invoice-line': '票面明细明确免税',
   'derived:total-minus-net': '价税合计减不含税金额',
   'derived:total-minus-tax': '价税合计减税额',
   'derived:explicit-exempt-equal-net-gross': '票面明确免税，且含税及不含税合计相等',

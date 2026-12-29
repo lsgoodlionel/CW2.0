@@ -121,8 +121,14 @@ def _checks(docs, company):
     if any(not _money(d) for d in docs):
         issues.append("附件金额不齐或异常，请逐份核实")
     total = sum(_money(d) or 0 for d in invoices)
+    order_day = None
     if not payments:
-        if not _types(docs, "acceptance"):
+        if len(docs) == 2 and len(invoices) == 1 and (orders := _types(docs, "order")):
+            from .intake_paid_order import paid_on
+            order_day = paid_on(invoices[0], orders[0])
+        if order_day:
+            facts.append("同号同额订单有银行卡实付记录，收货和付款归属留作复核")
+        elif not _types(docs, "acceptance"):
             issues.append("请补银行回单、报销审批或已验收未付证明，不能仅凭发票推断结算")
     elif len(payments) != 1:
         issues.append("存在多张收付凭据，请按流水核对分次结算")
@@ -146,6 +152,8 @@ def _checks(docs, company):
                 or re.search("失败|撤销|处理中|退款|退回|预付|押金|冲正|未成功|未到账", field(pay, "description"))):
             issues.append("请补充有效银行流水、交易日和交易成功依据")
     dates = [_day(d) for d in invoices + payments]
+    if order_day:
+        dates.append(order_day)
     periods = {d.isoformat()[:7] for d in dates if d} | {service_period(d) for d in docs if service_period(d)}
     if not all(dates) or len(periods) != 1:
         issues.append("日期不完整或涉及跨期，请查原凭证、计提和费用归属")
@@ -481,6 +489,10 @@ def manual_proposal(db, docs, reason, *, confirmed=False):
         return stop("需补共同订单、回单引用的票号或发票引用的流水号；确认关联不代表已付款")
     if any(field(d, "settlement_status") in {"未付款", "尚未付款"} for d in docs) and payments:
         return stop("附件标注未付款，与付款回单冲突")
+    if same_order and len(docs) == 2 and len(bills) == len(orders) == 1:
+        from .intake_paid_order import paid_on
+        if paid_on(bills[0], orders[0]):
+            return draft_proposal(db, ids, allow_model=False)
     if orders and any(field(d, "settlement_status") in {"已付款", "已付清"} for d in orders) and not payments:
         return stop("订单提示已付款，请补回单")
     if any(field(d, "transaction_amount") for d in bills):

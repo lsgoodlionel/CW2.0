@@ -238,6 +238,25 @@ def _fingerprint(db: Session, voucher: models.Voucher, documents: list[IntakeDoc
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def pending_order_review(db, voucher):
+    from .intake_paid_order import review_note
+    return review_note(_documents(db, voucher))
+
+
+def _verify_order_settlement(db, voucher, documents, payload=None):
+    from .intake_paid_order import PENDING_LINE, review_note
+    from .financial_rules import PresetChart
+
+    if not review_note(documents):
+        return
+    lines = payload.entries if payload is not None else voucher.entries
+    settlement, _ = PresetChart(db).parent("2241")
+    if any(line.credit > 0 and (line.summary == PENDING_LINE
+            or (settlement and line.account_id == settlement.id and not line.sub_account))
+            for line in lines):
+        raise HTTPException(409, "请先核对实际付款人、用途和结算归属，修改电商订单待核对分录，再复核入账")
+
+
 def review_voucher(db: Session, voucher_id: int, reviewer_id: int | None) -> IntakePostingReview:
     """财务人员在核对原件和分录后明确确认当前草稿版本。"""
     voucher = tenant_get(db, models.Voucher, voucher_id)
@@ -255,6 +274,7 @@ def review_voucher(db: Session, voucher_id: int, reviewer_id: int | None) -> Int
     if review is None:
         raise HTTPException(400, "该凭证不是智能制证草稿")
     _verify_documents(db, documents)
+    _verify_order_settlement(db, voucher, documents)
     _verify_bank_receipt(db, voucher)
     review.fingerprint = _fingerprint(db, voucher, documents)
     review.reviewer_id = reviewer_id
@@ -280,6 +300,7 @@ def ensure_postable(db: Session, voucher: models.Voucher,
     if not review.fingerprint:
         raise HTTPException(409, "智能收集凭证须先核对原件与分录")
     _verify_documents(db, documents)
+    _verify_order_settlement(db, voucher, documents, payload)
     _verify_bank_receipt(db, voucher, payload)
     if review.fingerprint != _fingerprint(db, voucher, documents, payload):
         raise HTTPException(409, "凭证或原件在复核后发生变化，请重新核对")

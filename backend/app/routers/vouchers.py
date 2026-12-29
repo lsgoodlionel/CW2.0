@@ -397,7 +397,9 @@ def update_voucher(
     from ..transaction_review import sources
     transaction_rows = sources(db, voucher)
     if payload.status == 'posted':
-        from ..intake_guard import IntakePostingReview
+        from ..intake_guard import IntakePostingReview, pending_order_review
+        if pending_order_review(db, voucher):
+            raise HTTPException(409, "电商订单凭证须提交入账审批，由指定人员确认后入账")
         intake_review = db.scalar(select(IntakePostingReview.id).where(IntakePostingReview.voucher_id == voucher.id))
         if intake_review is None:
             ensure_postable(db, voucher, payload)

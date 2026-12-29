@@ -208,6 +208,7 @@ export interface AttachClaimSelection {
 export interface AttachSelection {
   document_ids: number[]
   voucher_id: number
+  draft_only?: boolean
 }
 
 export interface AttachmentOut {
@@ -1445,6 +1446,7 @@ export interface InstanceOut {
   correction_origin_id: number | null
   correction_fingerprint: string
   correction_review_issue: string
+  paid_order_review: string
 }
 
 /** 完整流程链的一步(合并流程定义步骤 + 实际审批任务)。 */
@@ -2709,6 +2711,7 @@ export interface SwitchTenantIn {
 export interface TaskAction {
   comment?: string
   confirmed_correction?: boolean
+  confirmed_paid_order?: boolean
   correction_fingerprint?: string
 }
 

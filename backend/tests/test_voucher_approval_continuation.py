@@ -252,3 +252,28 @@ def test_counterparty_backup_restores_history_and_does_not_resume_pending_approv
     target = db.get(models.Customer, restored.counterparty_change['new_id'])
     assert restored.status == 'cancelled' and target.name == '用于恢复验证的合成企业'
     assert original.status == 'posted' and original.customer_id is None
+
+
+def test_paid_order_approval_requires_explicit_review_and_reason(assigned, monkeypatch):
+    from app import intake_guard
+
+    db, tenant, user, engine, _, _, _, voucher = assigned
+    source_review(assigned, True, False)
+    task = db.scalar(select(models.WorkflowTask).where(models.WorkflowTask.instance_id == voucher.workflow_instance_id))
+    url = f"/api/workflow/tasks/{task.id}/approve"
+    marker = "核对电商订单实际付款人和结算归属"
+    monkeypatch.setattr(intake_guard, "pending_order_review", lambda db, voucher: marker)
+    client = http_app((db, tenant, user, engine), monkeypatch)
+    client.app.include_router(wf_router)
+    headers = {"Authorization": "Bearer " + auth_svc.make_token(user.id, tenant.id)}
+    assert client.post(url, headers=headers, json={"comment": "已核对"}).status_code == 422
+    assert client.post(url, headers=headers, json={"confirmed_paid_order": True}).status_code == 422
+    db.expire_all()
+    assert task.result == "pending" and voucher.status == "draft"
+    approved = client.post(url, headers=headers, json={
+        "confirmed_paid_order": True, "comment": "合成测试已核对付款人及结算凭据",
+    })
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["paid_order_review"] == marker
+    db.expire_all()
+    assert "已核对电商订单付款人、用途与结算归属" in task.comment

@@ -339,6 +339,7 @@ class InstanceSubmit(BaseModel):
 class TaskAction(BaseModel):
     comment: str = ""
     confirmed_correction: bool = Field(default=False, strict=True)
+    confirmed_paid_order: bool = Field(default=False, strict=True)
     correction_fingerprint: str = Field(default="", max_length=64)
 
 
@@ -391,6 +392,7 @@ class InstanceOut(BaseModel):
     correction_origin_id: int | None = None
     correction_fingerprint: str = ""
     correction_review_issue: str = ""
+    paid_order_review: str = ""
 
 
 # ---------- 费用报销 ----------

@@ -700,16 +700,21 @@ def _invoice_columns(fields, blocks, page):
         row = sorted(b for b in blocks if b[0] > total[0] and abs(b[1]-total[1]) < 3
                      and re.fullmatch(r"(?:[¥￥]|-?\d+(?:,\d{3})*\.\d{2}|\s)+", b[2]))
         raw = " ".join(b[2] for b in row)
-        amounts = re.findall(r"[¥￥]\s*(-?\d+(?:,\d{3})*\.\d{2})(?![\d.])", raw)
+        amounts = re.findall(r"(?<![\d.])-?\d+(?:,\d{3})*\.\d{2}(?![\d.])", raw)
         gross_field = fields.get("total_amount", {})
         if len(amounts) == 2 and gross_field and not gross_field.get("conflicts"):
             net, tax = (Decimal(value.replace(",", "")) for value in amounts)
             if net + tax == Decimal(gross_field["value"]):
                 for key, value in (("net_amount", net), ("tax_amount", tax)):
                     add(key, (row[0][0], total[1], raw), _money(str(value)))
+                if tax == 0 and net > 0:
+                    exempt = [b for b in blocks if b[0] > seller[0] and total[1] < b[1] < buyer[1]-48
+                              and re.fullmatch(r"\*{0,3}免税\*{0,3}", "".join(b[2].split()))]
+                    if exempt:
+                        add("tax_display", exempt[0], "免税")
 
 
-def extract_pdf_fields(path: Path) -> dict:
+def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
     try:
         from pypdf import PdfReader
         reader = PdfReader(str(path))
@@ -760,7 +765,7 @@ def extract_pdf_fields(path: Path) -> dict:
         return ("invoice_no" in fields and "tax_amount" not in fields
                 and fields.get("tax_display", {}).get("value") != "星号")
 
-    if not complete() or needs_tax():
+    if scan and (not complete() or needs_tax()):
         # 封面、缺文本层或税额未读出时，只补扫前三页。
         try:
             import pypdfium2 as pdfium

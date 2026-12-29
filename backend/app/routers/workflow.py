@@ -133,6 +133,11 @@ def _instance_out(db: Session, inst: models.WorkflowInstance) -> schemas.Instanc
     for t, to in zip(inst.tasks, item.tasks):
         to.approver_name = names.get(t.approver_employee_id, "") if t.approver_employee_id else ""
     item.steps = _build_step_chain(db, inst, names)
+    if inst.biz_type in {"voucher", "voucher_large"} and inst.biz_id:
+        from ..intake_guard import pending_order_review
+        voucher = tenant_get(db, models.Voucher, inst.biz_id)
+        if voucher:
+            item.paid_order_review = pending_order_review(db, voucher)
     if inst.biz_type=='voucher' and inst.biz_id:
         from ..voucher_corrections import RELATION,stamp
         item.correction_origin_id=db.scalar(select(models.VoucherLink.target_id).where(
@@ -261,7 +266,8 @@ def my_tasks(employee_id: int = Query(...), pending: bool = True, db: Session = 
 
 @router.post("/tasks/{task_id}/approve", response_model=schemas.InstanceOut)
 def approve_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends(get_db),user=Depends(current_user)):
-    return _act(task_id, True, payload.comment, db,user,payload.confirmed_correction,payload.correction_fingerprint)
+    return _act(task_id, True, payload.comment, db, user, payload.confirmed_correction,
+                payload.correction_fingerprint, confirmed_paid_order=payload.confirmed_paid_order)
 
 
 @router.post("/tasks/{task_id}/reject", response_model=schemas.InstanceOut)
@@ -269,7 +275,7 @@ def reject_task(task_id: int, payload: schemas.TaskAction, db: Session = Depends
     return _act(task_id, False, payload.comment, db,user)
 
 
-def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confirmed_correction=False,correction_fingerprint="") -> schemas.InstanceOut:
+def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confirmed_correction=False,correction_fingerprint="", *, confirmed_paid_order=False) -> schemas.InstanceOut:
     task = db.scalar(select(models.WorkflowTask).where(
         models.WorkflowTask.id == task_id).with_for_update().execution_options(populate_existing=True))
     if task is None:
@@ -310,6 +316,13 @@ def _act(task_id: int, approve: bool, comment: str, db: Session,user=None,confir
         step=db.scalar(select(models.WorkflowStep).where(models.WorkflowStep.definition_id==inst.definition_id,models.WorkflowStep.step_no==task.step_no))
         if step and step.approver_type=='finance' and employee.id not in {p['id'] for p in candidates(db)}:raise HTTPException(403,'当前人员已不具备有效财务审核任职')
         if step and step.approver_type=='voucher_authority' and not ({employee.role_type}|{p.role_type for p in employee.positions}) & {'management','shareholder'}:raise HTTPException(403,'当前人员已不具备管理层/股东授权任职')
+    if approve and inst and inst.biz_type in {"voucher", "voucher_large"} and inst.biz_id:
+        from ..intake_guard import pending_order_review
+        v = tenant_get(db, models.Voucher, inst.biz_id)
+        if v and pending_order_review(db, v):
+            if not confirmed_paid_order or not comment.strip():
+                raise HTTPException(422, "请确认已核对电商订单付款人、用途和归属，并填写核对依据")
+            comment = "已核对电商订单付款人、用途与结算归属：" + comment.strip()
     if approve and inst and inst.biz_type=='voucher' and inst.biz_id:
         from ..voucher_corrections import origin_for,stamp,guard
         v=tenant_get(db,models.Voucher,inst.biz_id)
