@@ -126,6 +126,18 @@ def classify(document: IntakeDocument, company_name: str = "",
     compacted = "".join(lowered.split())
     signals = tuple(label for label, keywords in _SIGNALS
                     if any("".join(keyword.lower().split()) in compacted for keyword in keywords))
+    # 结构化商品行有时比“采购”等票面摘要更具体。只接受逐行明确且一致的采购用途。
+    if document.document_type == "invoice":
+        items = (document.extracted_fields or {}).get("invoice_items")
+        if isinstance(items, dict) and not items.get("conflicts"):
+            lines = [line.strip() for line in str(items.get("value") or "").splitlines() if line.strip()]
+            lines = [line.split("*", 2)[-1].strip() if line.startswith("*") and line.count("*") == 2
+                     else line for line in lines]
+            matches = [tuple(label for label, words in _SIGNALS if line in words)
+                       for line in lines]
+            if matches and all(hit == matches[0] for hit in matches) and matches[0] in {
+                    ("生产材料",), ("库存商品采购",)}:
+                signals = tuple(dict.fromkeys((*signals, *matches[0])))
     role = _role(document, company_name, company_tax_id)
     event = _event(business_context)
     from .intake_perspective import document_perspective

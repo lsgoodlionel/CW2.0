@@ -342,7 +342,7 @@ def _single(db, documents, invoices, payments, result, critical_warnings, gross_
         critical_warnings.append("票面金额存在冲突")
         tax = None
     if not payment_only and tax is None and not bill_date:
-        result["missing"].append("税额未可靠识别，不能自动按含税金额入费用")
+        result["missing"].append("税额未可靠识别，不能自动按含税金额入费用；请核对发票明细或补传数电原件（PDF、OFD、XML），仅凭实付金额无法确认税额")
     if order_day:
         result["warnings"] = [note for note in result["warnings"] if "仅凭发票不能确认" not in note]
     if order_day and evidence.role == "buyer" and not evidence.blocked and not tax_choices and not gross_expense_confirmed:

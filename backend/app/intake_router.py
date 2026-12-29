@@ -105,7 +105,7 @@ def _document(db: Session, document_id: int) -> IntakeDocument:
 
 def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
     visible = {k: v for k, v in (document.extracted_fields or {}).items()
-               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER, "_split_review", "_settlement_operations", "_settlement_plan", "_manual_relation")}
+               if k not in (AUTHORIZATION_MARKER, WRITE_OFF_MARKER, "_split_review", "_settlement_operations", "_settlement_plan", "_manual_relation", "_pre_vouchers", "_pre_voucher_review", "manifest_rows")}
     if isinstance(visible.get("agent_account"), dict):
         visible["agent_account"] = {"value": "****" + str(visible["agent_account"].get("value", ""))[-4:]}
     return {
@@ -114,6 +114,10 @@ def _out(document: IntakeDocument, duplicate: bool = False) -> dict:
         "extracted_fields": visible, "warnings": document.warnings,
         "duplicate": duplicate, "voucher_id": document.voucher_id,
         "expense_claim_id": document.expense_claim_id,
+        "pre_voucher_history": [
+            {key: saved.get(key) for key in ("number", "status", "document_ids", "reason", "reviewed_at")}
+            for saved in (document.extracted_fields or {}).get("_pre_vouchers", {}).values()
+        ],
         "batch_id": document.batch_id,
     }
 
@@ -535,6 +539,63 @@ def _lock_intake_tenant(db, tenant):
             models.CompanyInfo.tenant_id == tenant).order_by(models.CompanyInfo.id).limit(1).with_for_update())
 
 
+class PreVoucherDecision(DocumentSelection):
+    token: str = Field(min_length=64, max_length=64)
+    decision: Literal["confirm", "reject"]
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/pre-vouchers/review")
+def review_pre_voucher(payload: PreVoucherDecision, db: Session = Depends(get_db), user=Depends(current_user)):
+    from datetime import datetime, timezone
+    from . import models
+    from .intake_pre_vouchers import REVIEW, SNAPSHOT, _fingerprint
+    from .intake_reconcile import reconcile, verify_sources
+    _guard(user, "view")
+    _guard(user, "create")
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(422, "请记录至少三个字的初审依据")
+    tenant = _tenant_id()
+    _lock_intake_tenant(db, tenant)
+    docs = _load_documents(db, payload.document_ids)
+    number = _fingerprint([tenant, sorted(d.sha256 for d in docs)])[:20]
+    owner = docs[0]
+    reviewed = dict((owner.extracted_fields or {}).get(REVIEW, {}))
+    if reviewed.get(number) == payload.token and payload.decision == "reject":
+        return {"status": "rejected", "number": "预-"+number}
+    if payload.decision == "confirm" and all(
+            (d.extracted_fields or {}).get("_manual_relation", {}).get("pre_token") == payload.token for d in docs):
+        return {"status": "confirmed", "number": "预-"+number}
+    rows = reconcile(db, tenant, payload.document_ids, _can_match_claim(user))
+    row = next((r for r in rows if sorted(r["document_ids"]) == sorted(payload.document_ids)
+                and (r.get("pre_voucher") or {}).get("token") == payload.token), None)
+    if not row:
+        raise HTTPException(409, "预凭证原件、竞争候选或依据已变化，请刷新再核对")
+    pre = row["pre_voucher"]
+    source_ids = sorted({i for i, _ in pre["sources"]})
+    verify_sources(docs + (_load_documents(db, source_ids) if source_ids else []))
+    snapshots = dict(owner.extracted_fields.get(SNAPSHOT, {}))
+    snapshots[pre["number"]] = {**pre, "document_ids": row["document_ids"], "evidence": row["evidence"],
+                                "issues": row["issues"], "status": payload.decision, "reason": reason,
+                                "reviewed_at": datetime.now(timezone.utc).isoformat(), "reviewer_id": getattr(user, "id", None)}
+    owner.extracted_fields = {**owner.extracted_fields, SNAPSHOT: snapshots}
+    if payload.decision == "reject":
+        reviewed[number] = payload.token
+        owner.extracted_fields = {**owner.extracted_fields, REVIEW: reviewed}
+    else:
+        marker = dict(group_id=pre["number"], hashes=sorted(d.sha256 for d in docs), reason=payload.reason,
+                      actor_id=getattr(user, "id", None), pre_token=payload.token,
+                      created_at=datetime.now(timezone.utc).isoformat())
+        for doc in docs:
+            doc.extracted_fields = {**doc.extracted_fields, "_manual_relation": marker}
+    db.add(models.OperationLog(tenant_id=tenant, action_type="other", action="预凭证初审", method="POST",
+           path="/api/intake/pre-vouchers/review", summary=pre["number"]+" "+payload.decision,
+           detail=payload.reason, status_code=200))
+    db.commit()
+    return {"status": "confirmed" if payload.decision == "confirm" else "rejected", "number": pre["number"]}
+
+
 @router.post("/groups/reconcile/apply")
 def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user=Depends(current_user)):
     from .intake_reconcile import reconcile, verify_sources
@@ -666,6 +727,15 @@ def _finish_group(db, row, members, selected, include_related, overlap, user):
     readonly = {"status": "review", "document_ids": keys, "issues": issues,
                 "evidence": row["evidence"], "next_step": _review_step(row, members),
                 "prior_voucher_ids": row.get("prior_voucher_ids", [])}
+    if pre := row.get("pre_voucher"):
+        from .intake_pre_vouchers import SNAPSHOT
+        owner = min(members, key=lambda d: d.id)
+        saved = dict((owner.extracted_fields or {}).get(SNAPSHOT, {}))
+        saved[pre["number"]] = {**pre, "document_ids": keys, "evidence": row["evidence"], "issues": issues}
+        owner.extracted_fields = {**owner.extracted_fields, SNAPSHOT: saved}
+        return {**readonly, "status": "prefill" if row["open_prefill"] else "review",
+                "business_context": row["context"], "pre_voucher_number": pre["number"],
+                "next_step": "已生成预凭证，请在待初审分类核对原件"}
     if overlap:
         issues.append("原件同时出现在多组业务，请先确认唯一归属")
         return readonly
@@ -772,7 +842,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         if origin_id and origins[origin_id] > 1:
             items.append(dict(status="review", document_ids=keys, issues=["多组业务对应同一原凭证，请核对核销归属"]))
             continue
-        if (not selected.intersection(keys) or not set(keys) <= by_id.keys() or len(keys) > 100):
+        if (not (selected.intersection(keys) or selected.intersection(i for i, _ in (row.get("pre_voucher") or {}).get("sources", []))) or not set(keys) <= by_id.keys() or len(keys) > 100):
             items.append(dict(status="review", document_ids=keys, issues=["归组范围已变化或过大，请重新核对"]))
             continue
         try:
@@ -788,7 +858,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
                 detail = "草稿分录字段校验未通过，请核对摘要、金额和科目明细"
             items.append(dict(status="review", document_ids=keys, issues=[detail]))
     from .intake_expense_defaults import prepare as prepare_expense
-    claim_drafts=prepare_expense(db,tenant,[row for row in rows if getattr(payload,'include_related',False) or set(row['document_ids'])<=selected],by_id,user)
+    claim_drafts=prepare_expense(db,tenant,[row for row in rows if not row.get('pre_voucher') and (getattr(payload,'include_related',False) or set(row['document_ids'])<=selected)],by_id,user)
     if any(item.get("supplemented") for item in items):
         supplements = {item["voucher_id"]: item for item in items if item.get("supplemented")}
         merged = []
@@ -801,7 +871,7 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         items = merged
     claimed={key for item in claim_drafts for key in item['document_ids']}
     items=[item for item in items if not claimed.intersection(item['document_ids'])]+claim_drafts
-    if (defaults['created'] or prepared_customers or claim_drafts
+    if (any(i.get('pre_voucher_number') for i in items) or defaults['created'] or prepared_customers or claim_drafts
             or any(item["status"] == "claim_draft" and not item.get("existing") for item in items)
             or any(item["status"] == "draft" and (not item["existing"] or item.get("supplemented")) for item in items)):
         db.commit()

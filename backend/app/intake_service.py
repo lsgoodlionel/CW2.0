@@ -24,6 +24,7 @@ FILE_TYPES = {
     "png": "image/png",
     "jpeg": "image/jpeg",
     "ofd": "application/ofd",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 OCR_LOCK = threading.Lock()
@@ -90,6 +91,9 @@ def detect_file_type(content: bytes) -> str | None:
             with zipfile.ZipFile(BytesIO(content)) as archive:
                 if "word/document.xml" in archive.namelist():
                     return "docx" if _docx_text(archive) is not None else None
+                if "xl/workbook.xml" in archive.namelist():
+                    from .intake_manifest import checked_archive
+                    return "xlsx" if checked_archive(archive) else None
                 members = archive.infolist()
                 if (len(members) <= MAX_OFD_MEMBERS
                         and sum(item.file_size for item in members) <= MAX_OFD_UNCOMPRESSED
@@ -594,6 +598,16 @@ def extract_text_fields(text: str, source: str) -> dict:
                           {"start": match.start(), "end": match.end()})
     from .intake_commerce_fields import supplement as commerce_fields
     commerce_fields(fields, text, source)
+    # OCR 层也必须有明确发票号码、价税合计和可勾稽明细，才可补税额。
+    total = fields.get("total_amount", {})
+    if "ocr" in source and "invoice_no" in fields and total.get("value") and not total.get("conflicts"):
+        from .intake_invoice_totals import text_totals
+        if matched := text_totals(text, Decimal(total["value"])):
+            net, tax, basis, raw = matched
+            _append_candidate(fields, "net_amount", _money(str(net)), source, raw)
+            _append_candidate(fields, "tax_amount", _money(str(tax)), source, raw)
+            if basis == "explicit-exempt-lines":
+                _append_candidate(fields, "tax_display", "免税", source, raw)
     _complete_amounts(fields)
     for name, value, original, position in extract_labeled_facts(text):
         _append_candidate(fields, name, value, source, original, position)
@@ -647,8 +661,10 @@ def extract_image_fields(path: Path) -> dict:
 def _invoice_columns(fields, blocks, page):
     """数电票竖排购销栏。用两侧标签定位，拒绝缺列、多候选或颠倒版式。"""
     def unique(label):
-        hits = [b for b in blocks if "".join(b[2].split()) == label]
-        return hits[0] if len(hits) == 1 else None
+        hits = [b for b in blocks if "".join(b[2].split()).rstrip("：:") in
+                (label, label * 2, label * 3)]
+        if hits and all(abs(x - hits[0][0]) < 0.5 and abs(y - hits[0][1]) < 0.5 for x, y, _ in hits):
+            return hits[0]
 
     buyer, seller = unique("购"), unique("销")
     if not buyer or not seller or abs(buyer[1] - seller[1]) > 3:
@@ -681,25 +697,32 @@ def _invoice_columns(fields, blocks, page):
         ("invoice_no", "发票号码", r"[0-9]{20}"),
         ("issued_on", "开票日期", r"20\d{2}年\d{1,2}月\d{1,2}日"),
     ):
-        labels = [b for b in blocks if label in b[2] and b[1] > buyer[1]]
-        if len(labels) != 1:
+        anchors = [b for b in blocks if label in b[2] and b[1] > buyer[1]]
+        if not anchors:
             continue
-        hits = [b for b in blocks if b[0] > max(labels[0][0], seller[0])
-                and abs(b[1]-labels[0][1]) < 3 and re.fullmatch(pattern, "".join(b[2].split()))]
+        anchor = anchors[0]
+        if any(abs(x - anchor[0]) >= 0.5 or abs(y - anchor[1]) >= 0.5 for x, y, _ in anchors):
+            continue
+        hits = [b for b in blocks if b[0] > max(anchor[0], seller[0])
+                and abs(b[1]-anchor[1]) < 3 and re.fullmatch(pattern, "".join(b[2].split()))]
         if len(hits) == 1:
             raw = "".join(hits[0][2].split())
             value = _date(raw) if key == "issued_on" else raw
             if value:
                 add(key, hits[0], value)
 
-    gross = [b for b in blocks if b[2].startswith("价税合计")]
+    gross = [b for b in blocks if "".join(b[2].split()).startswith("价税合计")]
     if len(gross) == 1:
-        values = [b for b in blocks if b[0] > seller[0] and abs(b[1]-gross[0][1]) < 3
-                  and re.fullmatch(r"[¥￥]\s*-?\d+(?:,\d{3})*\.\d{2}", b[2])]
+        # 某些数电票将“（小写）”和金额绘制在同一个文本对象。
+        gross_pattern = r"(?:[（(]\s*小\s*写\s*[）)]\s*)?[¥￥]\s*(-?\d+(?:,\d{3})*\.\d{2})"
+        values = [(b, match[1].replace(",", "")) for b in blocks
+                  if b[0] > seller[0] and abs(b[1]-gross[0][1]) < 3
+                  and (match := re.fullmatch(gross_pattern, b[2]))]
         if len(values) == 1:
-            add("total_amount", values[0], values[0][2][1:].strip().replace(",", ""))
+            block, value = values[0]
+            add("total_amount", block, value)
             if any("电子发票" in raw or "增值税" in raw for _, y, raw in blocks if y > buyer[1]):
-                add("currency", values[0], "CNY")
+                add("currency", block, "CNY")
 
     gross_field = fields.get("total_amount", {})
     if len(gross) == 1 and gross_field and not gross_field.get("conflicts"):
@@ -747,9 +770,29 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
             elif item.get("conflicts"):
                 fields[name].setdefault("conflicts", []).extend(item["conflicts"])
 
+    from .intake_invoice_totals import printed_currency_totals
     for index, text, blocks in pages:
+        printed = printed_currency_totals(blocks)
+        for key, (x, y, raw, value) in printed:
+            _append_candidate(fields, key, _money(str(value)), f"pdf:printed-total:page{index}", raw,
+                              {"page": index, "x": x, "y": y})
         _invoice_columns(fields, blocks, index)
         merge_page(extract_text_fields(text, f"pdf:text:page{index}"))
+
+    # 续页仅在明确重复同一订单号时提供金额。页序或相同商户不能证明订单归属。
+    order = fields.get("order_no", {})
+    if fields.get("merchant_receipt") and not order.get("conflicts") and order.get("value"):
+        for index, text, _ in pages:
+            repeated = re.findall(r"(?im)^Order ID\s*:\s*([A-Z0-9]{6,30})[ \t]*$", text)
+            if repeated != [order["value"]]:
+                continue
+            paid = re.search(r"(?im)^Billing and Payment[ \t]*\r?\n(?:[^\n]*\n){0,4}?"
+                             r"PayPal[ \t]*\r?\n[ \t]*(USD|US\$|\$)[ \t]*([0-9,]+\.[0-9]{2})[ \t]*$", text)
+            if paid:
+                for key, value in (("receipt_total", _money(paid[2])), ("payment_provider", "PayPal"),
+                                   ("receipt_currency", "$" if paid[1] == "$" else "USD")):
+                    _append_candidate(fields, key, value, f"pdf:text:page{index}", paid[0],
+                                      {"page": index, "start": paid.start(), "end": paid.end()})
 
     def complete():
         label = fields.get("attachment_type", {}).get("value")
@@ -771,6 +814,8 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
                 source = f"pdf:{basis}:page{index}"
                 _append_candidate(fields, "net_amount", _money(str(net)), source, raw)
                 _append_candidate(fields, "tax_amount", _money(str(tax)), source, raw)
+                if basis == "explicit-exempt-lines":
+                    _append_candidate(fields, "tax_display", "免税", source, raw)
 
     _complete_amounts(fields)
 
@@ -889,6 +934,9 @@ def _document_type(fields: dict, warnings: list) -> str:
 
 
 def recognize(path: Path, kind: str) -> tuple[dict, str, list]:
+    if kind == "xlsx":
+        from .intake_manifest import recognize_manifest
+        return recognize_manifest(path)
     if kind == "docx":
         with zipfile.ZipFile(path) as archive:
             body = _docx_text(archive)

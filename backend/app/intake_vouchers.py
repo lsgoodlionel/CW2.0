@@ -134,6 +134,16 @@ def create_draft(db: Session, document_ids: list[int],
 
     if any(document.status == "assigned" or not Path(document.stored_path).is_file() for document in documents):
         raise HTTPException(409, "原件缺失或归属已变化，请重新核对")
+    # 从预填编辑器直接提交时，也校验这组原件的待初审记录。
+    from .intake_pre_vouchers import SNAPSHOT
+    pending_groups = [set(record["document_ids"]) for document in documents
+                      for record in (document.extracted_fields or {}).get(SNAPSHOT, {}).values()
+                      if record.get("status") == "pending"]
+    if any(group <= set(document_ids) for group in pending_groups):
+        from .intake_reconcile import reconcile
+        plans = reconcile(db, documents[0].tenant_id, document_ids, False)
+        if any(row.get("pre_voucher") and set(row["document_ids"]) in pending_groups for row in plans):
+            raise HTTPException(409, "请先在预凭证待初审中核对并确认原件关联")
     from .intake_perspective import assert_identity
     assert_identity(db, documents)
     _validate_accounts(db, payload)

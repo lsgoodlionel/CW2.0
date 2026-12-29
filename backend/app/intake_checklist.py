@@ -90,7 +90,7 @@ def build(documents):
     local = {"", "CNY", "RMB", "人民币", "人民币元", "元"}
     foreign = any(field(doc, key).upper() not in local for doc in documents
                   for key in ("currency", "original_currency"))
-    if foreign and not invoices:
+    if (foreign or any(field(doc, "merchant_receipt") for doc in documents)) and not invoices:
         generic = [("order", "境外订单或收据"), ("payment", "同笔本币结算凭证"),
                    ("statement", "币种、汇率、业务归属说明")]
     elif "order" in present or "payment_proof" in present:

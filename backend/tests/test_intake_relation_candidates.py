@@ -250,3 +250,43 @@ def test_ride_platform_clue_does_not_link_solely_by_brand(ledger):
     assert not manual_proposal(db, [invoice, trip], REASON)["ready_to_save"]
     change(trip,total_amount="102.00")
     assert not relation_candidates(db, [invoice, trip], {trip.id})
+
+
+def test_ride_itinerary_is_suggested_without_authorizing_a_voucher(ledger):
+    from app.intake_reconcile import reconcile
+    from app.intake_relation_candidates import TRAVEL_REVIEW
+
+    db, doc, _ = ledger
+    inv = doc("invoice", seller_name="滴滴出行科技有限公司", buyer_name="本企业",
+              seller_tax_id="SELLER", buyer_tax_id="BUYER", invoice_no="20261088",
+              description="交通运输服务", total_amount="31.80", issued_on="2026-10-03")
+    trip = doc("travel_itinerary", travel_platform="滴滴", service_from="2026-09-28",
+               service_until="2026-09-28", total_amount="31.80")
+    row, = reconcile(db, 1, [inv.id, trip.id], False)
+    assert row["document_ids"] == [inv.id, trip.id] and TRAVEL_REVIEW in row["evidence"]
+    assert row["action"] is None and not row["open_prefill"]
+    duplicate = doc("travel_itinerary", travel_platform="滴滴", service_from="2026-09-28",
+                    service_until="2026-09-28", total_amount="31.80")
+    assert not any(TRAVEL_REVIEW in r["evidence"] for r in reconcile(db, 1, [inv.id, trip.id, duplicate.id], False))
+    change(trip, travel_platform="曹操")
+    assert not any(TRAVEL_REVIEW in r["reasons"] for r in relation_candidates(db, [inv, trip], [inv.id]))
+
+
+def test_apple_paypal_and_real_card_original_currency_match_for_review(ledger):
+    from app.intake_reconcile import reconcile
+    from app.intake_relation_candidates import APPLE_REVIEW
+    from app.intake_service import extract_text_fields
+
+    db, doc, _ = ledger
+    source = extract_text_fields(
+        "PayPal\nTransaction ID: 1200TEST00001\n交易日期: 2026-10-02\nPaid to: Apple Inc\nAmount paid: USD 9.99",
+        "image:ocr")
+    pp = doc("payment_proof", **{key:item["value"] for key,item in source.items()})
+    card = doc("payment_proof", statement_descriptor="PP*APPLE.COM/BILL", transaction_on="2026-10-03",
+               transaction_amount="69.73", currency="CNY", original_currency="USD",
+               original_amount="9.99", card_last4="0123")
+    row, = reconcile(db, 1, [pp.id, card.id], False)
+    assert APPLE_REVIEW in row["evidence"] and row["action"] is None and not row["open_prefill"]
+    assert "Apple 收据或订阅订单" in row["issues"][0]
+    change(card, original_currency="CNY", original_amount="69.73")
+    assert not any(APPLE_REVIEW in r["reasons"] for r in relation_candidates(db, [pp, card], [pp.id]))

@@ -209,6 +209,11 @@ def reconcile(db, tenant, ids, can_claim):
     selected = set(ids)
     if selected - {d.id for d in pool}:
         raise HTTPException(404, "收集原件不存在")
+    sheets = [doc for doc in pool if doc.id in selected and doc.document_type == "expense_manifest"]
+    if sheets:
+        from .intake_manifest import manifest_groups
+        for members, _, _ in manifest_groups(sheets, pool):
+            selected.update(doc.id for doc in members)
     company = db.scalar(
         select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant)
     )
@@ -507,7 +512,9 @@ def reconcile(db, tenant, ids, can_claim):
                 "travel_itinerary": "已识别行程日期及合计，请核对对应交通发票、公务用途、垫付人和报销审批；跨期开票须核实际发生期",
                 "payment_proof": "已识别消费金额或交易日，仍需核对持卡人、企业/个人结算归属和对应订单；卡末四位不代表本企业账户",
             }
-            if doc.document_type == "order" and field(doc,"currency") not in ("","CNY","RMB","人民币"):
+            if field(doc, "merchant_receipt"):
+                row["issues"].append("已识别商户收据。请核对收据日期、订阅用途和实际扣款；单独的 $ 无法确认原币，请补支付平台详情或明确换汇依据。")
+            elif doc.document_type == "order" and field(doc,"currency") not in ("","CNY","RMB","人民币"):
                 row["issues"].append("境外订单请核对本企业用途、服务期间、原币/本币结算与汇率及垫付报销依据，不按异币金额直接匹配")
             elif doc.document_type == "claim_authorization" and not doc.voucher_id:
                 row["issues"].append("请补齐同报销单号的费用审批单、发票和银行回单，并由报销审批人员核验委托原件")
@@ -516,7 +523,11 @@ def reconcile(db, tenant, ids, can_claim):
                     payment_gap(doc)))
         _seal_action(row, [doc])
         output.append(row)
-    return supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
+    from .intake_relation_candidates import focused_review_rows
+    output = focused_review_rows(db, pool, selected, output)
+    output = supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
+    from .intake_pre_vouchers import preliminary_rows
+    return preliminary_rows(pool, tenant, selected, output)
 
 
 def verify_sources(documents):
