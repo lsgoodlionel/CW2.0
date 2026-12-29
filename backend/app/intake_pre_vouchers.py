@@ -131,6 +131,33 @@ def trip_pairs(docs):
                 yield [bill, trip], identity + "行程日期、运输项目、整理序号及金额相符，请初审平台与开票主体、商品行冲突及公务用途"
 
 
+def lodging_pairs(docs):
+    orders = defaultdict(list)
+    bills = []
+    for doc in docs:
+        if doc.document_type not in {"order", "invoice"}:
+            continue
+        fields = doc.extracted_fields or {}
+        keys = ("lodging_name", "check_in", "check_out")
+        if any(isinstance(fields.get(k), dict) and fields[k].get("conflicts")
+               for k in (*keys, "currency", "total_amount", "order_total", "transaction_amount")):
+            continue
+        name, start, end = (field(doc, k) for k in keys)
+        amount = _money(doc)
+        if not (name and start and end and start < end and amount):
+            continue
+        key = (name, start, end, amount)
+        if doc.document_type == "order":
+            orders[key].append(doc)
+        elif "住宿" in field(doc, "description"):
+            bills.append((key, doc))
+    for key, bill in bills:
+        for order in orders[key]:
+            currencies = {field(d, "currency") for d in (bill, order)} - {""}
+            if len(currencies) <= 1:
+                yield [bill, order], "酒店全称、入住日、离店日和金额相符，请初审入住人、公务用途、币种和付款归属"
+
+
 def _fingerprint(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -175,7 +202,7 @@ def preliminary_rows(pool, tenant, selected, rows):
         if not all(d.id in eligible for d in members):
             continue
         add(members, f"经办人汇总表 #{sheet.id} 第 {line} 行与附件清单、序号及金额相符", (sheet.id, line))
-    for rule in (reverse_orders, platform_payments, trip_pairs):
+    for rule in (reverse_orders, platform_payments, trip_pairs, lodging_pairs):
         for members, reason in rule(docs):
             add(members, reason)
 
@@ -198,13 +225,15 @@ def preliminary_rows(pool, tenant, selected, rows):
         scope = [*members, *(by_id[i] for i in sorted({i for i, _ in refs}))]
         identity = _fingerprint([tenant, sorted(d.sha256 for d in members)])[:20]
         facts = [{k: field(d, k) for k in ("order_no", "invoice_no", "order_date", "order_paid_on",
-                  "transaction_on", "payer_name", "payee_name", "transaction_no", "payment_provider", "service_from", "service_until", "platform_dates", "total_amount",
+                  "transaction_on", "payer_name", "payee_name", "transaction_no", "payment_provider", "service_from", "service_until", "lodging_name", "check_in", "check_out", "platform_dates", "total_amount",
                   "receipt_total", "receipt_currency", "tax_amount", "net_amount", "description", "transaction_amount", "original_amount",
                   "currency", "original_currency", "merchant", "travel_platform", "travel_operator", "seller_name", "statement_descriptor") if field(d, k)}
                  for d in members]
         if row["context"] == "未说明":
             types = {d.document_type for d in members}
-            if "travel_itinerary" in types:
+            if all(field(d, "lodging_name") for d in members):
+                row["context"] = "住宿费用待核对"
+            elif "travel_itinerary" in types:
                 row["context"] = "出行费用待核对"
             elif any(field(d, "merchant_receipt") or field(d, "payment_provider") == "PayPal" for d in members):
                 row["context"] = "平台消费待核对"

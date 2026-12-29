@@ -98,3 +98,37 @@ def test_reverse_order_records_verified_page_position(ledger):
     assert pair == [bill, order] and "第 2 页" in reason and "5–15" in reason
     bill.sha256 = "0" * 64
     assert not list(reverse_orders([order, bill]))
+
+
+def test_lodging_dates_link_only_to_preliminary_review(ledger):
+    from app.intake_service import extract_text_fields
+    from app.intake_pre_vouchers import preliminary_rows
+
+    _, doc, _ = ledger
+    bill = doc("invoice")
+    bill.extracted_fields = extract_text_fields(
+        "电子发票（普通发票）\n项目名称：代订住宿\n价税合计（小写）¥320.00\n"
+        "测试城市湖滨酒店 2026/02/01-2026/02/02", "pdf:text:page1")
+    order = doc("order")
+    order.extracted_fields = extract_text_fields(
+        "订单号：TEST123456 订单金额: ¥320.00\n测试市 - 测试城市湖滨酒店\n"
+        "入住日期 2026年2月1日 离店日期 2026年2月2日", "pdf:text:page1")
+    def preview():
+        return preliminary_rows([order, bill], 1, [order.id], [])
+
+    row, = preview()
+    assert row["action"] is None and row["pre_voucher"]["context"] == "住宿费用待核对"
+    assert row["document_ids"] == sorted([bill.id, order.id])
+    assert order.extracted_fields["lodging_name"]["source"] == "pdf:text:page1"
+    order.extracted_fields["check_out"]["value"] = "2026-02-03"
+    assert not preview()
+    order.extracted_fields["check_out"]["value"] = "2026-02-02"
+    order.extracted_fields["lodging_name"]["conflicts"] = [{"value": "另一家酒店"}]
+    assert not preview()
+    del order.extracted_fields["lodging_name"]["conflicts"]
+    bill.extracted_fields["currency"] = {"value": "CNY"}
+    order.extracted_fields["currency"] = {"value": "USD"}
+    assert not preview()
+    order.extracted_fields["currency"]["value"] = "CNY"
+    order.extracted_fields["total_amount"]["value"] = "321.00"
+    assert not preview()

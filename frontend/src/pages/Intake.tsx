@@ -150,7 +150,7 @@ const typeLabels: Record<string, string> = {expense_manifest:'报销汇总表',j
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
-const fieldLabels: Record<string, string> = {travel_platform:'出行平台',payment_provider:'支付渠道',travel_operator:'行程运营主体',platform_dates:'平台页面日期（含义待核）',order_paid_amount:'订单实付金额', order_total:'订单金额', delivery_on:'订单显示的签收或送达日期', order_date:'下单日期（非履约日期）', order_paid_on:'订单支付日期（非履约日期）', order_status:'订单状态', payment_method:'支付方式', card_last4:'交易卡末四位（非完整账号）', original_amount:'原币交易金额', original_currency:'原币币种', statement_descriptor:'消费账单描述', service_from:'服务开始日', service_until:'服务结束日', reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
+const fieldLabels: Record<string, string> = {lodging_name:'酒店名称',check_in:'入住日期',check_out:'离店日期',travel_platform:'出行平台',payment_provider:'支付渠道',travel_operator:'行程运营主体',platform_dates:'平台页面日期（含义待核）',order_paid_amount:'订单实付金额', order_total:'订单金额', delivery_on:'订单显示的签收或送达日期', order_date:'下单日期（非履约日期）', order_paid_on:'订单支付日期（非履约日期）', order_status:'订单状态', payment_method:'支付方式', card_last4:'交易卡末四位（非完整账号）', original_amount:'原币交易金额', original_currency:'原币币种', statement_descriptor:'消费账单描述', service_from:'服务开始日', service_until:'服务结束日', reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
   tax_items:'缴款明细',tax_includes_late_fee:'回单含税收滞纳金',
   settlement_origin:'原往来凭证号',settlement_line:'原分录行号',settlement_kind:'结算方式',difference_type:'差额性质',
 

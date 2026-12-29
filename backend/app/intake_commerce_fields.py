@@ -11,6 +11,19 @@ def supplement(fields, text, source):
             _append_candidate(fields, key, value, source, match[0], {"start":match.start(),"end":match.end()})
     day=r'(20\d{2}\s*[-年/.]\s*\d{1,2}\s*[-月/.]\s*\d{1,2}\s*日?)'
     money=r'(?:[￥¥]|CNY|RMB)?\s*(-?\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])'
+    # 酒店订单按入住/离店标签，住宿发票按备注中紧邻酒店名的完整日期区间。
+    hotel = r'([^\s：:]{2,60}(?:酒店|宾馆|旅馆))'
+    if ('invoice_type' in fields or 'invoice_no' in fields) and '住宿' in text:
+        for stay in re.finditer(r'(?m)^\s*' + hotel + r'[ \t]+' + day + r'\s*[-–—至]\s*' + day, text):
+            add('lodging_name', stay[1], stay)
+            add('check_in', _date(stay[2]), stay)
+            add('check_out', _date(stay[3]), stay)
+    elif '订单号' in text and '入住日期' in text and '离店日期' in text:
+        for stay in re.finditer(r'(?m)^[^\s]{1,30}[ \t]+-[ \t]+' + hotel + r'[ \t]*$', text):
+            add('lodging_name', stay[1], stay)
+        for key, label in (('check_in', '入住日期'), ('check_out', '离店日期')):
+            for match in re.finditer(label + r'\s*[:：]?\s*' + day, text):
+                add(key, _date(match[1]), match)
     # An order's checkout date is a settlement clue, never the delivery/expense date.
     if 'order_no' in fields and not 'invoice_no' in fields:
         paid_patterns = (
