@@ -84,6 +84,14 @@ def supplement(fields, text, source):
             # 单独的 $ 不足以确定 ISO 币种。
             add("receipt_currency", "$" if paid[1] == "$" else "USD", paid)
 
+    if "order_no" in fields and (provider := re.search(r"PayPal", text, re.I)):
+        add("payment_provider", "PayPal", provider)
+        if "merchant_receipt" not in fields:
+            dates = list(re.finditer(day, text))
+            values = sorted({value for match in dates if (value := _date(match[1]))})
+            if 0 < len(values) <= 4:
+                _append_candidate(fields, "platform_dates", "|".join(values), source,
+                                  " / ".join(m[0] for m in dates[:8]))
     # 仅有账单摘要“PP*APPLE”不足以把银行截图当成 PayPal 详情。
     paypal = re.search(r"PayPal", text, re.I)
     if paypal:
@@ -108,6 +116,8 @@ def supplement(fields, text, source):
         itinerary=re.search(r'共\s*\d+\s*[笔个]行程',text)
     if itinerary and not 'invoice_no' in fields:
         add('attachment_type','出行行程单',itinerary)
+        for match in re.finditer(r"(?:实际承运方|运营主体|服务提供方)[:：][ \t]*([^\r\n]{3,80}公司)", text):
+            add("travel_operator", match[1].strip(), match)
         platforms = list(re.finditer(r'滴滴|享道|高德|曹操|T3出行|首汽|美团打车|如祺|花小猪',text))
         if len({m[0] for m in platforms}) == 1:
             platform = platforms[0]

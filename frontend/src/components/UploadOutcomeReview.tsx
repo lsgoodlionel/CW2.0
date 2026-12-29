@@ -52,7 +52,7 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
     return <List.Item><Space direction="vertical" size={4} style={{width:'100%'}}>
       <Space wrap>
         <Tag color={complete?'green':'orange'}>{item.status==='draft'?(item.existing?'已有草稿':'已生成草稿'):
-          item.status==='claim_draft'?'已准备报销草稿':item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:'需核对'}</Tag>
+          item.status==='claim_draft'?'已准备报销草稿':item.status==='attached'?'已补到凭证':item.status==='related'?'已关联待补证 #'+item.group_id:item.pre_voucher_number?'预凭证待初审':'需核对'}</Tag>
         <span>{item.document_ids.map(id=>names[id] || '原件 #'+id).join('、')}</span>
         {item.status==='attached' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">核对凭证 #{item.voucher_id}</Button>}
         {item.status==='draft' && <Button size="small" href={'/vouchers/'+item.voucher_id} target="_blank" rel="noreferrer">复核草稿 #{item.voucher_id}</Button>}
@@ -60,8 +60,8 @@ export default function UploadOutcomeReview({items,names,disabled,onFocus,onPref
         {!complete && <Button size="small" aria-label="查看本组原件" disabled={disabled || !!focusing} loading={focusing===item.document_ids.join(',')}
           onClick={()=>void focus(item)}>查看本组原件</Button>}
         {item.prior_voucher_ids?.map(id=><Button key={id} size="small" onClick={()=>onPrior(id)}>核对原凭证 #{id}</Button>)}
-        {item.status==='review' && canClaim(item) && <Button size="small" disabled={disabled || !!focusing} onClick={()=>onClaim(item)}>确认补到报销单</Button>}
-        {item.status==='prefill' && <Button size="small" disabled={disabled || !!focusing} onClick={()=>onPrefill(item.document_ids,item.business_context)}>核对预填</Button>}
+        {item.status==='review' && !item.pre_voucher_number && canClaim(item) && <Button size="small" disabled={disabled || !!focusing} onClick={()=>onClaim(item)}>确认补到报销单</Button>}
+        {item.status==='prefill' && !item.pre_voucher_number && <Button size="small" disabled={disabled || !!focusing} onClick={()=>onPrefill(item.document_ids,item.business_context)}>核对预填</Button>}
       </Space>
       {!complete && <Space wrap size={4}>{categories(item).map(label=><Tag key={label}>{label}</Tag>)}</Space>}
       {!!item.related_ids?.length && <span>已合并此前收集的原件 #{item.related_ids.join('、')}</span>}

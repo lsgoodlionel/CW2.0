@@ -24,6 +24,7 @@ FILE_TYPES = {
     "png": "image/png",
     "jpeg": "image/jpeg",
     "ofd": "application/ofd",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 OCR_LOCK = threading.Lock()
@@ -90,6 +91,9 @@ def detect_file_type(content: bytes) -> str | None:
             with zipfile.ZipFile(BytesIO(content)) as archive:
                 if "word/document.xml" in archive.namelist():
                     return "docx" if _docx_text(archive) is not None else None
+                if "xl/workbook.xml" in archive.namelist():
+                    from .intake_manifest import checked_archive
+                    return "xlsx" if checked_archive(archive) else None
                 members = archive.infolist()
                 if (len(members) <= MAX_OFD_MEMBERS
                         and sum(item.file_size for item in members) <= MAX_OFD_UNCOMPRESSED
@@ -775,6 +779,21 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
         _invoice_columns(fields, blocks, index)
         merge_page(extract_text_fields(text, f"pdf:text:page{index}"))
 
+    # 续页仅在明确重复同一订单号时提供金额。页序或相同商户不能证明订单归属。
+    order = fields.get("order_no", {})
+    if fields.get("merchant_receipt") and not order.get("conflicts") and order.get("value"):
+        for index, text, _ in pages:
+            repeated = re.findall(r"(?im)^Order ID\s*:\s*([A-Z0-9]{6,30})[ \t]*$", text)
+            if repeated != [order["value"]]:
+                continue
+            paid = re.search(r"(?im)^Billing and Payment[ \t]*\r?\n(?:[^\n]*\n){0,4}?"
+                             r"PayPal[ \t]*\r?\n[ \t]*(USD|US\$|\$)[ \t]*([0-9,]+\.[0-9]{2})[ \t]*$", text)
+            if paid:
+                for key, value in (("receipt_total", _money(paid[2])), ("payment_provider", "PayPal"),
+                                   ("receipt_currency", "$" if paid[1] == "$" else "USD")):
+                    _append_candidate(fields, key, value, f"pdf:text:page{index}", paid[0],
+                                      {"page": index, "start": paid.start(), "end": paid.end()})
+
     def complete():
         label = fields.get("attachment_type", {}).get("value")
         if label in {"税收缴款凭证", "费用报销单", "委托代领授权书", "费用分割单", "分割结算确认单"}:
@@ -915,6 +934,9 @@ def _document_type(fields: dict, warnings: list) -> str:
 
 
 def recognize(path: Path, kind: str) -> tuple[dict, str, list]:
+    if kind == "xlsx":
+        from .intake_manifest import recognize_manifest
+        return recognize_manifest(path)
     if kind == "docx":
         with zipfile.ZipFile(path) as archive:
             body = _docx_text(archive)

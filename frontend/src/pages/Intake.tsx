@@ -17,6 +17,7 @@ interface CollectedDocument {
   id: number
   original_name: string
   status: string
+  pre_voucher_history?: {number:string;status:string;document_ids:number[];reason?:string}[]
   document_type: string
   extracted_fields: Record<string, unknown>
   warnings: string[]
@@ -73,12 +74,13 @@ export type UploadItem = {
   document_ids: number[]
   evidence?: string[]
   next_step?: string
+  pre_voucher_number?: string
   related_ids?: number[]
   prior_voucher_ids?: number[]
 } & (
   | { status: 'draft'; voucher_id: number; existing: boolean; supplemented?:boolean; matched_rule?: {name:string} }
   | { status: 'prefill'; business_context: string; issues: string[] }
-  | { status: 'review'; issues?: string[] }
+  | { status: 'review'; issues?: string[]; pre_voucher_number?:string }
   | { status: 'related'; group_id: number; issues?: string[] }
   | { status: 'attached'; voucher_id: number; issues?: string[] }
   | { status: 'claim_draft'; expense_claim_id: number }
@@ -87,6 +89,7 @@ export type UploadItem = {
 export type UploadResult = UploadItem | {status:'batch'|'review'; items:UploadItem[]}
 
 interface Reconciliation {
+  pre_voucher?: {number:string;token:string;facts:Record<string,string>[];sources:[number,number][];alternatives:number[][]}
   prepare_advance?: boolean
   reimbursement_checklist?: {category:string;items:{kind:string;label:string;present:boolean;suggested:boolean}[]}
   open_prefill?:boolean
@@ -141,13 +144,13 @@ const claimStatusLabel: Record<string, string> = {
   voucher_draft: '凭证待复核/过账', paid: '凭证已过账', voucher_missing: '关联凭证缺失',
 }
 
-const typeLabels: Record<string, string> = {journal_reference:'记账凭证副本',
+const typeLabels: Record<string, string> = {expense_manifest:'报销汇总表',journal_reference:'记账凭证副本',
   expense_split:'费用分割单', split_settlement:'分割结算确认单',
   travel_itinerary:'出行行程单', claim_authorization:'委托代领授权书', expense_claim:'费用报销单', acceptance:'采购验收单', retail_receipt:'零售小票', invoice:'发票', payment:'银行回单', payment_proof:'支付凭证', order:'订单', tax_payment:'税票',
   contract:'合同', ticket:'客票', unknown:'类型待确认',
 }
 
-const fieldLabels: Record<string, string> = {order_paid_amount:'订单实付金额', order_total:'订单金额', delivery_on:'订单显示的签收或送达日期', order_date:'下单日期（非履约日期）', order_paid_on:'订单支付日期（非履约日期）', order_status:'订单状态', payment_method:'支付方式', card_last4:'交易卡末四位（非完整账号）', original_amount:'原币交易金额', original_currency:'原币币种', statement_descriptor:'消费账单描述', service_from:'服务开始日', service_until:'服务结束日', reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
+const fieldLabels: Record<string, string> = {travel_platform:'出行平台',payment_provider:'支付渠道',travel_operator:'行程运营主体',platform_dates:'平台页面日期（含义待核）',order_paid_amount:'订单实付金额', order_total:'订单金额', delivery_on:'订单显示的签收或送达日期', order_date:'下单日期（非履约日期）', order_paid_on:'订单支付日期（非履约日期）', order_status:'订单状态', payment_method:'支付方式', card_last4:'交易卡末四位（非完整账号）', original_amount:'原币交易金额', original_currency:'原币币种', statement_descriptor:'消费账单描述', service_from:'服务开始日', service_until:'服务结束日', reference_voucher_no:'凭证编号',journal_company:'核算单位',journal_date:'凭证日期',journal_debit:'借方合计',journal_credit:'贷方合计',
   tax_items:'缴款明细',tax_includes_late_fee:'回单含税收滞纳金',
   settlement_origin:'原往来凭证号',settlement_line:'原分录行号',settlement_kind:'结算方式',difference_type:'差额性质',
 
@@ -352,7 +355,8 @@ export default function Intake() {
     setSelectedId(unresolved.find(id => ids.includes(id)) ?? ids[0])
     setBusinessContext('未说明')
     await loadDocuments()
-    if ('items' in data || !navigateSingle) return
+    if (items.some(item=>item.pre_voucher_number)) setQueueView('pre')
+    if ('items' in data || !navigateSingle || data.pre_voucher_number) return
     if (data.status === 'draft') {
       const rule = data.matched_rule?.name
       const related = data.related_ids?.length ? '，已并入此前原件 '+data.related_ids.join('、') : ''
@@ -766,6 +770,9 @@ export default function Intake() {
 
   // 选择/上传后自动完成归组与只读建议；手动按钮只保留重新分析入口。
   const [matches, setMatches] = useState<Reconciliation[]>([])
+  const [firstReview, setFirstReview] = useState<Reconciliation>()
+  const [firstReason, setFirstReason] = useState('')
+  const [reviewBusy, setReviewBusy] = useState(false)
   const [queueView, setQueueView] = useState<string | undefined>()
   const [checkingMatches, setCheckingMatches] = useState(false)
   const [matchError, setMatchError] = useState('')
@@ -802,8 +809,20 @@ export default function Intake() {
   const analysisIds = selectedIds.length ? selectedIds : visibleDocuments.filter(d => !d.voucher_id && !d.expense_claim_id).slice(0,100).map(d => d.id)
   const selectedKey = processing || draftTarget ? '' : analysisIds.join(',')
   const readyRows = matches.filter(row => row.action)
-  const reviewRows = matches.filter(row => !row.action)
-  const openQueueView = queueView ?? (readyRows.length ? 'ready' : 'review')
+  const preRows = matches.filter(row => row.pre_voucher)
+  const reviewRows = matches.filter(row => !row.action && !row.pre_voucher)
+  const decidePre = async (decision:'confirm'|'reject') => {
+    if (!firstReview?.pre_voucher || reviewBusy || firstReason.trim().length<3) return
+    setReviewBusy(true)
+    try {
+      await http.post('/intake/pre-vouchers/review',{document_ids:firstReview.document_ids,
+        token:firstReview.pre_voucher.token,decision,reason:firstReason.trim()})
+      setFirstReview(undefined); setRevision(v=>v+1)
+      message.success(decision==='confirm'?'已确认原件关联，结算及分录将另行核对':'已排除本次匹配')
+    } catch(e:any) {message.error(e.response?.data?.detail || '初审未完成，请刷新核对')}
+    finally {setReviewBusy(false)}
+  }
+  const openQueueView = queueView ?? (readyRows.length ? 'ready' : preRows.length ? 'pre' : 'review')
   const reviewedIds = selectedIds.length ? selectedIds :
     selected && !selected.voucher_id && !selected.expense_claim_id ? [selected.id] : []
   const confirmReviewed = (ids: number[]) => Modal.confirm({
@@ -878,7 +897,7 @@ export default function Intake() {
           </Typography.Text>}
         </div>}
         <Space wrap>
-          <input ref={picker} type="file" hidden multiple accept=".docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
+          <input ref={picker} type="file" hidden multiple accept=".xlsx,.docx,.pdf,.ofd,.xml,.png,.jpg,.jpeg"
             disabled={processing || batchBusy || activeBatch?.status === 'finished'}
             onChange={event=>{
               const files = Array.from(event.currentTarget.files ?? [])
@@ -921,16 +940,17 @@ export default function Intake() {
               description="查看下方原因。补传所缺材料后，系统会重新匹配对应业务。" />}
             <Tabs activeKey={openQueueView} onChange={setQueueView} items={[
               {key:'ready',label:`可处理（${readyRows.length}）`},
+              {key:'pre',label:`预凭证待初审（${preRows.length}）`},
               {key:'review',label:`待补证或核对（${reviewRows.length}）`},
             ]} />
             {openQueueView === 'ready' && readyRows.length > 0 && <Button type="primary" loading={applying}
               disabled={processing} onClick={() => applyMatches(readyRows)}>确认处理全部 {readyRows.length} 组</Button>}
             <List size="small" pagination={{pageSize:6,hideOnSinglePage:true}}
-              dataSource={openQueueView === 'ready' ? readyRows : reviewRows}
+              dataSource={openQueueView === 'ready' ? readyRows : openQueueView === 'pre' ? preRows : reviewRows}
               locale={{emptyText:'当前分类没有业务组'}}
               renderItem={row => <List.Item>
                 <Space direction="vertical" style={{width:'100%'}}>
-                  <Typography.Text strong>原件 {row.document_ids.map(id => '#' + id).join('、')}</Typography.Text>
+                  <Typography.Text strong>{row.pre_voucher && row.pre_voucher.number+' · '}原件 {row.document_ids.map(id => '#' + id).join('、')}</Typography.Text>
                   {row.issues.map((issue, index) => <Typography.Text key={index}>{issue}</Typography.Text>)}
                   {row.proposal && <Typography.Text>{row.proposal.voucher_date} · {row.proposal.note}</Typography.Text>}
                   {row.reimbursement_checklist && <details>
@@ -945,19 +965,40 @@ export default function Intake() {
                     {row.proposal?.matched_rule && <div>{row.proposal.matched_rule.name}</div>}
                   </details>}
                   <Space wrap>
+                    {row.pre_voucher && <Button type="primary" onClick={()=>{setFirstReview(row);setFirstReason('')}}>初审预凭证</Button>}
                     <Button disabled={processing || applying} onClick={() => void focusOutcome({
                       status:'review',document_ids:row.document_ids,
                     }).catch(() => message.warning('部分原件无法读取，请刷新后重试'))}>核对本组原件</Button>
                     {row.action && <Button type="primary" disabled={processing || applying} onClick={() => applyMatches([row])}>
                       {row.action === 'claim' ? '确认补到报销单' : row.action === 'supplement' ? '确认补入原草稿' : row.prepare_advance ? '确认生成报销草稿' : '确认生成待复核草稿'}
                     </Button>}
-                    {((!row.action && row.evidence.length > 0) || row.open_prefill) &&
+                    {!row.pre_voucher && ((!row.action && row.evidence.length > 0) || row.open_prefill) &&
                       <Button disabled={processing || applying} onClick={() => openPrefill(row.document_ids, row.context)}>打开凭证预填</Button>}
                   </Space>
                 </Space>
               </List.Item>} />
           </>}
       </Card>}
+      {firstReview?.pre_voucher && <Modal open title={'预凭证初审 · '+firstReview.pre_voucher.number}
+        onCancel={()=>!reviewBusy && setFirstReview(undefined)} footer={<Space>
+          <Button disabled={reviewBusy} onClick={()=>setFirstReview(undefined)}>返回</Button>
+          <Button disabled={firstReason.trim().length<3} loading={reviewBusy} onClick={()=>void decidePre('reject')}>排除此匹配</Button>
+          <Button type="primary" disabled={firstReason.trim().length<3} loading={reviewBusy} onClick={()=>void decidePre('confirm')}>确认原件关联</Button>
+        </Space>}>
+        <Space direction="vertical" style={{width:'100%'}}>
+          <Alert type="info" message="初审确认原件是否属于同一笔业务，付款归属与会计分录另行复核。" />
+          <strong>初步业务场景 · {firstReview.context}</strong>
+          {firstReview.evidence.map(x=><div key={x}>{x}</div>)}
+          {firstReview.document_ids.map((id,i)=><Card size="small" key={id} title={'原件 #'+id}
+            extra={<Button size="small" onClick={()=>void previewDocument(id)}>预览原件</Button>}>
+            {Object.entries(firstReview.pre_voucher!.facts[i] || {}).map(([key,val])=><div key={key}>{fieldLabels[key] || key}：{val}</div>)}
+          </Card>)}
+          {firstReview.pre_voucher.sources.map(([id,line])=><Button key={id+'-'+line} onClick={()=>void previewDocument(id)}>核对汇总表 #{id} 第 {line} 行</Button>)}
+          {firstReview.pre_voucher.alternatives.map(ids=><div key={ids.join(',')}>竞争候选原件 {ids.map(i=>'#'+i).join('、')}</div>)}
+          {firstReview.issues.map(x=><div key={x}>{x}</div>)}
+          <Input.TextArea value={firstReason} maxLength={300} placeholder="记录本次初审依据（至少三个字）" onChange={e=>setFirstReason(e.target.value)}/>
+        </Space>
+      </Modal>}
       {advanced && <>
       <TransactionPerspective ids={selected ? [selected.id] : []}
         revision={revision} names={Object.fromEntries(documents.map(doc => [doc.id, doc.original_name]))} />
@@ -1041,6 +1082,10 @@ export default function Intake() {
                   onClick={() => confirmReviewed(reviewedIds)}>确认原件并检查制证（{reviewedIds.length} 份）</Button>
                 <Typography.Text type="secondary">请先对照原件核对金额、主体和结算材料。</Typography.Text>
               </Space>}
+            {selected.pre_voucher_history?.map(item=><div key={item.number}>
+              {item.number} · {{pending:'生成时待初审',confirm:'初审已确认关联',reject:'初审已排除'}[item.status]} ·
+              原件 {item.document_ids.map(id=>'#'+id).join('、')} {item.reason}
+            </div>)}
             {selected.is_red && selected.document_type === 'invoice' && !selected.voucher_id && !selected.expense_claim_id &&
               <Alert type="warning" message="检测到红票，请核对关联蓝票。部分冲销或证据不足须人工处理。"
                 action={<Button onClick={() => void previewReversal(selected.id)}>核对原凭证并预览红冲</Button>} />}

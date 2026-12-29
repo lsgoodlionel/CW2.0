@@ -209,6 +209,11 @@ def reconcile(db, tenant, ids, can_claim):
     selected = set(ids)
     if selected - {d.id for d in pool}:
         raise HTTPException(404, "收集原件不存在")
+    sheets = [doc for doc in pool if doc.id in selected and doc.document_type == "expense_manifest"]
+    if sheets:
+        from .intake_manifest import manifest_groups
+        for members, _, _ in manifest_groups(sheets, pool):
+            selected.update(doc.id for doc in members)
     company = db.scalar(
         select(models.CompanyInfo).where(models.CompanyInfo.tenant_id == tenant)
     )
@@ -520,7 +525,9 @@ def reconcile(db, tenant, ids, can_claim):
         output.append(row)
     from .intake_relation_candidates import focused_review_rows
     output = focused_review_rows(db, pool, selected, output)
-    return supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
+    output = supplements.expand_new_drafts(db, tenant, output, support_links, by_id, _seal_action)
+    from .intake_pre_vouchers import preliminary_rows
+    return preliminary_rows(pool, tenant, selected, output)
 
 
 def verify_sources(documents):
