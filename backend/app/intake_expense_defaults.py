@@ -25,7 +25,7 @@ def overview(db, tenant):
         guidance='默认申请人只代表谁提交报账，不证明实际垫付人、收款人、付款账户、业务履约、抵扣资格或审批；他人代付须在报销单补代付关系及依据。')
 
 
-def prepare(db, tenant, rows, by_id, user):
+def prepare(db, tenant, rows, by_id, user, *, paid_only=False):
     company,employee=policy(db,tenant)
     if not company or not company.intake_employee_advance or not employee:
         return []
@@ -39,8 +39,11 @@ def prepare(db, tenant, rows, by_id, user):
     counts={key:sum(key in row['document_ids'] for row in rows) for key in by_id}
     for row in rows:
         keys=row['document_ids'];members=[by_id[key] for key in keys if key in by_id]
-        # 不抢占已匹配凭证、已批准报销、相互重叠组或支付/授权/核销等专项业务。
-        if row.get('action') or len(members)!=len(keys) or any(counts[key]>1 for key in keys):continue
+        proposal = row.get("proposal") or {}
+        paid = row.get("action") == "draft" and not row["issues"] and proposal.get("auto_basis") == "paid_order"
+        if paid_only != bool(paid) or (row.get("action") and not paid):
+            continue
+        if len(members)!=len(keys) or any(counts[key]>1 for key in keys):continue
         if any(d.voucher_id or d.expense_claim_id or d.id in used or d.document_type not in {'invoice','order'} for d in members):continue
         invoices=[d for d in members if d.document_type=='invoice']
         if not invoices:continue
@@ -74,9 +77,17 @@ def prepare(db, tenant, rows, by_id, user):
             note='企业明确启用员工垫付政策，申请人来自企业设置；并非实际付款人或收款人的自动认定。'
                  '待核：实际垫付人及代付关系、业务用途/履约归期、费用或资产性质、科目明细、税额抵扣、最终收款人和审批。'
                  '订单/发票/支付截图不重复累计金额，草稿未提交审批、未生成或过账凭证。')
+        debit = next((entry for entry in proposal.get("entries", []) if Decimal(entry["debit"]) > 0), None) if paid else None
         for doc in invoices:
-            claim.items.append(models.ExpenseItem(tenant_id=tenant,category=(field(doc,'description') or '待核业务')[:60],
-                amount=amount(doc),note=f'收集原件 #{doc.id}；开票日期 {field(doc,"issued_on") or "待核"}；业务归期和科目待核'))
+            day = proposal.get("voucher_date") if paid else None
+            claim.items.append(models.ExpenseItem(
+                tenant_id=tenant, category=(field(doc, "description") or "待核业务")[:60],
+                amount=amount(doc), account_id=debit["account_id"] if debit else None,
+                sub_account=debit["sub_account"] if debit else "",
+                note=(f'收集原件 #{doc.id}。开票日 {field(doc,"issued_on") or "待核"}。'
+                      + (f'业务日期候选 {day}，取自同订单实付。' if day else '业务归期和科目待核。'))))
+        if paid:
+            claim.note += " 商户已收款。单位向报销人员的付款须取得独立银行回单，后续按原报销单处理，勿重记费用。"
         db.add(claim);db.flush()
         attach_to_claim(db,keys,claim.id)
         db.add(models.OperationLog(tenant_id=tenant,action_type='expense',action='垫付报销草稿自动准备',

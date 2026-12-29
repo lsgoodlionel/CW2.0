@@ -77,3 +77,28 @@ def test_configuration_rejects_missing_other_tenant_or_inactive_applicant(ledger
     with pytest.raises(HTTPException):
         apply_staff(db,company,dict(intake_employee_advance=True,intake_claimant_employee_id=employee.id))
     assert not overview(db,2)['ready']
+
+
+def test_paid_order_confirmation_routes_once_to_opt_in_claim(ledger):
+    from app.intake_router import ReconcileApply, UploadSelection, complete_upload, reconcile_apply, reconcile_preview
+    from tests.test_intake_reconcile import _paid_book_group
+
+    db, doc, _ = ledger
+    company, employee = configure(db)
+    invoice, order = _paid_book_group(doc)
+    payload = UploadSelection(document_ids=[invoice.id, order.id], include_related=True)
+    row = reconcile_preview(payload, db, ADMIN)[0]
+    assert row["prepare_advance"]
+    confirm = ReconcileApply(document_ids=row["document_ids"], token=row["token"], expected_prepare_advance=True)
+    company.intake_employee_advance = False
+    with pytest.raises(HTTPException, match="报销政策"):
+        reconcile_apply(confirm, db, ADMIN)
+    company.intake_employee_advance = True
+    result = reconcile_apply(confirm, db, ADMIN)
+    claim = db.get(models.ExpenseClaim, result["expense_claim_id"])
+    assert claim.applicant_employee_id == employee.id and claim.status == "draft"
+    assert claim.workflow_instance_id is None and claim.voucher_id is None
+    assert claim.total_amount == Decimal("34.60") and len(claim.attachments) == 2
+    assert "独立银行回单" in claim.note and claim.items[0].account_id
+    assert complete_upload(payload, db, ADMIN)["expense_claim_id"] == claim.id
+    assert db.query(models.Voucher).count() == 0 and db.query(models.ExpenseClaim).count() == 1

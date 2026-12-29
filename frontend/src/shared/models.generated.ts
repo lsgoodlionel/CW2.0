@@ -2212,6 +2212,7 @@ export interface ReconcileApply {
   document_ids: number[]
   token: string
   claim_id?: number | null
+  expected_prepare_advance?: boolean | null
 }
 
 export interface RecoveryIn {

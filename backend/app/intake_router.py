@@ -355,6 +355,8 @@ def preview_draft_proposal(payload: ProposalSelection, db: Session = Depends(get
     from .intake_prefill import review_document
     documents = _load_documents(db, payload.document_ids, lock=False)
     result["documents"] = [review_document(document) for document in documents]
+    from .intake_checklist import build as build_checklist
+    result["reimbursement_checklist"] = build_checklist(documents)
     if any(not item["available"] for item in result["documents"]):
         result["missing"].append("部分收集原件已缺失，请恢复或重新收集后制证")
         result["ready_to_save"] = False
@@ -493,6 +495,15 @@ def confirm_reversal(document_id: int, confirmation: ReversalConfirmation,
 class ReconcileApply(DocumentSelection):
     token: str = Field(pattern=r"^[0-9a-f]{64}$")
     claim_id: int | None = None
+    expected_prepare_advance: bool | None = None
+
+
+def _advance_selected(db, tenant, user, row):
+    from .intake_expense_defaults import overview
+    return (row.get("action") == "draft" and not row["issues"]
+            and (row.get("proposal") or {}).get("auto_basis") == "paid_order"
+            and user is not None and auth_svc.user_has(user, "expense", "create")
+            and overview(db, tenant)["ready"])
 
 
 def _can_match_claim(user):
@@ -503,7 +514,15 @@ def _can_match_claim(user):
 def reconcile_preview(payload: DocumentSelection, db: Session = Depends(get_db), user=Depends(current_user)):
     from .intake_reconcile import reconcile
     _guard(user, "view")
-    return reconcile(db, _tenant_id(), payload.document_ids, _can_match_claim(user))
+    from .intake_checklist import build as build_checklist
+    tenant = _tenant_id()
+    rows = reconcile(db, tenant, payload.document_ids, _can_match_claim(user))
+    ids = sorted({key for row in rows for key in row["document_ids"]})
+    originals = {doc.id: doc for doc in _load_documents(db, ids, lock=False)} if ids else {}
+    for row in rows:
+        row["reimbursement_checklist"] = build_checklist([originals[key] for key in row["document_ids"]])
+        row["prepare_advance"] = _advance_selected(db, tenant, user, row)
+    return rows
 
 
 def _lock_intake_tenant(db, tenant):
@@ -530,6 +549,9 @@ def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user
     if (len(rows) != 1 or rows[0].get("token") != payload.token
             or rows[0]["claim_id"] != payload.claim_id or set(rows[0]["document_ids"]) != set(payload.document_ids)):
         raise HTTPException(409, "归属、金额或可用规则已变化，请重新核对")
+    advance = _advance_selected(db, tenant, user, rows[0])
+    if payload.expected_prepare_advance is not None and payload.expected_prepare_advance != advance:
+        raise HTTPException(409, "报销政策或申请权限已变化，请重新预览")
     verify_sources(docs)
     if rows[0]["action"] == "claim":
         return confirm_claim_attachment(AttachClaimSelection(document_ids=payload.document_ids,
@@ -541,6 +563,13 @@ def reconcile_apply(payload: ReconcileApply, db: Session = Depends(get_db), user
         voucher_id = attach_existing(db, docs, rows[0]["target_voucher_id"])
         db.commit()
         return dict(voucher_id=voucher_id, status="draft", existing=True, supplemented=True)
+    from .intake_expense_defaults import prepare as prepare_expense
+    if advance:
+        claim_drafts = prepare_expense(db, tenant, rows, {doc.id: doc for doc in docs}, user, paid_only=True)
+        if not claim_drafts:
+            raise HTTPException(409, "报销人员或原件未通过校验，请核对后重新处理")
+        db.commit()
+        return claim_drafts[0]
     return _save_reconciled_draft(db, payload.document_ids, rows[0]["proposal"])
 
 
@@ -676,6 +705,15 @@ def _finish_group(db, row, members, selected, include_related, overlap, user):
     verify_sources(members)
     # create_draft 会 commit。子会话仅提交当前组的 SAVEPOINT，外层仍持有账套锁。
     with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as group:
+        from .intake_expense_defaults import prepare as prepare_expense
+        originals = _load_documents(group, keys)
+        if _advance_selected(group, _tenant_id(), user, row):
+            claims = prepare_expense(group, _tenant_id(), [row], {doc.id: doc for doc in originals}, user, paid_only=True)
+            if not claims:
+                issues.append("报销人员或原件未通过校验，请核对后重新处理")
+                return readonly
+            group.commit()
+            return claims[0]
         result = _save_reconciled_draft(group, keys, row["proposal"])
     return {**result, "existing": False, "document_ids": keys,
             "matched_rule": row["proposal"].get("matched_rule"), "evidence": row["evidence"],
@@ -696,16 +734,19 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
     defaults = prepare_defaults(db, tenant, '/api/intake/groups/complete-upload')
     from .intake_counterparties import prepare as prepare_counterparties
     prepared_customers = prepare_counterparties(db, tenant, docs, user)
-    items, pending, linked = [], [], defaultdict(list)
+    items, pending, linked, claimed_groups = [], [], defaultdict(list), defaultdict(list)
     for doc in docs:
         if doc.expense_claim_id and _can_match_claim(user) and (claim:=tenant_get(db,models.ExpenseClaim,doc.expense_claim_id)) and claim.status=='draft':
-            items.append(dict(status='claim_draft',expense_claim_id=claim.id,document_ids=[doc.id],next_step='已找到原报销草稿，未重复建单；请核对实际垫付、用途及审批。'))
+            claimed_groups[claim.id].append(doc.id)
         elif doc.expense_claim_id or (not doc.voucher_id and doc.status == "assigned"):
             items.append(dict(status="review", document_ids=[doc.id], issues=["原件已有归属，请核对原业务"]))
         elif doc.voucher_id:
             linked[doc.voucher_id].append(doc.id)
         else:
             pending.append(doc.id)
+    for ident, keys in claimed_groups.items():
+        items.append(dict(status="claim_draft", existing=True, expense_claim_id=ident, document_ids=keys,
+                          next_step="已找到原报销草稿。请核对实际垫付、用途及审批。"))
     for ident, keys in linked.items():
         voucher = tenant_get(db, models.Voucher, ident)
         if voucher and voucher.tenant_id == tenant and voucher.status == "draft":
@@ -760,7 +801,9 @@ def complete_upload(payload: UploadSelection, db: Session = Depends(get_db), use
         items = merged
     claimed={key for item in claim_drafts for key in item['document_ids']}
     items=[item for item in items if not claimed.intersection(item['document_ids'])]+claim_drafts
-    if defaults['created'] or prepared_customers or claim_drafts or any(item["status"] == "draft" and (not item["existing"] or item.get("supplemented")) for item in items):
+    if (defaults['created'] or prepared_customers or claim_drafts
+            or any(item["status"] == "claim_draft" and not item.get("existing") for item in items)
+            or any(item["status"] == "draft" and (not item["existing"] or item.get("supplemented")) for item in items)):
         db.commit()
         db.expire_all()
     if len(items) == 1:

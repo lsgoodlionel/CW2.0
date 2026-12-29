@@ -26,7 +26,10 @@ const emptyEntry = (): Entry => ({ summary: '', account_id: 0, sub_account: '', 
 const KIND_OPTIONS = Object.entries(ATTACHMENT_KIND_LABEL).map(([value, label]) => ({ value, label }))
 type RelatedAttachment = Attachment & { source: string; source_label: string }
 type IntakeReviewState = { is_intake_voucher: boolean; reviewed_at: string | null; paid_order_review?: string; contract_evidence?:{document_id:number;title:string;source_url?:string;calculations?:{formula:string};error?:string}[] }
-type DraftProposal = { business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
+type DraftProposal = {
+  reimbursement_checklist?:{category:string; reason:string; source:string;
+    items:{kind:string;label:string;present:boolean;suggested:boolean}[]};
+  business_context?:string; scene_options?:{context:string;rule_name:string;source:string}[]; allocations?: {document_id:number; invoice_no:string; issued_on:string; service_period:string;
   gross:string; tax:string; can_gross:boolean; can_deduct:boolean}[]; voucher_date: string | null; invoice_date: string | null; note: string;
   customer_id: number | null; customer_name: string | null; entries: Entry[];
   matched_rule: { name: string; source: string } | null;
@@ -546,6 +549,12 @@ export default function VoucherEdit() {
         {draftProposal?.allocations?.some(t => t.can_gross && !t.can_deduct) && <p>抵扣预填需一般纳税人、匹配的购方税号、完整票号和税价数据，以及启用的 2221 应交增值税（进项税额）明细。特殊用途或部分抵扣请单独核算。</p>}
         {draftAnalysisError && <Alert style={{ marginTop: 12 }} type="error" showIcon
           message="无法读取本组原件及预填。请重试分析，或返回智能收集核对原件权限和归属。" />}
+        {draftProposal?.reimbursement_checklist && <details style={{marginTop:8}}>
+          <summary>{draftProposal.reimbursement_checklist.category} · 报销资料清单</summary>
+          {draftProposal.reimbursement_checklist.items.map(item => <div key={item.kind}>
+            {item.present ? '已收集' : item.suggested ? '建议核对' : '待补或核对'} · {item.label}
+          </div>)}
+        </details>}
         {draftProposal?.documents?.length ? <IntakePrefillSources
           key={intakeKey} documents={draftProposal.documents} /> : null}
         {(draftProposal?.allocations?.length || (voucherDate && dateEdited.current)) ? <Button style={{marginTop:8}} disabled={analyzingDraft}

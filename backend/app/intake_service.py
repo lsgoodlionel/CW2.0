@@ -376,6 +376,7 @@ def extract_text_fields(text: str, source: str) -> dict:
     line = r"[ \t]*[:：][ \t]*([^\r\n]{1,100}?)(?=\s+\S{2,12}[:：]|\r|\n|$)"
     patterns = {
         "currency": r"(?:币种|币别)\s*[:：]\s*([A-Za-z]{3}|人民币元?|美元|欧元|港币|日元)",
+        "invoice_type": r"(电子发票\s*[（(]\s*(?:普通发票|(?:增值税)?专用发票)\s*[）)]|增值税(?:电子)?(?:普通|专用)发票)",
         "tax_display": r"(?:税率|税额|税款|征税方式)\s*[:：]?\s*(免税)",
         "invoice_no": r"(?<!对应)(?<!关联)(?<!引用)(?:发票号码|发票号)\s*[:：]?\s*([0-9]{8,20})(?![0-9])",
         "invoice_code": r"发票代码\s*[:：]?\s*([0-9]{10,12})",
@@ -531,6 +532,7 @@ def extract_text_fields(text: str, source: str) -> dict:
             raw = match.group(1).strip()
             value = (_money(raw) if name.endswith("amount") else
                      _rate(raw) if name == "tax_rate" else
+                     ("专用发票" if "专用" in raw else "普通发票") if name == "invoice_type" else
                      _date(raw) if name in {"acceptance_on", "issued_on", "transaction_on", "occurred_on"} else
                      _period(raw) if name == "service_period" else
                      _normalized_xml_value("currency", raw) if name == "currency" else raw)
@@ -575,6 +577,11 @@ def extract_text_fields(text: str, source: str) -> dict:
             description = " ".join(item.group(0).split())[:200]
             _append_candidate(fields, "description", description, source, item.group(0),
                               {"start": item.start(), "end": item.end()})
+    if "invoice_type" in fields or "invoice_no" in fields:
+        item_rows = list(re.finditer(r"(?m)^[ \t]*\*[\u4e00-\u9fff]{2,20}\*[^\r\n]{1,140}", text))
+        if len(item_rows) > 1:
+            item_summary = "\n".join(row[0].strip() for row in item_rows)
+            _append_candidate(fields, "invoice_items", item_summary, source, item_summary)
     if "service_period" not in fields and "description" in fields:
         description = fields["description"]["value"]
         match = re.search(r"(20\d{2}\s*年\s*\d{1,2}\s*月)(?:份)?.{0,12}?(?:通讯|租赁|服务|油|账户管理)费", description)
@@ -694,24 +701,19 @@ def _invoice_columns(fields, blocks, page):
             if any("电子发票" in raw or "增值税" in raw for _, y, raw in blocks if y > buyer[1]):
                 add("currency", values[0], "CNY")
 
-    total = unique("合计")
-    if total and gross and len(gross) == 1 and gross[0][1] < total[1] < buyer[1]-48:
-        # PDF may put two monetary columns in one text block or split the currency symbols.
-        row = sorted(b for b in blocks if b[0] > total[0] and abs(b[1]-total[1]) < 3
-                     and re.fullmatch(r"(?:[¥￥]|-?\d+(?:,\d{3})*\.\d{2}|\s)+", b[2]))
-        raw = " ".join(b[2] for b in row)
-        amounts = re.findall(r"(?<![\d.])-?\d+(?:,\d{3})*\.\d{2}(?![\d.])", raw)
-        gross_field = fields.get("total_amount", {})
-        if len(amounts) == 2 and gross_field and not gross_field.get("conflicts"):
-            net, tax = (Decimal(value.replace(",", "")) for value in amounts)
-            if net + tax == Decimal(gross_field["value"]):
-                for key, value in (("net_amount", net), ("tax_amount", tax)):
-                    add(key, (row[0][0], total[1], raw), _money(str(value)))
-                if tax == 0 and net > 0:
-                    exempt = [b for b in blocks if b[0] > seller[0] and total[1] < b[1] < buyer[1]-48
-                              and re.fullmatch(r"\*{0,3}免税\*{0,3}", "".join(b[2].split()))]
-                    if exempt:
-                        add("tax_display", exempt[0], "免税")
+    gross_field = fields.get("total_amount", {})
+    if len(gross) == 1 and gross_field and not gross_field.get("conflicts"):
+        from .intake_invoice_totals import layout_totals
+        matched = layout_totals(blocks, buyer[1], gross[0][1], Decimal(gross_field["value"]))
+        if matched:
+            net, tax, raw, row_y = matched
+            for key, value in (("net_amount", net), ("tax_amount", tax)):
+                add(key, (seller[0], row_y, raw), _money(str(value)))
+            if tax == 0:
+                exempt = [b for b in blocks if b[0] > seller[0] and row_y < b[1] < buyer[1]-45
+                          and re.fullmatch(r"\*{0,3}免税\*{0,3}", "".join(b[2].split()))]
+                if exempt:
+                    add("tax_display", exempt[0], "免税")
 
 
 def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
@@ -758,6 +760,17 @@ def extract_pdf_fields(path: Path, *, scan: bool = True) -> dict:
         if label == "出行行程单":
             return {"total_amount", "service_from", "service_until"} <= fields.keys()
         return label == "银行回单" and {"transaction_amount", "transaction_on", "payer_name", "payee_name"} <= fields.keys()
+
+    total = fields.get("total_amount", {})
+    if "invoice_no" in fields and total.get("value") and not total.get("conflicts"):
+        from .intake_invoice_totals import text_totals
+        for index, page_text, _ in pages:
+            matched = text_totals(page_text, Decimal(total["value"]))
+            if matched:
+                net, tax, basis, raw = matched
+                source = f"pdf:{basis}:page{index}"
+                _append_candidate(fields, "net_amount", _money(str(net)), source, raw)
+                _append_candidate(fields, "tax_amount", _money(str(tax)), source, raw)
 
     _complete_amounts(fields)
 

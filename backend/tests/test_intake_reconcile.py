@@ -394,3 +394,72 @@ def test_paid_order_only_pre_fills_identified_fields_when_category_or_original_c
     doc("acceptance", order_no="BOOK20260915")
     preview = draft_proposal(db, ids, allow_model=False)
     assert not preview["ready_to_save"] and any("完整范围" in m for m in preview["missing"])
+
+
+def test_ordinary_daily_supplies_paid_order_creates_provisional_voucher(ledger):
+    from decimal import Decimal
+    from pathlib import Path
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.pdfgen.canvas import Canvas
+    from app.intake_prefill import invoice_amount_fields
+    from app.intake_draft_proposal import draft_proposal
+
+    db, doc, _ = ledger
+    invoice, order = _paid_book_group(doc)
+    invoice.extracted_fields = {**invoice.extracted_fields, **{
+        field: {"value": value, "source": "pdf:text:page1"}
+        for field, value in dict(description="*日用杂品*日用品", total_amount="96.92").items()
+    }}
+    path = Path(invoice.stored_path).with_suffix(".pdf")
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    page = Canvas(str(path))
+    page.setFont("STSong-Light", 12)
+    for index, line in enumerate((
+        "电子发票（普通发票）", "发票号码：10002000300040005000", "金额 税率 税额",
+        "*日用杂品*日用品 104.25 13% 13.55", "折扣 -18.48 13% -2.40", "价税合计：96.92",
+    )):
+        page.drawString(30, 680 - index * 24, line)
+    page.save()
+    invoice.stored_path = str(path)
+    invoice.original_name = path.name
+    invoice.mime_type = "application/pdf"
+    invoice.size_bytes = path.stat().st_size
+    invoice.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    original = dict(invoice.extracted_fields)
+    recovered = invoice_amount_fields(invoice)
+    assert recovered["tax_amount"]["value"] == "11.15", recovered
+    assert recovered["net_amount"]["value"] == "85.77" and invoice.extracted_fields == original
+    order.extracted_fields = {**order.extracted_fields, **{
+        field: {"value": value} for field, value in dict(
+            order_paid_on="2026-09-04", order_paid_amount="96.92", total_amount="96.92").items()
+    }}
+    ids = [invoice.id, order.id]
+    proposal = draft_proposal(db, ids, allow_model=False)
+    assert proposal["ready_to_save"] and proposal["voucher_date"] == "2026-09-04", proposal
+    assert proposal["matched_rule"]["code"] == "intake_paid_order_ordinary"
+    from app.intake_checklist import build
+    assert build([invoice, order])["category"] == "办公用品"
+    assert "实际付款人" in " ".join(proposal["review_notes"])
+    saved = complete_upload(UploadSelection(document_ids=ids, include_related=True), db, None)
+    voucher = db.get(models.Voucher, saved["voucher_id"])
+    assert voucher.status == "draft" and voucher.total_debit == voucher.total_credit == Decimal("96.92")
+    assert len(voucher.attachments) == 2
+
+
+def test_reimbursement_checklist_preserves_ambiguous_and_foreign_cases(ledger):
+    from app.intake_checklist import build
+
+    _, doc, _ = ledger
+    mixed = doc("invoice", description="*日用杂品*日用品 *印刷品*图书")
+    cable = doc("invoice", description="*移动通信设备*手机转接头")
+    local = doc("order", currency="CNY", original_currency="人民币")
+    foreign = doc("order", currency="CNY", original_currency="USD")
+    assert build([mixed])["category"] == "待分类"
+    extracted = extract_text_fields("电子发票（普通发票）\n*日用杂品*日用品 10.00\n*印刷品*图书 30.00", "pdf")
+    mixed.extracted_fields = extracted
+    assert build([mixed])["category"] == "待分类"
+    assert "\n" in extracted["invoice_items"]["value"]
+    assert build([cable])["category"] == "易耗品"
+    assert "原始发票" in build([local])["items"][0]["label"]
+    assert "境外订单" in build([foreign])["items"][0]["label"]
