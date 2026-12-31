@@ -474,13 +474,13 @@ class Workflow:
     def required_backup_files(self):
         return required_members(self.state)
 
-    def verify_backup(self):
+    def verify_backup(self, checkpoint=None):
         report, meta = describe_backup(self.job/'backup', self.required_backup_files(),
             owner=self.profile['engine_id']+':'+self.project,
             registered_checksums=self.state.get('registered_backup_checksums'))
         stamp = str(time.time_ns())
         evidence = self.job/'logs'/('backup-verification-'+stamp+'.json')
-        atomic(evidence, {**report,'stage':self.state['phase']})
+        atomic(evidence, {**report,'stage':self.state['phase'],'checkpoint':checkpoint})
         if report['status'] != 'passed':
             self.state['backup_verification_evidence'] = evidence.name
             self.save()
@@ -499,12 +499,26 @@ class Workflow:
                 if labels.get('cw2.upgrade.job')!=self.state['id']:raise Halt('foreign_clone_resource')
                 args=['docker',kind,'rm']+(['-f'] if kind=='container' else [])+[name]
                 self.run(args,'cleanup_owned_clone',timeout=60)
+    def restore_uploads(self, backup, expected_sha):
+        archive = backup/'uploads.tar'
+        size = archive.stat().st_size
+        reader = Path(__file__).with_name('restore_archive.py')
+        result = self.js(['docker','run','--rm','-i','--pull','never','--network','none',
+            '-v',self.prefix+'_uploads:/dst','-v',str(reader)+':/archive-reader.py:ro',
+            self.state['old']['backend']['Image'],'python','/archive-reader.py',str(size),expected_sha],
+            'restore_uploads',stdin=archive,timeout=180)
+        if result != {'sha256':expected_sha,'bytes':size}:
+            raise Halt('restore_uploads_receipt_mismatch')
+        self.state['clone_uploads_input']=result
+        self.save()
+
     def clone(self):
         source_image = self.state['old']['db']['Image']
         self.state.pop('clone_postgres_start_failure',None)
         identity = self.clone_postgres_identity(source_image)
         clone_image = identity['image_id'] if identity else source_image
-        self.verify_backup();self.verify_journal_point();self.clone_cleanup()
+        self.verify_backup('before_clone')
+        self.verify_journal_point();self.clone_cleanup()
         self.create_clone_network()
         for name in ('pg','uploads',*(['journal'] if self.state.get('journal') else [])):
             self.run(['docker','volume','create','--label','cw2.upgrade.job='+self.state['id'],self.prefix+'_'+name],'isolated_volume')
@@ -528,10 +542,9 @@ class Workflow:
         self.verify_clone_postgres(dbname,clone_image,identity)
         backup=self.job/'backup'
         self.restore_postgres(dbname,backup/'database.dump')
-        with tarfile.open(backup/'uploads.tar') as tar:
-            if any(not (m.isfile() or m.isdir()) or m.name.startswith('/') or '..' in Path(m.name).parts for m in tar):raise Halt('unsafe_backup_tar')
-        self.run(['docker','run','--rm','--pull','never','--network','none','-v',self.prefix+'_uploads:/dst','-v',str(backup)+':/backup:ro',self.state['old']['backend']['Image'],
-            'tar','--no-same-owner','-xf','/backup/uploads.tar','-C','/dst'],'restore_uploads',timeout=180)
+        meta = self.verify_backup('before_uploads_restore')
+        self.restore_uploads(backup, meta['checksums']['uploads.tar'])
+        self.verify_backup('after_uploads_restore')
         if self.clone_probe(['snapshot'])!=json.loads((backup/'database-before.json').read_text()):raise Halt('restored_database_mismatch')
         if self.clone_probe(['files'])!=json.loads((backup/'files-before.json').read_text()):raise Halt('restored_uploads_mismatch')
         # Raw restore verified before introducing the synthetic session and clone-only guards.
@@ -579,7 +592,7 @@ class Workflow:
         self.state['clone_runtime']={'workers':sorted(WORKERS),'restart':True,'raw_restore_verified':True,'before_first_http_guard':True,'host_ports':False,'internal_network':True}
         self.save()
         self.run(['docker','stop',self.prefix+'_api',self.prefix+'_db'],'stop_verified_clone')
-        meta=self.verify_backup();meta['restore_verified']=True
+        meta=self.verify_backup('after_clone_shutdown');meta['restore_verified']=True
         meta['isolated_postgres']=self.state['clone_postgres_runtime']
         atomic(backup/'complete.json',meta)
     def wait_clone(self,old=False):

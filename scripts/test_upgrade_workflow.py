@@ -487,3 +487,34 @@ def test_diagnose_existing_task_is_read_only_and_names_problem(tmp_path):
     assert report['reason']=='backup_checksum_mismatch'
     assert [row['name'] for row in report['members'] if row['status']!='match']==['uploads.tar']
     assert before=={path.relative_to(job):path.stat().st_mtime_ns for path in job.rglob('*')}
+
+
+def test_archive_reader_verifies_actual_input_before_extracting(tmp_path):
+    import io
+    import tarfile
+    from upgrade_ops.restore_archive import RejectedArchive, restore
+
+    def archive(name, value):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w') as bundle:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(value)
+            bundle.addfile(entry,io.BytesIO(value))
+        return stream.getvalue()
+
+    correct = archive('sample.bin',b'original bytes')
+    replacement = archive('sample.bin',b'replaced bytes')
+    assert len(correct)==len(replacement)
+    registered = hashlib.sha256(correct).hexdigest()
+    with pytest.raises(RejectedArchive,match='input_mismatch'):
+        restore(io.BytesIO(replacement),tmp_path,len(correct),registered)
+    assert list(tmp_path.iterdir()) == []
+
+    escape = archive('../outside.bin',b'fixture')
+    with pytest.raises(RejectedArchive,match='unsafe_backup_tar'):
+        restore(io.BytesIO(escape),tmp_path,len(escape),hashlib.sha256(escape).hexdigest())
+    assert list(tmp_path.iterdir()) == []
+
+    assert restore(io.BytesIO(correct),tmp_path,len(correct),registered) == {
+        'sha256':registered,'bytes':len(correct)}
+    assert (tmp_path/'sample.bin').read_bytes() == b'original bytes'
