@@ -25,10 +25,16 @@ def main():
     p.add_argument('--project');p.add_argument('--expect-host');p.add_argument('--public-url');p.add_argument('--backup-root',type=Path)
     p.add_argument('--registry-mirror',action='append',default=[]);p.add_argument('--download-mirror',action='append',default=[])
     p.add_argument('--clone-subnet',help='本任务独占私有IPv4 CIDR；创建前核全部Docker网络及宿主路由')
+    p.add_argument('--clone-postgres-image', help='仅供独立恢复的本机 PostgreSQL 镜像完整 config ID (sha256:...)')
     p.add_argument('--job',type=Path)
     a=p.parse_args();root=a.app_dir.absolute()
     if a.clone_subnet and not (a.init or a.prepare_install or a.start or a.check or a.dry_run):
         raise Halt('clone_subnet_requires_new_job')
+    if a.clone_postgres_image is not None:
+        if not (a.start or a.check or a.dry_run):
+            raise Halt('clone_postgres_image_requires_new_upgrade_job')
+        if not re.fullmatch(r'sha256:[0-9a-f]{64}', a.clone_postgres_image):
+            raise Halt('clone_postgres_fixed_image_id_required')
     if root.resolve()!=root:raise Halt('real_repository_path_required')
     if a.prepare_install:
         from upgrade_ops.core import release
@@ -84,6 +90,8 @@ def main():
         summary={k:state.get(k) for k in ('id','status','phase','failure','completed_at')}
         stage=state.get('stages',{}).get(state.get('phase'),{})
         if stage.get('diagnostic'):summary['diagnostic']=stage['diagnostic']
+        if state.get('clone_postgres_start_failure'):
+            summary['isolated_postgres_start_failure']=state['clone_postgres_start_failure']
         print(json.dumps(summary,ensure_ascii=False,indent=2));return
     if a.resume or a.run_job:
         if not a.job or a.job.parent.resolve()!=base or a.job.is_symlink():raise Halt('registered_job_required')
@@ -104,6 +112,8 @@ def main():
         job=base/('upgrade-'+stamp+'-'+secrets.token_hex(4));job.mkdir(parents=True,mode=0o700)
         workflow=Workflow(root,profile,job)
         if a.clone_subnet:workflow.state['requested_clone_subnet']=a.clone_subnet
+        if a.clone_postgres_image:
+            workflow.state['requested_clone_postgres_image']=a.clone_postgres_image
         with lock(root/'.cw2-upgrade.lock'):plan=workflow.preflight(a.release,a.allow_prerelease)
         if a.check or a.dry_run:
             workflow.state['status']='checked_no_deployment_changes';workflow.save();print(json.dumps(plan,ensure_ascii=False,indent=2));return
