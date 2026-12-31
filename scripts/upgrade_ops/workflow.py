@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -208,6 +209,7 @@ class Workflow:
 
     def preflight(self,tag,allow_prerelease=False):
         source = self.inspect_source()
+        clone_pg = self.clone_postgres_identity(source[0]['db']['Image'])
         identity=release(tag,allow_prerelease)
         if tuple(map(int,tag[1:].split('.'))) <= tuple(map(int,(self.root/'VERSION').read_text().strip().split('.'))):raise Halt('upgrade_must_be_newer')
         images={s:image_identity(s,tag,identity['commit']) for s in ('backend','frontend')}
@@ -215,7 +217,8 @@ class Workflow:
         if shutil.disk_usage(self.root).free<minimum:raise Halt('insufficient_host_capacity')
         self.state.update(release=identity,images=images)
         self.record_source(source, minimum)
-        return {'tag':tag,'commit':identity['commit'],'ci':identity['ci'],'images':images,'minimum_free_bytes':minimum,'actual_free_bytes':shutil.disk_usage(self.root).free}
+        return {'tag':tag,'commit':identity['commit'],'ci':identity['ci'],'images':images,'minimum_free_bytes':minimum,'actual_free_bytes':shutil.disk_usage(self.root).free,
+                'isolated_postgres':clone_pg}
     def stage(self,name,fn):
         attempts=self.state['stages'].get(name,{}).get('attempts',0)+1
         if attempts>2:raise Halt('phase_failed_twice_review_required')
@@ -279,6 +282,58 @@ class Workflow:
                     '--version',tag,'--commit',commit,'--component',component],'official_offline_load',timeout=300)
             self.verify_image(image)
         self.save()
+    def clone_postgres_identity(self, source_id):
+        selected = self.state.get('requested_clone_postgres_image')
+        if selected is None:
+            return None
+        if not DIGEST.fullmatch(selected):
+            raise Halt('clone_postgres_fixed_image_id_required')
+
+        def inspect_image(image_id):
+            image = self.js(['docker','image','inspect',image_id], 'clone_postgres_image_identity')[0]
+            if image['Id'] != image_id or image['Os'] != 'linux':
+                raise Halt('clone_postgres_image_identity_mismatch')
+            env = dict(value.split('=', 1) for value in image['Config']['Env'])
+            version = re.fullmatch(r'(1[6-9]|[2-9][0-9])\.([0-9]{1,2})', env.get('PG_VERSION', ''))
+            if not version or env.get('PG_MAJOR') != version[1]:
+                raise Halt('clone_postgres_version_metadata_invalid')
+            return image['Architecture'], int(version[1]), int(version[2])
+
+        source = inspect_image(source_id)
+        candidate = inspect_image(selected)
+        if candidate[:2] != source[:2]:
+            raise Halt('clone_postgres_platform_or_major_mismatch')
+        if candidate[2] < source[2]:
+            raise Halt('clone_postgres_minor_downgrade')
+        identity = {'source_image_id': source_id, 'image_id': selected, 'architecture': candidate[0],
+                    'source_version_num': source[1]*10000+source[2],
+                    'server_version_num': candidate[1]*10000+candidate[2]}
+        if self.state.get('clone_postgres_identity', identity) != identity:
+            raise Halt('clone_postgres_identity_changed')
+        self.state['clone_postgres_identity'] = identity
+        self.save()
+        return identity
+
+    def verify_clone_postgres(self, dbname, image_id, identity):
+        container = self.inspect(self.prefix+'_db')
+        hosts = container['HostConfig']
+        mounts = [(m['Type'],m.get('Name'),m['Destination']) for m in container['Mounts']]
+        if (container['Image'] != image_id or container.get('RestartCount') or hosts.get('PortBindings') or hosts.get('Privileged')
+                or set(container['NetworkSettings']['Networks']) != {self.prefix+'_net'}
+                or mounts != [('volume',self.prefix+'_pg','/var/lib/postgresql/data')]):
+            raise Halt('clone_postgres_exposure_or_image_mismatch')
+        network = self.js(['docker','network','inspect',self.prefix+'_net'], 'clone_postgres_network_identity')[0]
+        if not network['Internal'] or (network.get('Labels') or {}).get('cw2.upgrade.job') != self.state['id']:
+            raise Halt('clone_postgres_network_not_isolated')
+        version = self.run(['docker','exec',self.prefix+'_db','sh','-c',
+            'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=2; exec psql -h 127.0.0.1 -U cw_upgrade -d "$1" -XAt -v ON_ERROR_STOP=1 -c "SHOW server_version_num"',
+            'cw-version',dbname], 'clone_postgres_server_version', timeout=6).stdout.strip()
+        if not version.isdigit() or (identity and int(version) != identity['server_version_num']):
+            raise Halt('clone_postgres_runtime_version_mismatch')
+        self.state['clone_postgres_runtime']={'image_id':image_id, 'server_version_num':int(version),
+                                              'private_volume':True,'internal_network':True}
+        self.save()
+
     def wait_postgres(self,dbname,op,seconds=60):
         deadline=time.monotonic()+seconds;stable=0
         # Official entrypoint's temporary server only listens on a Unix socket.
@@ -288,6 +343,11 @@ class Workflow:
                 'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=2; exec psql -h 127.0.0.1 -U cw_upgrade -d "$1" -XAt -v ON_ERROR_STOP=1 -c "SELECT 1"','cw-readiness',dbname],op,timeout=min(5,max(.1,deadline-time.monotonic())),check=False)
             stable=stable+1 if p.returncode==0 and p.stdout.strip()==b'1' else 0
             if stable>=3:return
+            health = self.inspect(self.prefix+'_db')['State']
+            if health['Status'] in ('dead','exited'):
+                self.state['clone_postgres_start_failure'] = {'exit_code':health['ExitCode'], 'oom_killed':health['OOMKilled']}
+                self.save()
+                raise Halt('isolated_postgres_exited_before_ready')
             time.sleep(min(1,max(0,deadline-time.monotonic())))
         raise Halt('postgres_tcp_query_timeout')
 
@@ -432,6 +492,10 @@ class Workflow:
                 args=['docker',kind,'rm']+(['-f'] if kind=='container' else [])+[name]
                 self.run(args,'cleanup_owned_clone',timeout=60)
     def clone(self):
+        source_image = self.state['old']['db']['Image']
+        self.state.pop('clone_postgres_start_failure',None)
+        identity = self.clone_postgres_identity(source_image)
+        clone_image = identity['image_id'] if identity else source_image
         self.verify_backup();self.verify_journal_point();self.clone_cleanup()
         self.create_clone_network()
         for name in ('pg','uploads',*(['journal'] if self.state.get('journal') else [])):
@@ -451,8 +515,9 @@ class Workflow:
             self.state['clone_journal']={'verified':True,'entries':copied['source']['entries']}
             self.save()
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_db','--label','cw2.upgrade.job='+self.state['id'],
-            '--network',self.prefix+'_net','--network-alias','db','--env-file',str(self.job/'clone-db.env'),'-v',self.prefix+'_pg:/var/lib/postgresql/data',self.state['old']['db']['Image']],'clone_postgres')
+            '--network',self.prefix+'_net','--network-alias','db','--env-file',str(self.job/'clone-db.env'),'-v',self.prefix+'_pg:/var/lib/postgresql/data',clone_image],'clone_postgres')
         self.wait_postgres(dbname,'clone_pg_ready')
+        self.verify_clone_postgres(dbname,clone_image,identity)
         backup=self.job/'backup'
         self.restore_postgres(dbname,backup/'database.dump')
         with tarfile.open(backup/'uploads.tar') as tar:
@@ -485,20 +550,30 @@ class Workflow:
         self.state['session']=self.clone_probe(['session-test'],rw=True)
         self.run(['docker','rm','-f',self.prefix+'_api'],'replace_clone_with_old_image')
         prior=self.clone_probe(['snapshot'])
+        # The successful session probe deletes its own temporary sample from uploads.
+        files = json.loads((backup/'files-before.json').read_text())
+        if self.clone_probe(['files'])!=files:raise Halt('session_probe_changed_original_files')
         self.run(['docker','run','-d','--pull','never','--name',self.prefix+'_api','--label','cw2.upgrade.job='+self.state['id'],
             '--network',self.prefix+'_net','--env-file',str(self.job/'clone.env'),'-v',self.prefix+'_uploads:/data/uploads',
             *self.clone_journal_mount(),'-v',str(self.runtime)+':/upgrade-runtime.py:ro',self.state['old']['backend']['Image'],'python','/upgrade-runtime.py','serve'],'old_runtime_on_migrated_copy')
         self.wait_clone(old=True);time.sleep(35)
         if self.clone_probe(['snapshot'])!=prior:raise Halt('old_runtime_changes_migrated_data')
+        if self.clone_probe(['files'])!=files:raise Halt('old_runtime_changes_migrated_files')
         self.run(['docker','rm','-f',self.prefix+'_api'],'replace_old_clone')
         self.run(target_api,'target_matrix_lifespan')
         self.wait_clone()
+        if self.clone_probe(['snapshot'])!=prior or self.clone_probe(['files'])!=files:
+            raise Halt('target_after_rollback_fingerprint_mismatch')
+        self.verify_clone_postgres(dbname,clone_image,identity)
+        self.verify_journal_point()
         self.state['tenant_matrix']=self.clone_probe(['tenant-matrix'],rw=True)
         self.state['old_on_migrated_verified']=True
         self.state['clone_runtime']={'workers':sorted(WORKERS),'restart':True,'raw_restore_verified':True,'before_first_http_guard':True,'host_ports':False,'internal_network':True}
         self.save()
         self.run(['docker','stop',self.prefix+'_api',self.prefix+'_db'],'stop_verified_clone')
-        meta=self.verify_backup();meta['restore_verified']=True;atomic(backup/'complete.json',meta)
+        meta=self.verify_backup();meta['restore_verified']=True
+        meta['isolated_postgres']=self.state['clone_postgres_runtime']
+        atomic(backup/'complete.json',meta)
     def wait_clone(self,old=False):
         code="import json,urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/__upgrade_workers',timeout=3).read().decode())"
         for _ in range(45):
@@ -528,8 +603,18 @@ class Workflow:
         except Halt:raise
         except Exception:raise Halt('public_http_failed') from None
     def switch(self):
-        self.verify_backup()
-        if not json.loads((self.job/'backup/complete.json').read_text())['restore_verified']:raise Halt('rehearsal_required')
+        point = self.verify_backup()
+        if not point['restore_verified']:raise Halt('rehearsal_required')
+        if self.state.get('requested_clone_postgres_image'):
+            runtime = self.state.get('clone_postgres_runtime', {})
+            if (point.get('isolated_postgres') != runtime
+                    or runtime.get('image_id') != self.state['requested_clone_postgres_image']
+                    or not self.state.get('old_on_migrated_verified')):
+                raise Halt('fixed_postgres_rehearsal_required')
+        source_db = self.state['old']['db']
+        current_db = self.container('db')
+        if any(current_db[key] != source_db[key] for key in ('Id','Image')):
+            raise Halt('precut_database_identity_changed')
         if self.configuration_hashes()!=self.state['config_hashes']:raise Halt('precut_configuration_changed')
         if self.journal_binding(self.container('backend'))!=self.state.get('journal'):
             raise Halt('precut_retention_journal_drift')

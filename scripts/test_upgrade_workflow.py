@@ -322,3 +322,96 @@ def test_native_uploads_timeout_leaves_no_archive(tmp_path):
                    op="native_uploads", output=target, timeout=.2)
     assert not target.exists()
     assert not list(tmp_path.glob(".uploads-*"))
+
+
+def test_clone_postgres_override_is_pinned_only_for_new_upgrade_job(tmp_path):
+    script = Path(__file__).parent / 'safe-upgrade.py'
+    for extra, reason in [
+        (['--resume','--clone-postgres-image','sha256:'+'b'*64], 'clone_postgres_image_requires_new_upgrade_job'),
+        (['--start','--clone-postgres-image','postgres:16-alpine'], 'clone_postgres_fixed_image_id_required'),
+    ]:
+        result = subprocess.run([sys.executable,str(script),'--app-dir',str(tmp_path),*extra],
+                                capture_output=True, text=True, check=False)
+        assert result.returncode == 1 and json.loads(result.stderr)['reason'] == reason
+
+
+def test_clone_postgres_identity_keeps_original_db_and_locks_expected_version(tmp_path, monkeypatch):
+    workflow = wf(tmp_path)
+    source, candidate = ('sha256:'+letter*64 for letter in 'ab')
+    workflow.state['old'] = {'db': {'Id':'production-db','Image':source}}
+    assert workflow.clone_postgres_identity(source) is None
+    workflow.state['requested_clone_postgres_image'] = candidate
+    versions = {source:['16','16.14','amd64'],candidate:['16','16.16','amd64']}
+
+    def inspect(args, op, **kwargs):
+        major, version, platform = versions[args[-1]]
+        return [{'Id':args[-1],'Os':'linux','Architecture':platform,
+                 'Config':{'Env':[f'PG_MAJOR={major}',f'PG_VERSION={version}']}}]
+
+    monkeypatch.setattr(workflow,'js',inspect)
+    expected = workflow.clone_postgres_identity(source)
+    assert expected['image_id'] == candidate and expected['server_version_num'] == 160016
+    assert json.loads(workflow.state_path.read_text())['clone_postgres_identity'] == expected
+    assert workflow.state['old']['db']['Image'] == source
+    for value, error in [
+        (['16','16.16','arm64'],'major_mismatch'),
+        (['17','17.1','amd64'],'major_mismatch'),
+        (['16','16.12','amd64'],'minor_downgrade'),
+        (['16','16.17','amd64'],'identity_changed'),
+        (['16','unknown','amd64'],'metadata_invalid'),
+    ]:
+        versions[candidate] = value
+        with pytest.raises(Halt, match=error):
+            workflow.clone_postgres_identity(source)
+
+
+def test_clone_postgres_rejects_production_volume_or_wrong_runtime_before_restore(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    workflow = wf(tmp_path)
+    image = 'sha256:'+'b'*64
+    network = workflow.prefix+'_net'
+    mount = {'Type':'volume','Name':'production-db','Destination':'/var/lib/postgresql/data'}
+    monkeypatch.setattr(workflow,'inspect',lambda name: {
+        'Image':image,'HostConfig':{},'Mounts':[mount],
+        'NetworkSettings':{'Networks':{network:{}}}})
+    monkeypatch.setattr(workflow,'js',lambda *a,**k: [
+        {'Internal':True,'Labels':{'cw2.upgrade.job':workflow.state['id']}}])
+    number = b'160014'
+    monkeypatch.setattr(workflow,'run',lambda *a,**k: SimpleNamespace(stdout=number))
+    identity = {'server_version_num':160016}
+    with pytest.raises(Halt, match='exposure_or_image_mismatch'):
+        workflow.verify_clone_postgres('isolated',image,identity)
+    mount['Name'] = workflow.prefix+'_pg'
+    with pytest.raises(Halt, match='runtime_version_mismatch'):
+        workflow.verify_clone_postgres('isolated',image,identity)
+    number = b'160016'
+    workflow.verify_clone_postgres('isolated',image,identity)
+    assert workflow.state['clone_postgres_runtime']['image_id'] == image
+
+
+def test_fixed_postgres_clone_stamp_required_before_stopping_production(tmp_path, monkeypatch):
+    workflow = wf(tmp_path)
+    workflow.state['requested_clone_postgres_image'] = 'sha256:'+'b'*64
+    monkeypatch.setattr(workflow,'verify_backup',lambda: {'restore_verified':True})
+    monkeypatch.setattr(workflow,'stop_old',lambda: pytest.fail('cannot stop source on incomplete rehearsal'))
+    with pytest.raises(Halt, match='fixed_postgres_rehearsal_required'):
+        workflow.switch()
+
+
+def test_crashed_postgres_records_exit_and_recovers_old_service(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    workflow = wf(tmp_path)
+    workflow.state['source_stopped'] = True
+    monkeypatch.setattr(workflow,'run',lambda *a,**k: SimpleNamespace(returncode=1,stdout=b''))
+    monkeypatch.setattr(workflow,'inspect',lambda name: {
+        'State':{'Status':'exited','ExitCode':139,'OOMKilled':False}})
+    restarted = []
+    monkeypatch.setattr(workflow,'restart_old',lambda: restarted.append(True))
+    with pytest.raises(Halt, match='isolated_postgres_exited_before_ready'):
+        workflow.stage('clone',lambda: workflow.wait_postgres('isolated','fixture'))
+    workflow.recover()
+    state = json.loads(workflow.state_path.read_text())
+    assert state['clone_postgres_start_failure'] == {'exit_code':139,'oom_killed':False}
+    assert state['stages']['clone']['status'] == 'failed'
+    assert restarted == [True] and state['status'] == 'stopped_old_service_restored'
+    assert not state.get('cut_intent')
