@@ -415,3 +415,75 @@ def test_crashed_postgres_records_exit_and_recovers_old_service(tmp_path, monkey
     assert state['stages']['clone']['status'] == 'failed'
     assert restarted == [True] and state['status'] == 'stopped_old_service_restored'
     assert not state.get('cut_intent')
+
+
+def test_backup_verification_records_exact_mismatch_without_rewriting_registration(tmp_path):
+    from upgrade_ops.backup_check import describe_backup
+    workflow = wf(tmp_path)
+    backup = workflow.job/'backup'
+    backup.mkdir(parents=True)
+    for name in workflow.required_backup_files():
+        (backup/name).write_bytes(b'fixture backup content')
+    marker = backup/'complete.json'
+    hashes = {name:sha(backup/name) for name in workflow.required_backup_files()}
+    atomic(marker, {'owner':'synthetic:synthetic','checksums':hashes,'restore_verified':False})
+    assert not workflow.verify_backup()['restore_verified']
+    old_marker = marker.read_bytes()
+    (backup/'application.zip').write_bytes(b'changed backup content')
+    with pytest.raises(Halt, match='backup_checksum_mismatch'):
+        workflow.verify_backup()
+    evidence = workflow.job/'logs'/workflow.state['backup_verification_evidence']
+    result = json.loads(evidence.read_text())
+    mismatch, = [member for member in result['members'] if member['status']!='match']
+    assert mismatch['name']=='application.zip' and mismatch['actual_sha256']!=mismatch['expected_sha256']
+    assert marker.read_bytes()==old_marker and not workflow.state.get('cut_intent')
+    before = {path.name:path.stat().st_mtime_ns for path in backup.iterdir()}
+    assert describe_backup(backup,workflow.required_backup_files(),owner='synthetic:synthetic')[0]['reason']=='backup_checksum_mismatch'
+    assert before=={path.name:path.stat().st_mtime_ns for path in backup.iterdir()}
+
+
+def test_backup_registration_cannot_be_changed_to_match_modified_archive(tmp_path):
+    workflow = wf(tmp_path)
+    backup = workflow.job/'backup'
+    backup.mkdir(parents=True)
+    for name in workflow.required_backup_files():
+        (backup/name).write_bytes(b'original content')
+    marker = backup/'complete.json'
+    data = {'owner':'synthetic:synthetic','checksums':{
+        name:sha(backup/name) for name in workflow.required_backup_files()},'restore_verified':False}
+    atomic(marker,data)
+    workflow.verify_backup()
+    (backup/'uploads.tar').write_bytes(b'replacement content')
+    data['checksums']['uploads.tar']=sha(backup/'uploads.tar')
+    atomic(marker,data)
+    with pytest.raises(Halt,match='backup_registration_changed'):
+        workflow.verify_backup()
+    result=json.loads((workflow.job/'logs'/workflow.state['backup_verification_evidence']).read_text())
+    assert all(member['status']=='match' for member in result['members'])
+    assert result['registered_checksums_sha256']!=workflow.state['registered_backup_checksums']
+
+
+def test_diagnose_existing_task_is_read_only_and_names_problem(tmp_path):
+    from upgrade_ops.backup_check import required_members
+
+    base = tmp_path/'jobs'
+    job = base/'upgrade-20261231T075216Z-9569f9e6'
+    backup = job/'backup'
+    backup.mkdir(parents=True)
+    state = {'old_sha':'fixture','phase':'clone'}
+    atomic(tmp_path/'.cw2-upgrade.json',{'backup_root':str(base),'engine_id':'fixture','project':'fixture'})
+    atomic(job/'checkpoint.json',state)
+    for name in required_members(state):
+        atomic(backup/name,'fixture bytes')
+    atomic(backup/'complete.json',{'owner':'fixture:fixture','restore_verified':False,
+        'checksums':{name:sha(backup/name) for name in required_members(state)}})
+    (backup/'uploads.tar').write_bytes(b'replaced fixture bytes')
+    before={path.relative_to(job):path.stat().st_mtime_ns for path in job.rglob('*')}
+    script=Path(__file__).parent/'safe-upgrade.py'
+    result=subprocess.run([sys.executable,str(script),'--app-dir',str(tmp_path.resolve()),
+        '--diagnose-backup','--job',str(job)],capture_output=True,text=True,check=False)
+    assert result.returncode==1
+    report=json.loads(result.stdout)
+    assert report['reason']=='backup_checksum_mismatch'
+    assert [row['name'] for row in report['members'] if row['status']!='match']==['uploads.tar']
+    assert before=={path.relative_to(job):path.stat().st_mtime_ns for path in job.rglob('*')}

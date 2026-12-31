@@ -21,7 +21,7 @@ def main():
     p.add_argument('--app-dir',type=Path,default=Path.cwd());p.add_argument('--release')
     p.add_argument('--allow-prerelease',action='store_true',help='明确选择已完成全部门槛的预发布版本，仍核九资产及CI')
     modes=p.add_mutually_exclusive_group(required=True)
-    for flag in ('init','check','dry-run','start','status','resume','run-job','prepare-install'):modes.add_argument('--'+flag,action='store_true')
+    for flag in ('init','check','dry-run','start','status','resume','run-job','prepare-install','diagnose-backup'):modes.add_argument('--'+flag,action='store_true')
     p.add_argument('--project');p.add_argument('--expect-host');p.add_argument('--public-url');p.add_argument('--backup-root',type=Path)
     p.add_argument('--registry-mirror',action='append',default=[]);p.add_argument('--download-mirror',action='append',default=[])
     p.add_argument('--clone-subnet',help='本任务独占私有IPv4 CIDR；创建前核全部Docker网络及宿主路由')
@@ -93,6 +93,20 @@ def main():
         if state.get('clone_postgres_start_failure'):
             summary['isolated_postgres_start_failure']=state['clone_postgres_start_failure']
         print(json.dumps(summary,ensure_ascii=False,indent=2));return
+    if a.diagnose_backup:
+        from upgrade_ops.backup_check import describe_backup, required_members
+        if (not a.job or a.job.parent.resolve()!=base or a.job.is_symlink()
+                or not re.fullmatch(r'upgrade-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}',a.job.name)):
+            raise Halt('registered_job_required')
+        checkpoint = a.job/'checkpoint.json'
+        if checkpoint.is_symlink() or not checkpoint.is_file() or checkpoint.stat().st_mode&0o077:
+            raise Halt('private_checkpoint_required')
+        state=json.loads(checkpoint.read_text())
+        report,_=describe_backup(a.job/'backup', required_members(state),
+            owner=profile['engine_id']+':'+profile['project'],
+            registered_checksums=state.get('registered_backup_checksums'))
+        print(json.dumps(report,ensure_ascii=False,indent=2))
+        return 0 if report['status']=='passed' else 1
     if a.resume or a.run_job:
         if not a.job or a.job.parent.resolve()!=base or a.job.is_symlink():raise Halt('registered_job_required')
         workflow=Workflow(root,profile,a.job)
@@ -138,6 +152,6 @@ def main():
 
 
 if __name__=='__main__':
-    try:main()
+    try:sys.exit(main())
     except Halt as exc:print(json.dumps({'status':'stopped','reason':str(exc),'next':'读取checkpoint/exit；保留现场，禁止盲目重复'},ensure_ascii=False),file=sys.stderr);sys.exit(1)
     except Exception:print('{"status":"stopped","reason":"unexpected_error_output_suppressed"}',file=sys.stderr);sys.exit(1)

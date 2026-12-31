@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import zipfile
+from .backup_check import describe_backup, required_members
 from .core import Halt,Runner,atomic,sha,lock,release,download,fetch_json,DIGEST,bounded_read,registry_reference
 
 COMPOSE_OVERRIDE='docker-compose.override.yml'
@@ -464,22 +465,29 @@ class Workflow:
             self.verify_journal_point()
             checksums={p.name:sha(p) for p in backup.iterdir() if p.is_file()}
             atomic(backup/'complete.json',{'owner':self.profile['engine_id']+':'+self.project,'checksums':checksums,'restore_verified':False})
+            self.verify_backup()
             self.state['backup_verified']=True;self.save()
         finally:self.restart_old()
     def backup_journal(self, backup):
         atomic(backup/'journal-before.json', self.journal_probe())
 
     def required_backup_files(self):
-        required={'database.dump','uploads.tar','application.zip','.env','docker-compose.yml','.deployed_sha','VERSION','database-before.json','files-before.json'}
-        if COMPOSE_OVERRIDE in self.state.get('config_hashes',{}):required.add(COMPOSE_OVERRIDE)
-        if self.state.get('journal'):required.add('journal-before.json')
-        return required
+        return required_members(self.state)
 
     def verify_backup(self):
-        directory=self.job/'backup';meta=json.loads((directory/'complete.json').read_text())
-        required=self.required_backup_files()
-        if set(meta['checksums'])!=required:raise Halt('backup_manifest_incomplete')
-        if any((directory/n).is_symlink() or sha(directory/n)!=h for n,h in meta['checksums'].items()):raise Halt('backup_checksum_mismatch')
+        report, meta = describe_backup(self.job/'backup', self.required_backup_files(),
+            owner=self.profile['engine_id']+':'+self.project,
+            registered_checksums=self.state.get('registered_backup_checksums'))
+        stamp = str(time.time_ns())
+        evidence = self.job/'logs'/('backup-verification-'+stamp+'.json')
+        atomic(evidence, {**report,'stage':self.state['phase']})
+        if report['status'] != 'passed':
+            self.state['backup_verification_evidence'] = evidence.name
+            self.save()
+            raise Halt(report['reason'])
+        if 'registered_backup_checksums' not in self.state:
+            self.state['registered_backup_checksums'] = report['registered_checksums_sha256']
+            self.save()
         return meta
     def clone_probe(self,action,**kwargs):return self.probe(action,clone=True,**kwargs)
     def clone_cleanup(self):
